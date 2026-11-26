@@ -1,0 +1,231 @@
+@page "/attendance/q-bonus/manage"
+@implements IAsyncDisposable
+@inject IHttpClientFactory HttpClientFactory
+@inject LoadingState LoadingState
+@inject IJSRuntime JS
+
+<PageTitle>จัดการ Q Bonus | HR Project</PageTitle>
+<section class="manage-page q-bonus-page">
+    <header class="page-header-card"><div class="page-header-content"><div class="page-header-text">
+        <h1>จัดการ Q Bonus</h1><p>ข้อมูลจาก Attendance และเอกสารลาที่อนุมัติ อัปเดตอัตโนมัติ</p>
+    </div></div></header>
+    <section class="content-card search-filter-card">
+        <div class="content-card-body">
+            <SearchFilterBar>
+                <Primary><strong>Q@(quarter) / @year</strong></Primary>
+                <Actions>
+                    <button class="btn btn-reset" type="button" disabled="@working" @onclick="Load">@(isLoading ? "กำลังโหลด..." : "ดูข้อมูล")</button>
+                    <button class="btn btn-primary" type="button" disabled="@(working || rows.Count == 0)" @onclick="Export">@(isExporting ? "กำลังเตรียมไฟล์..." : "Export Excel")</button>
+                </Actions>
+                <Filters>
+                    <div class="q-bonus-actions">
+                        <label>ปี <input type="number" min="2020" max="2100" @bind="year" /></label>
+                        <label>ไตรมาส <select @bind="quarter"><option value="1">Q1</option><option value="2">Q2</option><option value="3">Q3</option><option value="4">Q4</option></select></label>
+                    </div>
+                </Filters>
+            </SearchFilterBar>
+        </div>
+    </section>
+    @if (error is not null) { <p role="alert" class="text-danger">@error</p> }
+    <section class="content-card">
+        <div class="content-card-header">
+            <span>ผล Q@(loadedQuarter ?? quarter) / @(loadedYear ?? year)@(!isLoading && loadedYear.HasValue ? $" ({rows.Count:N0} คน)" : "")</span>
+            @if (isRefreshing)
+            {
+                <small role="status">กำลังอัปเดตผล Q Bonus...</small>
+            }
+        </div>
+        <div class="content-card-body" aria-busy="@(isLoading ? "true" : "false")">
+            @if (!isLoading && rows.Count == 0 && error is null)
+            {
+                <p class="mb-0">ไม่พบข้อมูล Q Bonus ในไตรมาสนี้</p>
+            }
+            else if (!isLoading && rows.Count > 0)
+            {
+                <div class="table-responsive">
+                    <table class="table employee-table q-bonus-results">
+                        <thead>
+                            <tr>
+                                <th scope="col">รหัส</th><th scope="col">พนักงาน</th><th scope="col">แผนก</th>
+                                @foreach (var column in DeductionColumns)
+                                {
+                                    <th scope="col" class="bonus-number">@column.Label (%)</th>
+                                }
+                                <th scope="col" class="bonus-number">หักก่อน Waive (%)</th>
+                                <th scope="col" class="bonus-number">Waive (%)</th>
+                                <th scope="col" class="bonus-number">สุทธิ (%)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var row in PagedRows)
+                            {
+                                var expanded = expandedEmployees.Contains(row.EmployeeId);
+                                var byCategory = row.Items.GroupBy(item => item.Category).ToDictionary(group => group.Key, group => group.Sum(item => item.GrossPercent));
+                                <tr @key="row.EmployeeId">
+                                    <td class="bonus-code">@row.EmployeeId</td>
+                                    <td class="bonus-name">
+                                        @if (row.Items.Count > 0)
+                                        {
+                                            <button type="button" class="bonus-expand" aria-expanded="@(expanded ? "true" : "false")"
+                                                    @onclick="() => ToggleDetails(row.EmployeeId)">
+                                                <span aria-hidden="true">@(expanded ? "▾" : "▸")</span> @row.EmployeeName
+                                            </button>
+                                        }
+                                        else
+                                        {
+                                            @row.EmployeeName
+                                        }
+                                    </td>
+                                    <td class="bonus-department">@row.Department</td>
+                                    @foreach (var column in DeductionColumns)
+                                    {
+                                        <td class="bonus-number">@Percent(column.Categories[0] == "LATE" ? row.LatePercent : column.Categories.Sum(code => byCategory.GetValueOrDefault(code)))</td>
+                                    }
+                                    <td class="bonus-number">@Percent(row.GrossPercent)</td>
+                                    <td class="bonus-number">@Percent(row.WaivedPercent)</td>
+                                    <td class="bonus-number"><strong>@Percent(row.NetPercent)</strong></td>
+                                </tr>
+                                @if (expanded)
+                                {
+                                    @foreach (var item in row.Items.OrderBy(item => item.SourceDate.HasValue).ThenBy(item => item.SourceDate).ThenBy(item => item.Id))
+                                    {
+                                        <tr class="bonus-detail-row">
+                                            <td></td>
+                                            <td colspan="2">@(item.SourceDate?.ToString("dd/MM/yyyy") ?? "ทั้งไตรมาส") · @item.Description</td>
+                                            @foreach (var column in DeductionColumns)
+                                            {
+                                                <td class="bonus-number">@(column.Categories.Contains(item.Category) ? Percent(item.GrossPercent) : "–")</td>
+                                            }
+                                            <td class="bonus-number">@Percent(item.GrossPercent)</td>
+                                            <td class="bonus-number">@Percent(item.WaivedPercent)</td>
+                                            <td class="bonus-number">@Percent(item.NetPercent)</td>
+                                        </tr>
+                                    }
+                                }
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <Pagination TotalItems="@rows.Count" @bind-CurrentPage="currentPage" @bind-PageSize="pageSize" />
+            }
+        </div>
+    </section>
+</section>
+
+@code {
+    private int year = DateTime.UtcNow.AddHours(7).Year;
+    private int quarter = (DateTime.UtcNow.AddHours(7).Month - 1) / 3 + 1;
+    private List<QBonusResultDto> rows = [];
+    private int? loadedYear;
+    private int? loadedQuarter;
+    private int currentPage = 1;
+    private int pageSize = 10;
+    private bool isLoading;
+    private bool isRefreshing;
+    private bool isExporting;
+    private bool working => isLoading || isRefreshing || isExporting;
+    private readonly HashSet<string> expandedEmployees = [];
+    private IEnumerable<QBonusResultDto> PagedRows => rows.Skip((currentPage - 1) * pageSize).Take(pageSize);
+    private static readonly (string Label, string[] Categories)[] DeductionColumns =
+    [
+        ("สาย", ["LATE"]),
+        ("ขาดงาน", ["ABSENT"]),
+        ("ลาป่วยมีใบรับรองแพทย์", ["SICK_CERT"]),
+        ("ลาป่วยไม่มีใบรับรองแพทย์", ["SICK_NO_CERT"]),
+        ("ลากิจไม่รับเงินเดือน", ["PERSONAL"]),
+        ("ลาคลอด", ["UNPAID", "PATERNITY"]),
+        ("ลาบวช", ["ORDINATION"])
+    ];
+    private string? error;
+    private readonly CancellationTokenSource refreshCancellation = new();
+    private readonly PeriodicTimer refreshTimer = new(TimeSpan.FromSeconds(30));
+    private Task? refreshTask;
+    protected override async Task OnInitializedAsync()
+    {
+        await Load();
+        refreshTask = RefreshLoop();
+    }
+
+    private Task Load() => LoadResults(year, quarter, background: false);
+
+    private async Task LoadResults(int requestedYear, int requestedQuarter, bool background)
+    {
+        if (working) return;
+        isLoading = !background;
+        isRefreshing = background;
+        error = null;
+        var token = refreshCancellation.Token;
+        using var loading = background ? null : LoadingState.BeginRequest();
+        await InvokeAsync(StateHasChanged);
+        try
+        {
+            using var http = HttpClientFactory.CreateClient("HrApiBackground");
+            var results = await http.GetFromJsonAsync<List<QBonusResultDto>>(
+                $"api/q-bonus/manage?year={requestedYear}&quarter={requestedQuarter}", token) ?? [];
+            if (loadedYear != requestedYear || loadedQuarter != requestedQuarter)
+            {
+                expandedEmployees.Clear();
+                currentPage = 1;
+            }
+            rows = results;
+            currentPage = Math.Clamp(currentPage, 1, Math.Max(1, (rows.Count + pageSize - 1) / pageSize));
+            loadedYear = requestedYear;
+            loadedQuarter = requestedQuarter;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception exception) { error = $"โหลดข้อมูลไม่สำเร็จหรือไม่มีสิทธิ์: {exception.Message}"; }
+        finally
+        {
+            isLoading = false;
+            isRefreshing = false;
+            StateHasChanged();
+        }
+    }
+
+    private void ToggleDetails(string employeeId)
+    {
+        if (!expandedEmployees.Add(employeeId)) expandedEmployees.Remove(employeeId);
+    }
+
+    private static string Percent(decimal value) => value.ToString("#,##0.###");
+
+    private async Task RefreshLoop()
+    {
+        try
+        {
+            while (await refreshTimer.WaitForNextTickAsync(refreshCancellation.Token))
+                await InvokeAsync(async () =>
+                {
+                    await LoadResults(loadedYear ?? year, loadedQuarter ?? quarter, background: loadedYear.HasValue);
+                    StateHasChanged();
+                });
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        refreshCancellation.Cancel();
+        refreshTimer.Dispose();
+        if (refreshTask is not null) await refreshTask;
+        refreshCancellation.Dispose();
+    }
+
+    private async Task Export()
+    {
+        if (working || loadedYear is not int resultYear || loadedQuarter is not int resultQuarter) return;
+        isExporting = true; error = null;
+        using var loading = LoadingState.BeginRequest();
+        try
+        {
+            using var http = HttpClientFactory.CreateClient("HrApiBackground");
+            using var response = await http.GetAsync($"api/q-bonus/export?year={resultYear}&quarter={resultQuarter}");
+            if (!response.IsSuccessStatusCode) { error = await response.Content.ReadAsStringAsync(); return; }
+            await JS.InvokeVoidAsync("hrDownload.downloadBytes", $"Q_Bonus_Q{resultQuarter}_{resultYear}.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                await response.Content.ReadAsByteArrayAsync());
+        }
+        catch (Exception exception) { error = exception.Message; }
+        finally { isExporting = false; }
+    }
+}

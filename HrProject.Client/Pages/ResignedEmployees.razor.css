@@ -1,7 +1,7 @@
 .resigned-header { background: linear-gradient(135deg,#17233f,#26385f); }
 .restricted-label { align-self: center; padding: .45rem .75rem; color: #991b1b; background: #fee2e2; border: 1px solid #fecaca; border-radius: 999px; font-size: .76rem; font-weight: 800; white-space: nowrap; }
-.employee-search-card { margin-bottom: 1.25rem; }
-.employee-search-body { padding: 1rem 1.5rem; }
+.employee-search-card { position: relative; z-index: 2; margin-bottom: 1.25rem; overflow: visible; }
+.employee-search-card > .employee-search-body { padding: 1rem 1.5rem; overflow: visible; }
 .employee-search-fields { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1rem; }
 .employee-search-fields > label { display: grid; gap: .4rem; color: #475569; font-size: .8rem; font-weight: 700; }
 .employee-search-input { position: relative; }
@@ -20,4 +20,19 @@
 .view-details { color: #ea580c; font-size: .82rem; font-weight: 700; white-space: nowrap; }
 .load-error { margin: 1rem; padding: .8rem 1rem; color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: .55rem; font-weight: 600; }
 @media (max-width:900px) { .employee-search-fields { grid-template-columns: 1fr; } }
-@media (max-width:640px) { .restricted-label { align-self: flex-start; }.employee-search-body { padding: .85rem; } }
+@media (max-width:640px) { .restricted-label { align-self: flex-start; }.employee-search-card > .employee-search-body { padding: .85rem; } }
+@media (max-width: 767px) {
+    .employee-table.mobile-card-table tbody > tr.employee-row {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr);
+    }
+    .employee-table.mobile-card-table .resigned-code-cell { grid-column: 1; grid-row: 1; }
+    .employee-table.mobile-card-table .resigned-name-cell { grid-column: 2; grid-row: 1; }
+    .employee-table.mobile-card-table .resigned-department-cell { grid-column: 1; grid-row: 2; }
+    .employee-table.mobile-card-table .resigned-position-cell { grid-column: 2; grid-row: 2; }
+    .employee-table.mobile-card-table .resigned-email-cell { grid-column: 1 / -1; grid-row: 3; }
+    .employee-table.mobile-card-table .resigned-status-cell { grid-column: 1; grid-row: 4; border-bottom: 0 !important; }
+    .employee-table.mobile-card-table .resigned-action-cell { grid-column: 2; grid-row: 4; padding-block: .4rem !important; text-align: right !important; }
+    .employee-table.mobile-card-table .resigned-action-cell::before { display: none !important; }
+    .employee-table.mobile-card-table .resigned-name-cell strong { display: block; font-size: .88rem; line-height: 1.4; white-space: normal; }
+}

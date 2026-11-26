@@ -21,7 +21,7 @@ public sealed class CompositeAuthenticationStateProvider : AuthenticationStatePr
 
     public override async Task<AuthenticationState> GetAuthenticationStateAsync()
     {
-        if (await localSession.TryRestoreAsync())
+        if (await localSession.TryRestoreAsync() || localSession.CurrentUser is not null || localSession.SessionExpired)
             return new AuthenticationState(localSession.CreatePrincipal());
         return await microsoftProvider.GetAuthenticationStateAsync();
     }

@@ -24,6 +24,8 @@ public sealed class NavigationController(
 
         var leavePendingAccessTask = pageAccessService.HasAccess(employeeId, "LEAVE_PENDING", cancellationToken);
         var leaveRevisionAccessTask = pageAccessService.HasAccess(employeeId, "LEAVE_REVISIONS", cancellationToken);
+        var leaveVerifyAccessTask = pageAccessService.HasAccess(
+            employeeId, LeaveDocumentsController.VerificationPageKey, cancellationToken);
         var quotaAccessTask = pageAccessService.HasAccess(employeeId, "LEAVE_REQUEST_QUOTA", cancellationToken);
         var attendanceAccessTask = pageAccessService.HasAccess(employeeId, "ATTENDANCE_REVIEWS", cancellationToken);
         var employeeEditAccessTask = pageAccessService.HasAccess(employeeId, "EMPLOYEE_EDIT_REQUESTS", cancellationToken);
@@ -38,7 +40,7 @@ public sealed class NavigationController(
         var localAccountActionsTask = actionPermissionService.GetAllowedActions(employeeId, "LOCAL_ACCOUNTS", cancellationToken);
 
         await Task.WhenAll(
-            leavePendingAccessTask, leaveRevisionAccessTask, quotaAccessTask,
+            leavePendingAccessTask, leaveRevisionAccessTask, leaveVerifyAccessTask, quotaAccessTask,
             attendanceAccessTask, employeeEditAccessTask, preEmployeeAccessTask,
             localAccountAccessTask, leavePendingActionsTask, leaveRevisionActionsTask,
             quotaActionsTask, employeeEditActionsTask, preEmployeeActionsTask,
@@ -65,7 +67,7 @@ public sealed class NavigationController(
             leavePendingActions.Contains("APPROVE") || leavePendingActions.Contains("REJECT");
         var unrestrictedLeaveRevisions = leaveRevisionActions.Contains("VIEW_ALL");
 
-        const string sql = """
+        const string sql = $"""
             WITH document_reviewers AS
             (
                 SELECT document.id, document.status,
@@ -172,6 +174,15 @@ public sealed class NavigationController(
                 ELSE 0 END,
                 CASE WHEN @can_local_passwords THEN
                     (SELECT COUNT(*)::int FROM public.local_password_reset_requests WHERE status = 'PENDING')
+                ELSE 0 END,
+                CASE WHEN @can_leave_verify THEN
+                    (SELECT COUNT(*)::int
+                     FROM public.leave_documents d
+                     JOIN public.leave_types t ON t.id = d.leave_type_id
+                     WHERE {LeaveDocumentsController.VerificationLeaveTypes}
+                       AND NOT EXISTS (
+                           SELECT 1 FROM public.leave_document_verifications v
+                           WHERE v.leave_document_id = d.id))
                 ELSE 0 END
             """;
 
@@ -181,6 +192,7 @@ public sealed class NavigationController(
         command.Parameters.AddWithValue("can_leave_pending", canSeeLeavePending);
         command.Parameters.AddWithValue("unrestricted_leave_pending", unrestrictedLeavePending);
         command.Parameters.AddWithValue("can_leave_revisions", canSeeLeaveRevisions);
+        command.Parameters.AddWithValue("can_leave_verify", await leaveVerifyAccessTask);
         command.Parameters.AddWithValue("unrestricted_leave_revisions", unrestrictedLeaveRevisions);
         command.Parameters.AddWithValue("can_quota", canReviewQuota);
         command.Parameters.AddWithValue("can_attendance", canSeeAttendanceReviews);
@@ -191,11 +203,11 @@ public sealed class NavigationController(
         command.Parameters.AddWithValue("year_end", new DateOnly(today.Year, 12, 31));
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
-            return Ok(new NavigationPendingCountsDto(0, 0, 0, 0, 0, 0, 0));
+            return Ok(new NavigationPendingCountsDto(0, 0, 0, 0, 0, 0, 0, 0));
 
         return Ok(new NavigationPendingCountsDto(
             reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3),
-            reader.GetInt32(4), reader.GetInt32(5), reader.GetInt32(6)));
+            reader.GetInt32(4), reader.GetInt32(5), reader.GetInt32(6), reader.GetInt32(7)));
     }
 
     private static bool HasReviewAction(ISet<string> actions) =>

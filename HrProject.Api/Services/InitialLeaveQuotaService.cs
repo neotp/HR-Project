@@ -11,7 +11,8 @@ public static class InitialLeaveQuotaService
         DateOnly startDate,
         string actionBy,
         string actionByName,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string source = "PRE_EMPLOYEE_CONVERSION")
     {
         var quotaYear = startDate == default
             ? TimeZoneInfo.ConvertTimeBySystemTimeZoneId(
@@ -59,7 +60,7 @@ public static class InitialLeaveQuotaService
                    jsonb_build_object(
                        'quotaHours', inserted.quota_hours,
                        'quotaYear', @quota_year,
-                       'source', 'PRE_EMPLOYEE_CONVERSION'),
+                       'source', @source),
                    @action_by, @action_by_name
             FROM inserted_quotas inserted
             """;
@@ -69,6 +70,7 @@ public static class InitialLeaveQuotaService
         command.Parameters.AddWithValue("quota_year", quotaYear);
         command.Parameters.AddWithValue("action_by", actionBy);
         command.Parameters.AddWithValue("action_by_name", actionByName);
+        command.Parameters.AddWithValue("source", source);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 }

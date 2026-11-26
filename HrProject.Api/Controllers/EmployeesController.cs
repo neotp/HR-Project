@@ -15,7 +15,44 @@ public sealed class EmployeesController(
     PageActionPermissionService actionPermissionService,
     PageAccessService pageAccessService) : ControllerBase
 {
-    private const string BaseSelect = """
+    private const string ListResponsibilityProvince = """
+        COALESCE(NULLIF((
+            SELECT string_agg(master.name_th, ', ' ORDER BY link.display_order, master.display_order, master.name_th)
+            FROM public.employee_responsibility_provinces link
+            JOIN public.system_master_items master ON master.id = link.province_id
+            WHERE link.employee_id = e.id
+        ), ''), c.responsibility_province)
+        """;
+
+    private const string ListBrands = """
+        COALESCE(NULLIF((
+            SELECT string_agg(DISTINCT brand.brand_name, ', ' ORDER BY brand.brand_name)
+            FROM public.employee_product_targets target
+            JOIN public.brands brand ON brand.id=target.brand_id
+            WHERE target.employee_id=e.id AND target.is_current=TRUE AND brand.is_active=TRUE
+        ), ''), (
+            SELECT string_agg(brand.brand_name, ', ' ORDER BY relation.display_order, brand.display_order, brand.brand_name)
+            FROM public.employee_brands relation
+            JOIN public.brands brand ON brand.id = relation.brand_id
+            WHERE relation.employee_id = e.id AND brand.is_active = TRUE
+        ), '')
+        """;
+
+    private const string ListCommGroups = """
+        COALESCE(NULLIF((
+            SELECT string_agg(DISTINCT comm_group.comm_group_name, ', ' ORDER BY comm_group.comm_group_name)
+            FROM public.employee_product_targets target
+            JOIN public.comm_groups comm_group ON comm_group.id=target.comm_group_id
+            WHERE target.employee_id=e.id AND target.is_current=TRUE AND comm_group.is_active=TRUE
+        ), ''), (
+            SELECT string_agg(comm_group.comm_group_name, ', ' ORDER BY relation.display_order, comm_group.display_order, comm_group.comm_group_name)
+            FROM public.employee_comm_groups relation
+            JOIN public.comm_groups comm_group ON comm_group.id = relation.comm_group_id
+            WHERE relation.employee_id = e.id AND comm_group.is_active = TRUE
+        ), '')
+        """;
+
+    private const string BaseSelect = $"""
         SELECT e.id, e.employee_code,
                b.title, b.first_name_th, b.last_name_th, b.full_name_th,
                b.first_name_en, b.last_name_en, b.full_name_en, b.nickname,
@@ -27,12 +64,7 @@ public sealed class EmployeesController(
                c.buddy_name, c.employment_type, c.work_schedule, c.work_location,
                c.employee_status, c.internal_extension, c.direct_phone,
                c.company_mobile, c.mac_address, c.branch_code, c.branch_name,
-               COALESCE(NULLIF((
-                   SELECT string_agg(master.name_th, ', ' ORDER BY link.display_order, master.display_order, master.name_th)
-                   FROM public.employee_responsibility_provinces link
-                   JOIN public.system_master_items master ON master.id = link.province_id
-                   WHERE link.employee_id = e.id
-               ), ''), c.responsibility_province) AS responsibility_province,
+               {ListResponsibilityProvince} AS responsibility_province,
                c.checklist_type, c.products_responsible,
                c.start_date, c.appointment_date, c.provident_fund_start_date,
                c.work_experience_type, c.has_company_parking, c.can_travel_upcountry,
@@ -40,28 +72,9 @@ public sealed class EmployeesController(
                COALESCE(c.exclude_attendance_calculation, FALSE) AS exclude_attendance_calculation,
                COALESCE(c.supervisor_employee_id, '') AS supervisor_employee_id,
                COALESCE(c.leave_approver_employee_id, '') AS leave_approver_employee_id,
-               COALESCE(NULLIF((
-                   SELECT string_agg(DISTINCT brand.brand_name, ', ' ORDER BY brand.brand_name)
-                   FROM public.employee_product_targets target
-                   JOIN public.brands brand ON brand.id=target.brand_id
-                   WHERE target.employee_id=e.id AND target.is_current=TRUE AND brand.is_active=TRUE
-               ), ''), (
-                   SELECT string_agg(brand.brand_name, ', ' ORDER BY relation.display_order, brand.display_order, brand.brand_name)
-                   FROM public.employee_brands relation
-                   JOIN public.brands brand ON brand.id = relation.brand_id
-                   WHERE relation.employee_id = e.id AND brand.is_active = TRUE
-               ), '') AS brands,
-               COALESCE(NULLIF((
-                   SELECT string_agg(DISTINCT comm_group.comm_group_name, ', ' ORDER BY comm_group.comm_group_name)
-                   FROM public.employee_product_targets target
-                   JOIN public.comm_groups comm_group ON comm_group.id=target.comm_group_id
-                   WHERE target.employee_id=e.id AND target.is_current=TRUE AND comm_group.is_active=TRUE
-               ), ''), (
-                   SELECT string_agg(comm_group.comm_group_name, ', ' ORDER BY relation.display_order, comm_group.display_order, comm_group.comm_group_name)
-                   FROM public.employee_comm_groups relation
-                   JOIN public.comm_groups comm_group ON comm_group.id = relation.comm_group_id
-                   WHERE relation.employee_id = e.id AND comm_group.is_active = TRUE
-               ), '') AS comm_groups
+               {ListBrands} AS brands,
+               {ListCommGroups} AS comm_groups,
+               COALESCE(c.email2, '') AS email2
         FROM public.employees e
         LEFT JOIN public.employee_basic_info b ON b.employee_id = e.id
         LEFT JOIN public.employee_company_info c ON c.employee_id = e.id
@@ -73,39 +86,14 @@ public sealed class EmployeesController(
         "b.profile_image_data", "NULL::text AS profile_image_data",
         StringComparison.Ordinal);
 
-    private const string PageListSelect = """
+    private const string PageListSelect = $"""
         SELECT e.id, e.employee_code,
                COALESCE(NULLIF(BTRIM(b.full_name_th), ''),
                         BTRIM(CONCAT_WS(' ', b.first_name_th, b.last_name_th)), '') AS full_name,
                COALESCE(c.internal_extension, ''), c.start_date,
-               COALESCE(NULLIF((
-                   SELECT string_agg(master.name_th, ', ' ORDER BY link.display_order, master.display_order, master.name_th)
-                   FROM public.employee_responsibility_provinces link
-                   JOIN public.system_master_items master ON master.id=link.province_id
-                   WHERE link.employee_id=e.id
-               ), ''), c.responsibility_province, '') AS responsibility_province,
-               COALESCE(NULLIF((
-                   SELECT string_agg(DISTINCT brand.brand_name, ', ' ORDER BY brand.brand_name)
-                   FROM public.employee_product_targets target
-                   JOIN public.brands brand ON brand.id=target.brand_id
-                   WHERE target.employee_id=e.id AND target.is_current=TRUE AND brand.is_active=TRUE
-               ), ''), (
-                   SELECT string_agg(brand.brand_name, ', ' ORDER BY relation.display_order, brand.display_order, brand.brand_name)
-                   FROM public.employee_brands relation
-                   JOIN public.brands brand ON brand.id=relation.brand_id AND brand.is_active=TRUE
-                   WHERE relation.employee_id=e.id
-               ), '') AS brands,
-               COALESCE(NULLIF((
-                   SELECT string_agg(DISTINCT comm.comm_group_name, ', ' ORDER BY comm.comm_group_name)
-                   FROM public.employee_product_targets target
-                   JOIN public.comm_groups comm ON comm.id=target.comm_group_id
-                   WHERE target.employee_id=e.id AND target.is_current=TRUE AND comm.is_active=TRUE
-               ), ''), (
-                   SELECT string_agg(comm.comm_group_name, ', ' ORDER BY relation.display_order, comm.display_order, comm.comm_group_name)
-                   FROM public.employee_comm_groups relation
-                   JOIN public.comm_groups comm ON comm.id=relation.comm_group_id AND comm.is_active=TRUE
-                   WHERE relation.employee_id=e.id
-               ), '') AS comm_groups,
+               COALESCE({ListResponsibilityProvince}, '') AS responsibility_province,
+               {ListBrands} AS brands,
+               {ListCommGroups} AS comm_groups,
                COALESCE((
                    SELECT array_agg(name ORDER BY name)
                    FROM (
@@ -161,20 +149,21 @@ public sealed class EmployeesController(
     {
         var pageSize = Math.Clamp(request.PageSize, 1, 100);
         var requestedPage = Math.Max(1, request.Page);
+        var keyword = request.Keyword?.Trim();
 
         await using var countCommand = dataSource.CreateCommand(
             "SELECT COUNT(*) FROM public.employees e " +
             "LEFT JOIN public.employee_basic_info b ON b.employee_id=e.id " +
             "LEFT JOIN public.employee_company_info c ON c.employee_id=e.id " +
-            BuildListWhere(null));
-        AddListFilterParameters(countCommand, request);
+            BuildListWhere(!string.IsNullOrEmpty(keyword)));
+        AddListFilterParameters(countCommand, request, keyword);
         var totalItems = Convert.ToInt32(await countCommand.ExecuteScalarAsync(cancellationToken));
         var totalPages = Math.Max(1, (int)Math.Ceiling(totalItems / (double)pageSize));
         var page = Math.Min(requestedPage, totalPages);
 
         await using var command = dataSource.CreateCommand(
-            PageListSelect + BuildListWhere(" ORDER BY e.employee_code LIMIT @limit OFFSET @offset"));
-        AddListFilterParameters(command, request);
+            PageListSelect + BuildListWhere(!string.IsNullOrEmpty(keyword)) + " ORDER BY e.employee_code LIMIT @limit OFFSET @offset");
+        AddListFilterParameters(command, request, keyword);
         command.Parameters.AddWithValue("limit", pageSize);
         command.Parameters.AddWithValue("offset", (page - 1) * pageSize);
         var items = new List<EmployeeListItemDto>(pageSize);
@@ -193,12 +182,13 @@ public sealed class EmployeesController(
     public async Task<ActionResult<IReadOnlyList<int>>> GetFilteredIds(
         EmployeeListFilterRequest request, CancellationToken cancellationToken)
     {
+        var keyword = request.Keyword?.Trim();
         await using var command = dataSource.CreateCommand(
             "SELECT e.id FROM public.employees e " +
             "LEFT JOIN public.employee_basic_info b ON b.employee_id=e.id " +
             "LEFT JOIN public.employee_company_info c ON c.employee_id=e.id " +
-            BuildListWhere(" ORDER BY e.employee_code LIMIT 5001"));
-        AddListFilterParameters(command, request);
+            BuildListWhere(!string.IsNullOrEmpty(keyword)) + " ORDER BY e.employee_code LIMIT 5001");
+        AddListFilterParameters(command, request, keyword);
         var ids = new List<int>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken)) ids.Add(checked((int)reader.GetInt64(0)));
@@ -441,8 +431,13 @@ public sealed class EmployeesController(
         return employee;
     }
 
-    private static Employee RedactToBasic(Employee employee) =>
-        RedactForViewer(employee, false, false);
+    private static Employee RedactToBasic(Employee employee)
+    {
+        // The employee profile shows contact and reporting details.
+        employee.Email2 = string.Empty;
+        employee.ReportingToAssignments.Clear();
+        return RedactForViewer(employee, false, false);
+    }
 
     private static void RedactPersonalData(Employee employee)
     {
@@ -455,14 +450,28 @@ public sealed class EmployeesController(
         employee.BloodType = string.Empty;
         employee.IdCardAddress = string.Empty;
         employee.HouseRegistrationAddress = string.Empty;
+        employee.HouseRegistrationSameAsIdCard = false;
         employee.EmergencyContactName = string.Empty;
         employee.EmergencyContactPhone = string.Empty;
         employee.EmergencyContactAddress = string.Empty;
+        employee.EmergencyContactProvince = string.Empty;
+        employee.EmergencyContactDistrict = string.Empty;
+        employee.EmergencyContactSubdistrict = string.Empty;
+        employee.EmergencyContactPostalCode = string.Empty;
         employee.CurrentAddressMapUrl = string.Empty;
     }
 
     private static void RedactCompanyData(Employee employee)
     {
+        employee.ReportingToAssignments = employee.ReportingToAssignments
+            .Where(assignment => assignment.ReportingTypeCode != "LEAVE_APPROVE")
+            .Select(assignment => new EmployeeReportingTo
+            {
+                ReportingTypeCode = assignment.ReportingTypeCode,
+                ReportingTypeName = assignment.ReportingTypeName,
+                ApproverName = assignment.ApproverName
+            })
+            .ToList();
         employee.LotusNotesEmail = string.Empty;
         employee.Company = string.Empty;
         employee.Division = string.Empty;
@@ -628,11 +637,9 @@ public sealed class EmployeesController(
             return StatusCode(StatusCodes.Status403Forbidden, "ไม่มีสิทธิ์เพิ่มเอกสาร Recruit");
 
         var linkUrl = request.Url?.Trim() ?? string.Empty;
-        if (linkUrl.Length == 0 || linkUrl.Length > 2048 ||
-            !Uri.TryCreate(linkUrl, UriKind.Absolute, out var parsedUrl) ||
-            (parsedUrl.Scheme != Uri.UriSchemeHttp && parsedUrl.Scheme != Uri.UriSchemeHttps))
+        if (!RecruitDocumentUrl.IsValid(linkUrl))
         {
-            return BadRequest("กรุณาระบุลิงก์แบบเต็มที่ขึ้นต้นด้วย http:// หรือ https://");
+            return BadRequest($"กรุณาระบุลิงก์แบบเต็มที่ขึ้นต้นด้วย {RecruitDocumentUrl.SupportedFormats}");
         }
 
         const string employeeSql = "SELECT EXISTS (SELECT 1 FROM public.employees WHERE id = @id)";
@@ -759,9 +766,7 @@ public sealed class EmployeesController(
             var item = requests.LastOrDefault(value => value.RequestId == requestId);
             if (item is null)
             {
-                var changes = JsonSerializer.Deserialize<List<EmployeeFieldChangeDto>>(
-                    reader.GetString(11),
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
+                var changes = ReadFieldChanges(reader.GetString(11));
                 item = new EmployeeChangeHistoryBuilder(
                     requestId,
                     reader.GetString(1),
@@ -810,9 +815,7 @@ public sealed class EmployeesController(
                 var actionBy = activityReader.GetString(3);
                 var actionByName = activityReader.GetString(4);
                 var actionAt = activityReader.GetFieldValue<DateTimeOffset>(5);
-                var changes = JsonSerializer.Deserialize<List<EmployeeFieldChangeDto>>(
-                    activityReader.GetString(6),
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
+                var changes = ReadFieldChanges(activityReader.GetString(6));
                 result.Add(new EmployeeChangeHistoryDto(
                     -historyId,
                     action switch
@@ -1005,10 +1008,9 @@ public sealed class EmployeesController(
         if (string.IsNullOrWhiteSpace(employee.EmployeeCode) ||
             string.IsNullOrWhiteSpace(employee.FirstName) ||
             string.IsNullOrWhiteSpace(employee.LastName) ||
-            string.IsNullOrWhiteSpace(employee.Email) ||
             string.IsNullOrWhiteSpace(employee.Department) ||
             string.IsNullOrWhiteSpace(employee.Position))
-            return BadRequest("กรุณากรอกรหัสพนักงาน ชื่อ นามสกุล อีเมล แผนก และตำแหน่งให้ครบถ้วน");
+            return BadRequest("กรุณากรอกรหัสพนักงาน ชื่อ นามสกุล แผนก และตำแหน่งให้ครบถ้วน");
 
         if (!IsValidProfileImage(employee.ProfileImageDataUrl))
             return BadRequest("รูปโปรไฟล์ไม่ถูกต้องหรือมีขนาดใหญ่เกิน 2 MB");
@@ -1039,7 +1041,6 @@ public sealed class EmployeesController(
             await transaction.RollbackAsync(cancellationToken);
             return BadRequest(WorkScheduleValueValidator.InvalidMessage);
         }
-
         return CreatedAtAction(nameof(GetById), new { id = employee.Id },
             await FindById(employee.Id, cancellationToken));
     }
@@ -1104,7 +1105,11 @@ public sealed class EmployeesController(
                 current_address = @address,
                 emergency_contact_name = @emergency_name,
                 emergency_contact_phone = @emergency_phone,
-                emergency_contact_address = @emergency_address
+                emergency_contact_address = @emergency_address,
+                emergency_contact_province = @emergency_province,
+                emergency_contact_district = @emergency_district,
+                emergency_contact_subdistrict = @emergency_subdistrict,
+                emergency_contact_postal_code = @emergency_postal_code
             WHERE employee_id = @id
             """;
         await using (var command = new NpgsqlCommand(personalSql, connection, transaction))
@@ -1113,6 +1118,10 @@ public sealed class EmployeesController(
             Add(command, "emergency_name", submitted.EmergencyContactName);
             Add(command, "emergency_phone", submitted.EmergencyContactPhone);
             Add(command, "emergency_address", submitted.EmergencyContactAddress);
+            Add(command, "emergency_province", submitted.EmergencyContactProvince);
+            Add(command, "emergency_district", submitted.EmergencyContactDistrict);
+            Add(command, "emergency_subdistrict", submitted.EmergencyContactSubdistrict);
+            Add(command, "emergency_postal_code", submitted.EmergencyContactPostalCode);
             command.Parameters.AddWithValue("id", (long)id);
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
@@ -1182,13 +1191,15 @@ public sealed class EmployeesController(
 
             const string companySql = """
                 UPDATE public.employee_company_info SET
+                    email2 = @email2,
                     company_name = @company, business_unit = @bu,
                     department = @department, position_name = @position,
                     supervisor_name = @supervisor,
                     supervisor_employee_id = @supervisor_employee_id,
                     leave_approver_name = @approver,
                     leave_approver_employee_id = @leave_approver_employee_id,
-                    buddy_name = @buddy, work_schedule = @schedule,
+                    buddy_name = @buddy, employment_type = @employment_type,
+                    work_schedule = @schedule,
                     employee_status = @status,
                     internal_extension = @extension, direct_phone = @direct,
                     company_mobile = @company_mobile,
@@ -1204,6 +1215,7 @@ public sealed class EmployeesController(
             await using (var command = new NpgsqlCommand(companySql, connection, transaction))
             {
                 command.Parameters.AddWithValue("id", (long)id);
+                Add(command, "email2", submitted.Email2);
                 Add(command, "company", submitted.Company); Add(command, "bu", submitted.BusinessUnit);
                 Add(command, "department", submitted.Department); Add(command, "position", submitted.Position);
                 Add(command, "supervisor", submitted.SupervisorName);
@@ -1211,6 +1223,7 @@ public sealed class EmployeesController(
                 Add(command, "approver", submitted.LeaveApproverName);
                 Add(command, "leave_approver_employee_id", submitted.LeaveApproverEmployeeId);
                 Add(command, "buddy", submitted.BuddyName);
+                Add(command, "employment_type", submitted.EmploymentType);
                 Add(command, "schedule", submitted.WorkSchedule);
                 Add(command, "status", submitted.EmployeeStatus); Add(command, "extension", submitted.InternalExtension);
                 Add(command, "direct", submitted.DirectPhone); Add(command, "company_mobile", submitted.CompanyMobile);
@@ -1224,7 +1237,13 @@ public sealed class EmployeesController(
                     return NotFound();
             }
 
+            if (!string.Equals(existing.ResidenceProvince?.Trim(), submitted.ResidenceProvince?.Trim(), StringComparison.Ordinal))
+                await SetResidenceProvince(connection, transaction, id, submitted.ResidenceProvince, cancellationToken);
+
             await ReplaceResponsibilityProvinces(connection, transaction, id, submitted.ResponsibilityProvinces, submitted.ResponsibilityProvince, cancellationToken);
+            foreach (var assignment in submitted.ReportingToAssignments.Where(item => item.ReportingTypeCode != "LEAVE_APPROVE"))
+                await SetReportingTo(connection, transaction, id, assignment.ReportingTypeId,
+                    assignment.ApproverEmployeeCode, cancellationToken);
             await InsertEmployeeActivityHistory(
                 connection, transaction, id, "EMPLOYEE_INTERNAL_UPDATED",
                 "แก้ไขข้อมูลภายในบริษัทโดยตรง", "EMPLOYEE", id,
@@ -1243,6 +1262,11 @@ public sealed class EmployeesController(
         {
             await transaction.RollbackAsync(cancellationToken);
             return BadRequest(WorkScheduleValueValidator.InvalidMessage);
+        }
+        catch (ArgumentException exception)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return BadRequest(exception.Message);
         }
 
         return await GetById(id, cancellationToken);
@@ -1338,9 +1362,44 @@ public sealed class EmployeesController(
         if (!employeeId.HasValue)
             return null;
 
+        var syncMatchingAddresses = false;
         foreach (var change in changes)
+        {
             await ApplyApprovedChange(connection, transaction, employeeId.Value, change, cancellationToken);
+            syncMatchingAddresses |= change.FieldKey == "personal.currentAddress" ||
+                change.FieldKey.StartsWith("personal.residence", StringComparison.Ordinal) ||
+                change.FieldKey.StartsWith("personal.idCard", StringComparison.Ordinal) ||
+                change.FieldKey.StartsWith("personal.houseRegistration", StringComparison.Ordinal);
+        }
+        if (syncMatchingAddresses)
+            await SyncMatchingAddresses(connection, transaction, employeeId.Value, cancellationToken);
         return employeeId.Value;
+    }
+
+    internal static async Task<Employee?> FindByEmail(
+        NpgsqlDataSource source, string email, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+            return null;
+
+        var normalizedEmail = email.Trim().ToUpperInvariant();
+
+        long matchedId;
+        await using (var command = source.CreateCommand(MicrosoftEmployeeAccess.LoginCandidatesSql))
+        {
+            command.Parameters.AddWithValue("email", normalizedEmail);
+
+            var matchingIds = new List<long>(2);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+                matchingIds.Add(reader.GetInt64(0));
+
+            if (matchingIds.Count != 1)
+                return null;
+            matchedId = matchingIds[0];
+        }
+
+        return await FindById(source, checked((int)matchedId), cancellationToken);
     }
 
     internal static async Task<Employee?> FindByFullName(
@@ -1387,7 +1446,36 @@ public sealed class EmployeesController(
     private async Task<Employee?> FindById(int id, CancellationToken cancellationToken) =>
         await FindById(dataSource, id, cancellationToken);
 
-    private static string BuildListWhere(string? suffix) => """
+    private static readonly string ListKeywordPredicate = $"""
+           AND (
+                strpos(lower(concat_ws(chr(31),
+                    CASE WHEN BTRIM(e.employee_code) ~ '^[0-9]+$' AND length(BTRIM(e.employee_code)) < {EmployeeCodeFormat.Length}
+                         THEN lpad(BTRIM(e.employee_code), {EmployeeCodeFormat.Length}, '0') ELSE BTRIM(e.employee_code) END,
+                    b.title, COALESCE(NULLIF(BTRIM(b.full_name_th), ''),
+                                      BTRIM(CONCAT_WS(' ', b.first_name_th, b.last_name_th))),
+                    b.full_name_en, b.nickname, c.email2, c.company_mobile, b.personal_mobile, c.internal_extension,
+                    c.position_name, c.business_unit, c.department, c.supervisor_name, c.leave_approver_name,
+                    {ListResponsibilityProvince}, c.branch_name,
+                    (SELECT p.residence_province FROM public.employee_personal_info p WHERE p.employee_id=e.id),
+                    to_char(c.start_date, 'DD/MM/YYYY'), to_char(c.start_date, 'YYYY-MM-DD'),
+                    {ListBrands}, {ListCommGroups}, c.checklist_type
+                )), lower(@keyword)) > 0
+                OR EXISTS (
+                    SELECT 1
+                    FROM public.employee_reporting_to relation
+                    JOIN public.system_master_items type ON type.id=relation.reporting_type_id
+                    JOIN public.employee_basic_info approver ON approver.employee_id=relation.approver_employee_id
+                    WHERE relation.employee_id=e.id
+                      AND type.category_code='REPORTING_TO_TYPE' AND type.is_active=TRUE
+                      AND type.item_code <> 'LEAVE_APPROVE'
+                      AND strpos(lower(COALESCE(NULLIF(BTRIM(approver.full_name_th), ''),
+                                       BTRIM(CONCAT_WS(' ', approver.first_name_th, approver.last_name_th)))),
+                                 lower(@keyword)) > 0
+                )
+           )
+        """;
+
+    private static string BuildListWhere(bool hasKeyword) => """
          WHERE e.is_active = TRUE
            AND COALESCE(BTRIM(c.employee_status), '') <> 'ลาออก'
            AND (@employee_code = '' OR e.employee_code = @employee_code)
@@ -1395,6 +1483,7 @@ public sealed class EmployeesController(
            AND (@department = '' OR BTRIM(COALESCE(c.department, '')) = @department)
            AND (@position = '' OR BTRIM(COALESCE(c.position_name, '')) = @position)
            AND (@extension = '' OR COALESCE(c.internal_extension, '') ILIKE '%' || @extension || '%')
+           AND (@supervisor = '' OR strpos(lower(c.supervisor_name), lower(@supervisor)) > 0)
            AND (@province = '' OR
                 EXISTS (
                     SELECT 1 FROM public.employee_responsibility_provinces province_link
@@ -1416,19 +1505,23 @@ public sealed class EmployeesController(
                   AND (@brand='' OR LOWER(BTRIM(brand.brand_name))=LOWER(@brand))
                   AND (@comm_group='' OR LOWER(BTRIM(comm.comm_group_name))=LOWER(@comm_group))
            ))
-        """ + (suffix ?? string.Empty);
+        """ + (hasKeyword ? "\n" + ListKeywordPredicate : string.Empty);
 
-    private static void AddListFilterParameters(NpgsqlCommand command, EmployeeListFilterRequest request)
+    private static void AddListFilterParameters(
+        NpgsqlCommand command, EmployeeListFilterRequest request, string? keyword)
     {
         command.Parameters.AddWithValue("employee_code", (request.EmployeeCode ?? string.Empty).Trim());
         command.Parameters.AddWithValue("business_unit", (request.BusinessUnit ?? string.Empty).Trim());
         command.Parameters.AddWithValue("department", (request.Department ?? string.Empty).Trim());
         command.Parameters.AddWithValue("position", (request.Position ?? string.Empty).Trim());
         command.Parameters.AddWithValue("extension", (request.InternalExtension ?? string.Empty).Trim());
+        command.Parameters.AddWithValue("supervisor", (request.SupervisorName ?? string.Empty).Trim());
         command.Parameters.AddWithValue("province", (request.ResponsibilityProvince ?? string.Empty).Trim());
         command.Parameters.AddWithValue("product_bu", (request.ProductBusinessUnit ?? string.Empty).Trim());
         command.Parameters.AddWithValue("brand", (request.Brand ?? string.Empty).Trim());
         command.Parameters.AddWithValue("comm_group", (request.CommGroup ?? string.Empty).Trim());
+        if (!string.IsNullOrEmpty(keyword))
+            command.Parameters.AddWithValue("keyword", keyword);
     }
 
     private async Task<List<string>> ReadDistinctValues(
@@ -1469,6 +1562,7 @@ public sealed class EmployeesController(
         }
         if (employee is null)
             return null;
+        await LoadReportingTo(source, employee, cancellationToken);
         await LoadPersonal(source, employee, cancellationToken);
         await LoadFamily(source, employee, cancellationToken);
         await LoadAccounting(source, employee, cancellationToken);
@@ -1499,8 +1593,91 @@ public sealed class EmployeesController(
         LotusNotesEmail = S(reader, 45), ExcludeAttendanceCalculation = reader.GetBoolean(46),
         SupervisorEmployeeId = S(reader, 47), LeaveApproverEmployeeId = S(reader, 48),
         Brand = S(reader, 49), Brands = SplitResponsibilityProvinces(S(reader, 49)),
-        CommGroup = S(reader, 50), CommGroups = SplitResponsibilityProvinces(S(reader, 50))
+        CommGroup = S(reader, 50), CommGroups = SplitResponsibilityProvinces(S(reader, 50)),
+        Email2 = S(reader, 51)
     };
+
+    private static async Task LoadReportingTo(NpgsqlDataSource source, Employee employee, CancellationToken token)
+    {
+        const string sql = """
+            SELECT type.id, type.item_code, type.name_th,
+                   COALESCE(approver.employee_code, ''),
+                   COALESCE(NULLIF(BTRIM(b.full_name_th), ''),
+                            BTRIM(CONCAT_WS(' ', b.first_name_th, b.last_name_th)), '')
+            FROM public.system_master_items type
+            LEFT JOIN public.employee_reporting_to relation
+                ON relation.reporting_type_id = type.id AND relation.employee_id = @employee_id
+            LEFT JOIN public.employees approver ON approver.id = relation.approver_employee_id
+            LEFT JOIN public.employee_basic_info b ON b.employee_id = approver.id
+            WHERE type.category_code = 'REPORTING_TO_TYPE' AND type.is_active = TRUE
+            ORDER BY type.display_order, type.id
+            """;
+        await using var command = source.CreateCommand(sql);
+        command.Parameters.AddWithValue("employee_id", (long)employee.Id);
+        await using var reader = await command.ExecuteReaderAsync(token);
+        while (await reader.ReadAsync(token))
+        {
+            employee.ReportingToAssignments.Add(new EmployeeReportingTo
+            {
+                ReportingTypeId = reader.GetInt64(0),
+                ReportingTypeCode = reader.GetString(1),
+                ReportingTypeName = reader.GetString(2),
+                ApproverEmployeeCode = reader.GetString(3),
+                ApproverName = reader.GetString(4)
+            });
+        }
+    }
+
+    private static async Task SetReportingTo(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, long employeeId,
+        long typeId, string? approverCode, CancellationToken token)
+    {
+        await using var validateType = new NpgsqlCommand("""
+            SELECT item_code FROM public.system_master_items
+            WHERE id = @type_id AND category_code = 'REPORTING_TO_TYPE' AND is_active = TRUE
+            """, connection, transaction);
+        validateType.Parameters.AddWithValue("type_id", typeId);
+        var typeCode = (string?)await validateType.ExecuteScalarAsync(token);
+        if (typeCode is null || typeCode == "LEAVE_APPROVE")
+            throw new ArgumentException("ประเภท Reporting To ไม่ถูกต้อง");
+
+        var code = approverCode?.Trim() ?? string.Empty;
+        if (code.Length == 0)
+        {
+            await using var delete = new NpgsqlCommand("""
+                DELETE FROM public.employee_reporting_to
+                WHERE employee_id = @employee_id AND reporting_type_id = @type_id
+                """, connection, transaction);
+            delete.Parameters.AddWithValue("employee_id", employeeId);
+            delete.Parameters.AddWithValue("type_id", typeId);
+            await delete.ExecuteNonQueryAsync(token);
+            return;
+        }
+
+        await using var upsert = new NpgsqlCommand("""
+            INSERT INTO public.employee_reporting_to
+                (employee_id, reporting_type_id, approver_employee_id)
+            SELECT @employee_id, @type_id, id FROM public.employees
+            WHERE employee_code = @approver_code AND is_active = TRUE AND id <> @employee_id
+            ON CONFLICT (employee_id, reporting_type_id)
+            DO UPDATE SET approver_employee_id = EXCLUDED.approver_employee_id,
+                          updated_at = CURRENT_TIMESTAMP
+            """, connection, transaction);
+        upsert.Parameters.AddWithValue("employee_id", employeeId);
+        upsert.Parameters.AddWithValue("type_id", typeId);
+        upsert.Parameters.AddWithValue("approver_code", code);
+        if (await upsert.ExecuteNonQueryAsync(token) == 0)
+            throw new ArgumentException("ไม่พบพนักงานที่เลือกเป็น Reporting To");
+    }
+
+    internal static bool TryGetReportingTypeId(string fieldKey, out long typeId)
+    {
+        const string prefix = "internal.reportingTo.";
+        typeId = 0;
+        return fieldKey.StartsWith(prefix, StringComparison.Ordinal) &&
+            long.TryParse(fieldKey.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out typeId) &&
+            typeId > 0;
+    }
 
     private static async Task LoadPersonal(NpgsqlDataSource source, Employee employee, CancellationToken token)
     {
@@ -1513,7 +1690,10 @@ public sealed class EmployeesController(
                    id_card_subdistrict, id_card_postal_code,
                    house_registration_same_as_current, house_registration_province,
                    house_registration_district, house_registration_subdistrict,
-                   house_registration_postal_code
+                   house_registration_postal_code,
+                   emergency_contact_province, emergency_contact_district,
+                   emergency_contact_subdistrict, emergency_contact_postal_code,
+                   house_registration_same_as_id_card
             FROM public.employee_personal_info WHERE employee_id = @id
             """;
         await using var command = source.CreateCommand(sql);
@@ -1534,6 +1714,9 @@ public sealed class EmployeesController(
         employee.HouseRegistrationSameAsCurrent = reader.GetBoolean(20);
         employee.HouseRegistrationProvince = S(reader, 21); employee.HouseRegistrationDistrict = S(reader, 22);
         employee.HouseRegistrationSubdistrict = S(reader, 23); employee.HouseRegistrationPostalCode = S(reader, 24);
+        employee.EmergencyContactProvince = S(reader, 25); employee.EmergencyContactDistrict = S(reader, 26);
+        employee.EmergencyContactSubdistrict = S(reader, 27); employee.EmergencyContactPostalCode = S(reader, 28);
+        employee.HouseRegistrationSameAsIdCard = reader.GetBoolean(29);
     }
 
     private static async Task LoadFamily(NpgsqlDataSource source, Employee employee, CancellationToken token)
@@ -1628,10 +1811,10 @@ public sealed class EmployeesController(
             """;
         await using (var command = new NpgsqlCommand(basic,c,t)) { command.Parameters.AddWithValue("id",(long)e.Id); Add(command,"title",e.Title); Add(command,"first",e.FirstName); Add(command,"last",e.LastName); Add(command,"thai",e.ThaiFullName); Add(command,"english",e.EnglishFullName); Add(command,"nickname",e.Nickname); Add(command,"lotus_notes_email",e.LotusNotesEmail); Add(command,"email",e.Email); Add(command,"mobile",e.PersonalMobile); Add(command,"home",e.HomePhone); Add(command,"image",e.ProfileImageDataUrl); await command.ExecuteNonQueryAsync(token); }
         const string company = """
-            INSERT INTO public.employee_company_info(employee_id,company_name,business_unit,division,department,section_name,position_name,job_code,supervisor_name,supervisor_employee_id,leave_approver_name,leave_approver_employee_id,functional_supervisor_name,buddy_name,employment_type,work_schedule,work_location,employee_status,internal_extension,direct_phone,company_mobile,mac_address,branch_code,branch_name,responsibility_province,checklist_type,products_responsible,start_date,appointment_date,provident_fund_start_date,work_experience_type,has_company_parking,can_travel_upcountry,exclude_attendance_calculation)
-            VALUES(@id,@company,@bu,@division,@department,@section,@position,@job,@supervisor,@supervisor_employee_id,@approver,@leave_approver_employee_id,@functional,@buddy,@employment,@schedule,@location,@status,@extension,@direct,@company_mobile,@mac,@branch_code,@branch_name,@province,@checklist,@products,@start,@appointment,@fund,@experience,@parking,@travel,@exclude_attendance)
+            INSERT INTO public.employee_company_info(employee_id,email2,company_name,business_unit,division,department,section_name,position_name,job_code,supervisor_name,supervisor_employee_id,leave_approver_name,leave_approver_employee_id,functional_supervisor_name,buddy_name,employment_type,work_schedule,work_location,employee_status,internal_extension,direct_phone,company_mobile,mac_address,branch_code,branch_name,responsibility_province,checklist_type,products_responsible,start_date,appointment_date,provident_fund_start_date,work_experience_type,has_company_parking,can_travel_upcountry,exclude_attendance_calculation)
+            VALUES(@id,@email2,@company,@bu,@division,@department,@section,@position,@job,@supervisor,@supervisor_employee_id,@approver,@leave_approver_employee_id,@functional,@buddy,@employment,@schedule,@location,@status,@extension,@direct,@company_mobile,@mac,@branch_code,@branch_name,@province,@checklist,@products,@start,@appointment,@fund,@experience,@parking,@travel,@exclude_attendance)
             """;
-        await using (var command = new NpgsqlCommand(company,c,t)) { command.Parameters.AddWithValue("id",(long)e.Id); Add(command,"company",e.Company); Add(command,"bu",e.BusinessUnit); Add(command,"division",e.Division); Add(command,"department",e.Department); Add(command,"section",e.Section); Add(command,"position",e.Position); Add(command,"job",e.JobCode); Add(command,"supervisor",e.SupervisorName); Add(command,"supervisor_employee_id",e.SupervisorEmployeeId); Add(command,"approver",e.LeaveApproverName); Add(command,"leave_approver_employee_id",e.LeaveApproverEmployeeId); Add(command,"functional",e.FunctionalSupervisorName); Add(command,"buddy",e.BuddyName); Add(command,"employment",e.EmploymentType); Add(command,"schedule",e.WorkSchedule); Add(command,"location",e.WorkLocation); Add(command,"status",e.EmployeeStatus); Add(command,"extension",e.InternalExtension); Add(command,"direct",e.DirectPhone); Add(command,"company_mobile",e.CompanyMobile); Add(command,"mac",e.MacAddress); Add(command,"branch_code",e.BranchCode); Add(command,"branch_name",e.BranchName); Add(command,"province",JoinResponsibilityProvinces(e.ResponsibilityProvinces,e.ResponsibilityProvince)); Add(command,"checklist",e.ChecklistType); Add(command,"products",e.ProductsResponsible); AddDate(command,"start",e.StartDate==default?null:e.StartDate); AddDate(command,"appointment",e.AppointmentDate); AddDate(command,"fund",e.ProvidentFundStartDate); Add(command,"experience",e.WorkExperienceType); AddBoolean(command,"parking",e.HasCompanyParking); AddBoolean(command,"travel",e.CanTravelUpcountry); command.Parameters.AddWithValue("exclude_attendance",e.ExcludeAttendanceCalculation); await command.ExecuteNonQueryAsync(token); }
+        await using (var command = new NpgsqlCommand(company,c,t)) { command.Parameters.AddWithValue("id",(long)e.Id); Add(command,"email2",e.Email2); Add(command,"company",e.Company); Add(command,"bu",e.BusinessUnit); Add(command,"division",e.Division); Add(command,"department",e.Department); Add(command,"section",e.Section); Add(command,"position",e.Position); Add(command,"job",e.JobCode); Add(command,"supervisor",e.SupervisorName); Add(command,"supervisor_employee_id",e.SupervisorEmployeeId); Add(command,"approver",e.LeaveApproverName); Add(command,"leave_approver_employee_id",e.LeaveApproverEmployeeId); Add(command,"functional",e.FunctionalSupervisorName); Add(command,"buddy",e.BuddyName); Add(command,"employment",e.EmploymentType); Add(command,"schedule",e.WorkSchedule); Add(command,"location",e.WorkLocation); Add(command,"status",e.EmployeeStatus); Add(command,"extension",e.InternalExtension); Add(command,"direct",e.DirectPhone); Add(command,"company_mobile",e.CompanyMobile); Add(command,"mac",e.MacAddress); Add(command,"branch_code",e.BranchCode); Add(command,"branch_name",e.BranchName); Add(command,"province",JoinResponsibilityProvinces(e.ResponsibilityProvinces,e.ResponsibilityProvince)); Add(command,"checklist",e.ChecklistType); Add(command,"products",e.ProductsResponsible); AddDate(command,"start",e.StartDate==default?null:e.StartDate); AddDate(command,"appointment",e.AppointmentDate); AddDate(command,"fund",e.ProvidentFundStartDate); Add(command,"experience",e.WorkExperienceType); AddBoolean(command,"parking",e.HasCompanyParking); AddBoolean(command,"travel",e.CanTravelUpcountry); command.Parameters.AddWithValue("exclude_attendance",e.ExcludeAttendanceCalculation); await command.ExecuteNonQueryAsync(token); }
         const string personal = """
             INSERT INTO public.employee_personal_info(
                 employee_id,national_id,birth_date,gender,religion,blood_type,
@@ -1639,15 +1822,16 @@ public sealed class EmployeesController(
                 id_card_address,id_card_same_as_current,id_card_province,id_card_district,id_card_subdistrict,id_card_postal_code,
                 house_registration_address,house_registration_same_as_current,house_registration_province,
                 house_registration_district,house_registration_subdistrict,house_registration_postal_code,
-                emergency_contact_name,emergency_contact_phone,emergency_contact_address)
+                emergency_contact_name,emergency_contact_phone,emergency_contact_address,
+                emergency_contact_province,emergency_contact_district,emergency_contact_subdistrict,emergency_contact_postal_code)
             VALUES(
                 @id,@national_id,@birth_date,@gender,@religion,@blood,
                 @province,@district,@subdistrict,@postal_code,@current,
                 @id_address,@id_same,@id_province,@id_district,@id_subdistrict,@id_postal,
                 @house,@house_same,@house_province,@house_district,@house_subdistrict,@house_postal,
-                @emergency,@phone,@emergency_address)
+                @emergency,@phone,@emergency_address,@emergency_province,@emergency_district,@emergency_subdistrict,@emergency_postal_code)
             """;
-        await using (var command = new NpgsqlCommand(personal,c,t)) { command.Parameters.AddWithValue("id",(long)e.Id); Add(command,"national_id",e.NationalId); AddDate(command,"birth_date",e.BirthDate); Add(command,"gender",e.Gender); Add(command,"religion",e.Religion); Add(command,"blood",e.BloodType); Add(command,"province",e.ResidenceProvince); Add(command,"district",e.ResidenceDistrict); Add(command,"subdistrict",e.ResidenceSubdistrict); Add(command,"postal_code",e.ResidencePostalCode); Add(command,"current",e.CurrentAddress); Add(command,"id_address",e.IdCardSameAsCurrent?e.CurrentAddress:e.IdCardAddress); command.Parameters.AddWithValue("id_same",e.IdCardSameAsCurrent); Add(command,"id_province",e.IdCardSameAsCurrent?e.ResidenceProvince:e.IdCardProvince); Add(command,"id_district",e.IdCardSameAsCurrent?e.ResidenceDistrict:e.IdCardDistrict); Add(command,"id_subdistrict",e.IdCardSameAsCurrent?e.ResidenceSubdistrict:e.IdCardSubdistrict); Add(command,"id_postal",e.IdCardSameAsCurrent?e.ResidencePostalCode:e.IdCardPostalCode); Add(command,"house",e.HouseRegistrationSameAsCurrent?e.CurrentAddress:e.HouseRegistrationAddress); command.Parameters.AddWithValue("house_same",e.HouseRegistrationSameAsCurrent); Add(command,"house_province",e.HouseRegistrationSameAsCurrent?e.ResidenceProvince:e.HouseRegistrationProvince); Add(command,"house_district",e.HouseRegistrationSameAsCurrent?e.ResidenceDistrict:e.HouseRegistrationDistrict); Add(command,"house_subdistrict",e.HouseRegistrationSameAsCurrent?e.ResidenceSubdistrict:e.HouseRegistrationSubdistrict); Add(command,"house_postal",e.HouseRegistrationSameAsCurrent?e.ResidencePostalCode:e.HouseRegistrationPostalCode); Add(command,"emergency",e.EmergencyContactName); Add(command,"phone",e.EmergencyContactPhone); Add(command,"emergency_address",e.EmergencyContactAddress); await command.ExecuteNonQueryAsync(token); }
+        await using (var command = new NpgsqlCommand(personal,c,t)) { command.Parameters.AddWithValue("id",(long)e.Id); Add(command,"national_id",e.NationalId); AddDate(command,"birth_date",e.BirthDate); Add(command,"gender",e.Gender); Add(command,"religion",e.Religion); Add(command,"blood",e.BloodType); Add(command,"province",e.ResidenceProvince); Add(command,"district",e.ResidenceDistrict); Add(command,"subdistrict",e.ResidenceSubdistrict); Add(command,"postal_code",e.ResidencePostalCode); Add(command,"current",e.CurrentAddress); Add(command,"id_address",e.IdCardSameAsCurrent?e.CurrentAddress:e.IdCardAddress); command.Parameters.AddWithValue("id_same",e.IdCardSameAsCurrent); Add(command,"id_province",e.IdCardSameAsCurrent?e.ResidenceProvince:e.IdCardProvince); Add(command,"id_district",e.IdCardSameAsCurrent?e.ResidenceDistrict:e.IdCardDistrict); Add(command,"id_subdistrict",e.IdCardSameAsCurrent?e.ResidenceSubdistrict:e.IdCardSubdistrict); Add(command,"id_postal",e.IdCardSameAsCurrent?e.ResidencePostalCode:e.IdCardPostalCode); Add(command,"house",e.HouseRegistrationSameAsCurrent?e.CurrentAddress:e.HouseRegistrationAddress); command.Parameters.AddWithValue("house_same",e.HouseRegistrationSameAsCurrent); Add(command,"house_province",e.HouseRegistrationSameAsCurrent?e.ResidenceProvince:e.HouseRegistrationProvince); Add(command,"house_district",e.HouseRegistrationSameAsCurrent?e.ResidenceDistrict:e.HouseRegistrationDistrict); Add(command,"house_subdistrict",e.HouseRegistrationSameAsCurrent?e.ResidenceSubdistrict:e.HouseRegistrationSubdistrict); Add(command,"house_postal",e.HouseRegistrationSameAsCurrent?e.ResidencePostalCode:e.HouseRegistrationPostalCode); Add(command,"emergency",e.EmergencyContactName); Add(command,"phone",e.EmergencyContactPhone); Add(command,"emergency_address",e.EmergencyContactAddress); Add(command,"emergency_province",e.EmergencyContactProvince); Add(command,"emergency_district",e.EmergencyContactDistrict); Add(command,"emergency_subdistrict",e.EmergencyContactSubdistrict); Add(command,"emergency_postal_code",e.EmergencyContactPostalCode); await command.ExecuteNonQueryAsync(token); }
         await using (var command = new NpgsqlCommand("INSERT INTO public.employee_family_info(employee_id,marital_status,family_member_name,family_relationship,family_phone,family_occupation,current_address_map_url) VALUES(@id,@marital,@name,@relationship,@phone,@occupation,@map)",c,t)) { command.Parameters.AddWithValue("id",(long)e.Id); Add(command,"marital",e.MaritalStatus); Add(command,"name",e.FamilyMemberName); Add(command,"relationship",e.FamilyRelationship); Add(command,"phone",e.FamilyPhone); Add(command,"occupation",e.FamilyOccupation); Add(command,"map",e.CurrentAddressMapUrl); await command.ExecuteNonQueryAsync(token); }
         await using (var command = new NpgsqlCommand("INSERT INTO public.employee_accounting_info(employee_id,bank_name,bank_branch,account_name,account_number,account_type,promptpay_id,social_security_number,taxpayer_identification_number,salary_account_number) VALUES(@id,@bank,@branch,@account_name,@account_number,@account_type,@promptpay,@social_security,@taxpayer_id,@salary_account)",c,t)) { command.Parameters.AddWithValue("id",(long)e.Id); Add(command,"bank",e.BankName); Add(command,"branch",e.BankBranch); Add(command,"account_name",e.BankAccountName); Add(command,"account_number",e.BankAccountNumber); Add(command,"account_type",e.BankAccountType); Add(command,"promptpay",e.PromptPayId); Add(command,"social_security",e.SocialSecurityNumber); Add(command,"taxpayer_id",e.TaxpayerIdentificationNumber); Add(command,"salary_account",e.SalaryAccountNumber); await command.ExecuteNonQueryAsync(token); }
     }
@@ -1716,6 +1900,16 @@ public sealed class EmployeesController(
         CancellationToken cancellationToken)
     {
         var value = change.NewValue?.Trim() ?? string.Empty;
+        if (TryGetReportingTypeId(change.FieldKey, out var reportingTypeId))
+        {
+            await SetReportingTo(connection, transaction, employeeId, reportingTypeId, value, cancellationToken);
+            return;
+        }
+        if (change.FieldKey == "internal.residenceProvince")
+        {
+            await SetResidenceProvince(connection, transaction, employeeId, value, cancellationToken);
+            return;
+        }
         var accountingColumn = change.FieldKey switch
         {
             "accounting.bankName" => "bank_name",
@@ -1770,6 +1964,7 @@ public sealed class EmployeesController(
             "nickname" => "UPDATE public.employee_basic_info SET nickname=@value WHERE employee_id=@id",
             "lotusNotesEmail" => "UPDATE public.employee_basic_info SET email_alias=@value WHERE employee_id=@id",
             "email" => "UPDATE public.employee_basic_info SET email_address=@value WHERE employee_id=@id",
+            "internal.email2" => "UPDATE public.employee_company_info SET email2=@value WHERE employee_id=@id",
             "personalMobile" => "UPDATE public.employee_basic_info SET personal_mobile=@value WHERE employee_id=@id",
             "homePhone" => "UPDATE public.employee_basic_info SET home_phone=@value WHERE employee_id=@id",
             "personal.nationalId" => "UPDATE public.employee_personal_info SET national_id=@value WHERE employee_id=@id",
@@ -1794,6 +1989,10 @@ public sealed class EmployeesController(
             "personal.emergencyContactName" => "UPDATE public.employee_personal_info SET emergency_contact_name=@value WHERE employee_id=@id",
             "personal.emergencyContactPhone" => "UPDATE public.employee_personal_info SET emergency_contact_phone=@value WHERE employee_id=@id",
             "personal.emergencyContactAddress" => "UPDATE public.employee_personal_info SET emergency_contact_address=@value WHERE employee_id=@id",
+            "personal.emergencyContactProvince" => "UPDATE public.employee_personal_info SET emergency_contact_province=@value WHERE employee_id=@id",
+            "personal.emergencyContactDistrict" => "UPDATE public.employee_personal_info SET emergency_contact_district=@value WHERE employee_id=@id",
+            "personal.emergencyContactSubdistrict" => "UPDATE public.employee_personal_info SET emergency_contact_subdistrict=@value WHERE employee_id=@id",
+            "personal.emergencyContactPostalCode" => "UPDATE public.employee_personal_info SET emergency_contact_postal_code=@value WHERE employee_id=@id",
             "internal.company" => "UPDATE public.employee_company_info SET company_name=@value WHERE employee_id=@id",
             "internal.businessUnit" => "UPDATE public.employee_company_info SET business_unit=@value WHERE employee_id=@id",
             "internal.division" => "UPDATE public.employee_company_info SET division=@value WHERE employee_id=@id",
@@ -1835,9 +2034,6 @@ public sealed class EmployeesController(
             command.Parameters.Add("value", NpgsqlDbType.Text).Value =
                 string.IsNullOrWhiteSpace(value) ? DBNull.Value : value;
             await command.ExecuteNonQueryAsync(cancellationToken);
-            if (change.FieldKey is "personal.currentAddress" or "personal.residenceProvince" or
-                "personal.residenceDistrict" or "personal.residenceSubdistrict" or "personal.residencePostalCode")
-                await SyncMatchingAddresses(connection, transaction, employeeId, cancellationToken);
             return;
         }
 
@@ -1845,11 +2041,23 @@ public sealed class EmployeesController(
         {
             "personal.birthDate" => "UPDATE public.employee_personal_info SET birth_date=NULLIF(@value, '')::date WHERE employee_id=@id",
             "personal.idCardSameAsCurrent" => "UPDATE public.employee_personal_info SET id_card_same_as_current=NULLIF(@value, '')::boolean WHERE employee_id=@id",
-            "personal.houseRegistrationSameAsCurrent" => "UPDATE public.employee_personal_info SET house_registration_same_as_current=NULLIF(@value, '')::boolean WHERE employee_id=@id",
+            "personal.houseRegistrationSameAsCurrent" => """
+                UPDATE public.employee_personal_info
+                SET house_registration_same_as_current = @value::boolean,
+                    house_registration_same_as_id_card = house_registration_same_as_id_card AND NOT @value::boolean
+                WHERE employee_id = @id
+                """,
+            "personal.houseRegistrationSameAsIdCard" => """
+                UPDATE public.employee_personal_info
+                SET house_registration_same_as_id_card = @value::boolean,
+                    house_registration_same_as_current = house_registration_same_as_current AND NOT @value::boolean
+                WHERE employee_id = @id
+                """,
             "internal.startDate" => "UPDATE public.employee_company_info SET start_date=NULLIF(@value, '')::date WHERE employee_id=@id",
             "internal.appointmentDate" => "UPDATE public.employee_company_info SET appointment_date=NULLIF(@value, '')::date WHERE employee_id=@id",
             "internal.providentFundStartDate" => "UPDATE public.employee_company_info SET provident_fund_start_date=NULLIF(@value, '')::date WHERE employee_id=@id",
             "internal.hasCompanyParking" => "UPDATE public.employee_company_info SET has_company_parking=NULLIF(@value, '')::boolean WHERE employee_id=@id",
+            "internal.canTravelUpcountry" => "UPDATE public.employee_company_info SET can_travel_upcountry=NULLIF(@value, '')::boolean WHERE employee_id=@id",
             "internal.excludeAttendance" => "UPDATE public.employee_company_info SET exclude_attendance_calculation=NULLIF(@value, '')::boolean WHERE employee_id=@id",
             _ => null
         };
@@ -1859,8 +2067,6 @@ public sealed class EmployeesController(
             command.Parameters.AddWithValue("id", employeeId);
             command.Parameters.AddWithValue("value", value);
             await command.ExecuteNonQueryAsync(cancellationToken);
-            if (change.FieldKey is "personal.idCardSameAsCurrent" or "personal.houseRegistrationSameAsCurrent")
-                await SyncMatchingAddresses(connection, transaction, employeeId, cancellationToken);
             return;
         }
 
@@ -1888,6 +2094,26 @@ public sealed class EmployeesController(
         throw new InvalidOperationException($"Unsupported employee edit field: {change.FieldKey}");
     }
 
+    private static async Task SetResidenceProvince(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, long employeeId,
+        string? province, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("""
+            INSERT INTO public.employee_personal_info (employee_id, residence_province)
+            VALUES (@id, @province)
+            ON CONFLICT (employee_id) DO UPDATE SET
+                residence_province = EXCLUDED.residence_province,
+                residence_district = NULL,
+                residence_subdistrict = NULL,
+                residence_postal_code = NULL
+            WHERE employee_personal_info.residence_province IS DISTINCT FROM EXCLUDED.residence_province
+            """, connection, transaction);
+        command.Parameters.AddWithValue("id", employeeId);
+        Add(command, "province", province);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+        await SyncMatchingAddresses(connection, transaction, employeeId, cancellationToken);
+    }
+
     private static async Task SyncMatchingAddresses(
         NpgsqlConnection connection, NpgsqlTransaction transaction, long employeeId,
         CancellationToken cancellationToken)
@@ -1899,11 +2125,21 @@ public sealed class EmployeesController(
                 id_card_district = CASE WHEN id_card_same_as_current THEN residence_district ELSE id_card_district END,
                 id_card_subdistrict = CASE WHEN id_card_same_as_current THEN residence_subdistrict ELSE id_card_subdistrict END,
                 id_card_postal_code = CASE WHEN id_card_same_as_current THEN residence_postal_code ELSE id_card_postal_code END,
-                house_registration_address = CASE WHEN house_registration_same_as_current THEN current_address ELSE house_registration_address END,
-                house_registration_province = CASE WHEN house_registration_same_as_current THEN residence_province ELSE house_registration_province END,
-                house_registration_district = CASE WHEN house_registration_same_as_current THEN residence_district ELSE house_registration_district END,
-                house_registration_subdistrict = CASE WHEN house_registration_same_as_current THEN residence_subdistrict ELSE house_registration_subdistrict END,
-                house_registration_postal_code = CASE WHEN house_registration_same_as_current THEN residence_postal_code ELSE house_registration_postal_code END
+                house_registration_address = CASE
+                    WHEN house_registration_same_as_current OR (house_registration_same_as_id_card AND id_card_same_as_current) THEN current_address
+                    WHEN house_registration_same_as_id_card THEN id_card_address ELSE house_registration_address END,
+                house_registration_province = CASE
+                    WHEN house_registration_same_as_current OR (house_registration_same_as_id_card AND id_card_same_as_current) THEN residence_province
+                    WHEN house_registration_same_as_id_card THEN id_card_province ELSE house_registration_province END,
+                house_registration_district = CASE
+                    WHEN house_registration_same_as_current OR (house_registration_same_as_id_card AND id_card_same_as_current) THEN residence_district
+                    WHEN house_registration_same_as_id_card THEN id_card_district ELSE house_registration_district END,
+                house_registration_subdistrict = CASE
+                    WHEN house_registration_same_as_current OR (house_registration_same_as_id_card AND id_card_same_as_current) THEN residence_subdistrict
+                    WHEN house_registration_same_as_id_card THEN id_card_subdistrict ELSE house_registration_subdistrict END,
+                house_registration_postal_code = CASE
+                    WHEN house_registration_same_as_current OR (house_registration_same_as_id_card AND id_card_same_as_current) THEN residence_postal_code
+                    WHEN house_registration_same_as_id_card THEN id_card_postal_code ELSE house_registration_postal_code END
             WHERE employee_id = @id
             """;
         await using var command = new NpgsqlCommand(sql, connection, transaction);
@@ -2024,6 +2260,18 @@ public sealed class EmployeesController(
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    internal static List<EmployeeFieldChangeDto> ReadFieldChanges(string json)
+    {
+        var changes = JsonSerializer.Deserialize<List<EmployeeFieldChangeDto>>(
+            json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
+        for (var index = 0; index < changes.Count; index++)
+        {
+            if (string.Equals(changes[index].FieldKey, "internal.email2", StringComparison.OrdinalIgnoreCase))
+                changes[index] = changes[index] with { FieldName = "Email" };
+        }
+        return changes;
+    }
+
     private static IReadOnlyList<EmployeeFieldChangeDto> BuildDirectChanges(
         string section, Employee existing, Employee submitted)
     {
@@ -2041,21 +2289,30 @@ public sealed class EmployeesController(
             case "internal":
                 AddChange("internal.lotusNotesEmail", "Lotus Notes Email", existing.LotusNotesEmail, submitted.LotusNotesEmail);
                 AddChange("internal.email", "Email", existing.Email, submitted.Email);
+                AddChange("internal.email2", "Email", existing.Email2, submitted.Email2);
                 AddChange("internal.company", "บริษัท", existing.Company, submitted.Company);
                 AddChange("internal.businessUnit", "Business Unit", existing.BusinessUnit, submitted.BusinessUnit);
                 AddChange("internal.department", "แผนก", existing.Department, submitted.Department);
                 AddChange("internal.position", "ตำแหน่ง", existing.Position, submitted.Position);
                 AddChange("internal.supervisor", "หัวหน้างาน", existing.SupervisorName, submitted.SupervisorName);
                 AddChange("internal.leaveApprover", "Reporting To (Leave Approve)", existing.LeaveApproverName, submitted.LeaveApproverName);
+                foreach (var assignment in submitted.ReportingToAssignments.Where(item => item.ReportingTypeCode != "LEAVE_APPROVE"))
+                {
+                    var oldCode = existing.ReportingToAssignments.FirstOrDefault(item => item.ReportingTypeId == assignment.ReportingTypeId)?.ApproverEmployeeCode;
+                    AddChange($"internal.reportingTo.{assignment.ReportingTypeId}", assignment.ReportingTypeName,
+                        oldCode, assignment.ApproverEmployeeCode);
+                }
                 AddChange("internal.buddy", "Buddy", existing.BuddyName, submitted.BuddyName);
-                AddChange("internal.workSchedule", "ประเภทพนักงานและเวลาทำงาน", existing.WorkSchedule, submitted.WorkSchedule);
+                AddChange("internal.workSchedule", "เวลาทำงานในโปรแกรมดึงเวลาทำงาน", existing.WorkSchedule, submitted.WorkSchedule);
                 AddChange("internal.extension", "Ext. ภายใน", existing.InternalExtension, submitted.InternalExtension);
                 AddChange("internal.directPhone", "เบอร์โทรสายตรง", existing.DirectPhone, submitted.DirectPhone);
                 AddChange("internal.companyMobile", "เบอร์มือถือบริษัท", existing.CompanyMobile, submitted.CompanyMobile);
                 AddChange("internal.branchName", "ชื่อสาขา", existing.BranchName, submitted.BranchName);
+                AddChange("personal.residenceProvince", "Province of Residence (จังหวัดที่อาศัยอยู่)", existing.ResidenceProvince, submitted.ResidenceProvince);
                 AddChange("internal.responsibilityProvince", "Province of Responsibility", JoinResponsibilityProvinces(existing.ResponsibilityProvinces, existing.ResponsibilityProvince), JoinResponsibilityProvinces(submitted.ResponsibilityProvinces, submitted.ResponsibilityProvince));
                 AddChange("internal.checklistType", "ประเภท Checklist", existing.ChecklistType, submitted.ChecklistType);
                 AddChange("internal.productsResponsible", "สินค้าที่ให้ขาย", existing.ProductsResponsible, submitted.ProductsResponsible);
+                AddChange("internal.employmentType", "ประเภทพนักงาน", existing.EmploymentType, submitted.EmploymentType);
                 AddChange("internal.startDate", "วันที่เริ่มงาน", existing.StartDate, submitted.StartDate);
                 AddChange("internal.workExperienceType", "ประสบการณ์การทำงาน", existing.WorkExperienceType, submitted.WorkExperienceType);
                 AddChange("internal.hasCompanyParking", "บริษัทมีที่จอดรถให้", existing.HasCompanyParking, submitted.HasCompanyParking);

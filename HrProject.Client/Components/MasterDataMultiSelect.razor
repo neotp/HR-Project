@@ -1,5 +1,6 @@
 @using HrProject.Shared.Models
 
+<DropdownFocusBoundary OnLeave="CloseDropdown">
 <div class="master-multi-select">
     @if (selectedValues.Count > 0)
     {
@@ -19,11 +20,19 @@
     <div class="multi-combobox">
         <input type="text" value="@searchText" placeholder="@Placeholder" autocomplete="off"
                disabled="@Disabled" role="combobox" aria-expanded="@isOpen" aria-autocomplete="list"
-               @onfocus="Open" @onblur="CloseAfterSelection" @oninput="Search" />
+               @onfocus="Open"  @oninput="Search" />
         @if (isOpen && !Disabled)
         {
             <div class="master-options" role="listbox">
-                @if (!FilteredItems.Any())
+                @if (isLoadingOptions)
+                {
+                    <div class="master-option-empty" role="status">กำลังโหลดข้อมูล...</div>
+                }
+                else if (optionsLoadFailed)
+                {
+                    <div class="master-option-empty" role="alert">โหลดตัวเลือกไม่สำเร็จ กรุณาปิดแล้วเปิดช่องอีกครั้ง</div>
+                }
+                else if (!FilteredItems.Any())
                 {
                     <div class="master-option-empty">ไม่พบข้อมูลที่ค้นหา</div>
                 }
@@ -46,10 +55,14 @@
     </div>
 </div>
 
+</DropdownFocusBoundary>
+
 @code {
+
     [Parameter] public IReadOnlyList<MasterDataItemDto> Items { get; set; } = [];
     [Parameter] public IReadOnlyCollection<string> Values { get; set; } = [];
     [Parameter] public EventCallback<List<string>> ValuesChanged { get; set; }
+    [Parameter] public EventCallback OnOpen { get; set; }
     [Parameter] public bool Disabled { get; set; }
     [Parameter] public string Placeholder { get; set; } = "-- เลือกหรือพิมพ์ค้นหาจังหวัด --";
 
@@ -57,6 +70,8 @@
     private string synchronizedValues = string.Empty;
     private string searchText = string.Empty;
     private bool isOpen;
+    private bool isLoadingOptions;
+    private bool optionsLoadFailed;
 
     private IEnumerable<MasterDataItemDto> FilteredItems
     {
@@ -80,7 +95,18 @@
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
-    private void Open() => isOpen = true;
+    private async Task Open()
+    {
+        searchText = string.Empty;
+        isOpen = true;
+        if (!OnOpen.HasDelegate || isLoadingOptions) return;
+        optionsLoadFailed = false;
+        isLoadingOptions = true;
+        StateHasChanged();
+        try { await OnOpen.InvokeAsync(); }
+        catch (HttpRequestException) { optionsLoadFailed = true; }
+        finally { isLoadingOptions = false; }
+    }
     private void Search(ChangeEventArgs args) { searchText = args.Value?.ToString() ?? string.Empty; isOpen = true; }
 
     private async Task SelectItem(MasterDataItemDto item)
@@ -98,5 +124,8 @@
         await ValuesChanged.InvokeAsync([.. selectedValues]);
     }
 
-    private async Task CloseAfterSelection() { await Task.Delay(150); isOpen = false; }
+    private void CloseDropdown()
+    {
+        isOpen = false;
+    }
 }

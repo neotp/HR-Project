@@ -2,6 +2,8 @@
 @implements IAsyncDisposable
 @inject HttpClient Http
 @inject IJSRuntime JS
+@inject IHttpClientFactory HttpClientFactory
+@inject LoadingState LoadingState
 
 <PageTitle>ตรวจสอบข้อโต้แย้งการมาทำงาน | HR Project</PageTitle>
 
@@ -12,58 +14,66 @@
     </div></div></header>
 
     <section class="review-summary">
-        <article><span>ข้อโต้แย้งรออนุมัติ</span><strong>@PendingResponseCount</strong><small>รายการ</small></article>
-        <article><span>มาสาย</span><strong>@LateCount</strong><small>รายการ</small></article>
-        <article><span>ขาดงาน</span><strong>@AbsentCount</strong><small>รายการ</small></article>
-        <article><span>รอตรวจสอบ</span><strong>@ReviewCount</strong><small>รายการ</small></article>
+        <article><span>ข้อโต้แย้งรออนุมัติ</span><strong>@PendingResponseCount.ToString("N0")</strong><small>รายการ</small></article>
+        <article><span>มาสาย</span><strong>@LateCount.ToString("N0")</strong><small>รายการ</small></article>
+        <article><span>ขาดงาน</span><strong>@AbsentCount.ToString("N0")</strong><small>รายการ</small></article>
+        <article><span>รอตรวจสอบ</span><strong>@ReviewCount.ToString("N0")</strong><small>รายการ</small></article>
     </section>
 
-    <section class="content-card review-criteria">
+    <section class="content-card review-criteria search-filter-card">
         <div class="content-card-header">ค้นหารายการ</div>
-        <div class="content-card-body review-criteria-grid">
-            <label>คำค้นหา<input @bind="searchText" @bind:event="oninput" @bind:after="ApplyFilter" placeholder="รหัส ชื่อพนักงาน หรือแผนก" /></label>
-            <div class="criteria-multiselect-field">
-                <span>สถานะ</span>
-                <details class="status-multiselect">
-                    <summary><span>@StatusFilterSummary</span><span class="status-multiselect-chevron" aria-hidden="true">⌄</span></summary>
-                    <div class="status-multiselect-menu">
-                        <button class="status-filter-clear" type="button" @onclick="ClearStatusSelection">แสดงทั้งหมด</button>
-                        @foreach (var option in StatusFilterOptions)
-                        {
-                            <label class="status-multiselect-option">
-                                <input type="checkbox" checked="@selectedStatuses.Contains(option.Code)" @onchange="args => SetStatusFilter(option.Code, args.Value is true)" />
-                                <span class="@option.CssClass">@option.Label</span>
-                            </label>
-                        }
+        <div class="content-card-body">
+            <SearchFilterBar HasActiveFilters="@(selectedStatuses.Count > 0 || selectedYear != DateTime.Today.Year || selectedQuarter != (DateTime.Today.Month - 1) / 3 + 1)">
+                <Primary>
+                    <input type="search" class="filter-keyword" aria-label="คำค้นหา" @bind="searchText" @bind:event="oninput" @bind:after="ApplyFilter" placeholder="รหัส ชื่อพนักงาน หรือแผนก" />
+                </Primary>
+                <Filters>
+                    <div class="review-criteria-grid">
+                        <div class="criteria-multiselect-field">
+                            <span>สถานะ</span>
+                            <details class="status-multiselect">
+                                <summary><span>@StatusFilterSummary</span><span class="status-multiselect-chevron" aria-hidden="true">⌄</span></summary>
+                                <div class="status-multiselect-menu">
+                                    <button class="status-filter-clear" type="button" @onclick="ClearStatusSelection">แสดงทั้งหมด</button>
+                                    @foreach (var option in StatusFilterOptions)
+                                    {
+                                        <label class="status-multiselect-option">
+                                            <input type="checkbox" checked="@selectedStatuses.Contains(option.Code)" @onchange="args => SetStatusFilter(option.Code, args.Value is true)" />
+                                            <span class="@option.CssClass">@option.Label</span>
+                                        </label>
+                                    }
+                                </div>
+                            </details>
+                        </div>
+                        <label>ปี<SearchableSelect><select @bind="selectedYear" @bind:after="ChangeYear">
+                            @foreach (var year in AvailableYears) { <option value="@year">@year</option> }
+                        </select></SearchableSelect></label>
+                        <div class="quarter-filter" role="group" aria-label="เลือกไตรมาส">
+                            @for (var quarter = 1; quarter <= 4; quarter++)
+                            {
+                                var value = quarter;
+                                <button type="button" class="@(selectedQuarter == value ? "active" : null)" @onclick="() => SelectQuarter(value)">@($"Q{value}")</button>
+                            }
+                        </div>
+                        <button type="button" class="clear-button" @onclick="ClearFilter">ล้างข้อมูล</button>
                     </div>
-                </details>
-            </div>
-            <label>ปี<SearchableSelect><select @bind="selectedYear" @bind:after="ChangeYear">
-                @foreach (var year in AvailableYears) { <option value="@year">@year</option> }
-            </select></SearchableSelect></label>
-            <div class="quarter-filter" role="group" aria-label="เลือกไตรมาส">
-                @for (var quarter = 1; quarter <= 4; quarter++)
-                {
-                    var value = quarter;
-                    <button type="button" class="@(selectedQuarter == value ? "active" : null)" @onclick="() => SelectQuarter(value)">@($"Q{value}")</button>
-                }
-            </div>
-            <button type="button" class="clear-button" @onclick="ClearFilter">ล้างข้อมูล</button>
+                </Filters>
+            </SearchFilterBar>
         </div>
     </section>
 
     @if (!isLoading && PendingEventReviews.Count > 0)
     {
         <section class="content-card review-list-card historical-event-review-card">
-            <div class="content-card-header list-heading"><span>Event ย้อนหลังรอตรวจสอบ</span><span>@PendingEventReviews.Count รายการ</span></div>
-            <div class="review-table-scroll"><table class="review-table">
-                <thead><tr><th>วันที่สร้าง</th><th>พนักงาน</th><th>ประเภท</th><th>วันที่ Event</th><th>ช่วงเวลา</th><th>หัวข้อ / รายละเอียด</th><th>ดำเนินการ</th></tr></thead>
+            <div class="content-card-header list-heading"><span>Event ย้อนหลังรอตรวจสอบ</span><span>@PendingEventReviews.Count.ToString("N0") รายการ</span></div>
+            <div class="review-table-scroll"><table class="review-table mobile-card-table">
+                <thead><tr><th>วันที่สร้าง</th><th class="person-name-column">พนักงาน</th><th>ประเภท</th><th>วันที่ Event</th><th>ช่วงเวลา</th><th>หัวข้อ / รายละเอียด</th><th>ดำเนินการ</th></tr></thead>
                 <tbody>
                 @foreach (var item in PendingEventReviews)
                 {
                     <tr>
                         <td>@item.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm")<small>@(string.IsNullOrWhiteSpace(item.CreatedByName) ? item.CreatedBy : item.CreatedByName)</small></td>
-                        <td><strong>@item.EmployeeName</strong><small>@EmployeeCodeFormat.Display(item.EmployeeId) · @item.Department</small></td>
+                        <td class="person-name-column"><strong>@item.EmployeeName</strong><small>@EmployeeCodeFormat.Display(item.EmployeeId) · @item.Department</small></td>
                         <td>@item.EventTypeName</td>
                         <td>@item.EventDate.ToString("dd/MM/yyyy")</td>
                         <td>@item.StartTime.ToString("HH:mm")–@item.EndTime.ToString("HH:mm")</td>
@@ -80,37 +90,53 @@
     }
 
     <section class="content-card review-list-card">
-        <div class="content-card-header list-heading"><span>รายการตรวจสอบ</span><span>@filteredItems.Count รายการ</span></div>
-        <div class="review-table-scroll"><table class="review-table">
-            <thead><tr><th>วันที่</th><th>พนักงาน</th><th>แผนก</th><th>เวลาเข้า–ออก</th><th>ผลคำนวณ</th><th>การตรวจสอบ</th><th>ดำเนินการ</th></tr></thead>
+        <div class="content-card-header list-heading"><span>รายการตรวจสอบ</span><span>@filteredItems.Count.ToString("N0") รายการ</span></div>
+        <div class="review-table-scroll"><table class="review-table mobile-card-table">
+            <thead>
+                <tr>
+                    <th>วันที่</th><th class="person-name-column">พนักงาน</th><th>แผนก</th>
+                    <th class="review-time">เวลาเข้า–ออก</th><th>ผลคำนวณ</th>
+                    <th class="review-record-events">Event</th><th>การตรวจสอบ</th><th>ดำเนินการ</th>
+                </tr>
+            </thead>
             <tbody>
-            @if (isLoading) { <tr><td colspan="7"><div class="table-state loading"><i></i>กำลังโหลดรายการ...</div></td></tr> }
-            else if (!string.IsNullOrWhiteSpace(loadError)) { <tr><td colspan="7"><div class="table-state error">@loadError</div></td></tr> }
-            else if (PagedItems.Count == 0) { <tr><td colspan="7"><div class="table-state">ไม่พบรายการตามเงื่อนไข</div></td></tr> }
-            else
+            @if (!isLoading && !string.IsNullOrWhiteSpace(loadError)) { <tr><td colspan="8"><div class="table-state error">@loadError</div></td></tr> }
+            else if (!isLoading && PagedItems.Count == 0) { <tr><td colspan="8"><div class="table-state">ไม่พบรายการตามเงื่อนไข</div></td></tr> }
+            else if (!isLoading)
             {
                 @foreach (var item in PagedItems)
                 {
-                    <tr class="@(expandedCommentDailyId == item.AttendanceDailyId ? "comment-row-open" : null)">
-                        <td>
+                    <tr class="review-record-row @(expandedCommentDailyId == item.AttendanceDailyId ? "comment-row-open" : null)">
+                        <td class="review-record-date">
                             <CommentToggleButton CommentCount="@item.CommentCount"
                                                  IsExpanded="@(expandedCommentDailyId == item.AttendanceDailyId)"
                                                  AriaLabel="@($"ความคิดเห็นของ {item.EmployeeName} วันที่ {item.WorkDate:dd/MM/yyyy}")"
                                                  OnToggle="() => ToggleComments(item.AttendanceDailyId)" />
                             @item.WorkDate.ToString("dd/MM/yyyy")
                         </td>
-                        <td><strong>@item.EmployeeName</strong><small>@EmployeeCodeFormat.Display(item.EmployeeId)</small></td>
-                        <td>@(string.IsNullOrWhiteSpace(item.Department) ? "-" : item.Department)</td>
-                        <td>@DisplayTime(item.FirstScanAt) – @DisplayTime(item.LastScanAt)</td>
-                        <td><span class="result-tag @ResultClass(item)">@ResultText(item)</span></td>
-                        <td><div class="review-tags">@if (item.RequiresReview) { <span class="review-tag">รอตรวจสอบ</span> }<span class="response-tag @ResponseClass(item.LatestResponse)">@ResponseText(item.LatestResponse)</span></div></td>
-                        <td><button type="button" class="detail-button" @onclick="() => OpenDetail(item)">ดูรายละเอียด</button></td>
+                        <td class="person-name-column review-record-employee"><strong>@item.EmployeeName</strong><small>@EmployeeCodeFormat.Display(item.EmployeeId)</small></td>
+                        <td class="review-record-department">@(string.IsNullOrWhiteSpace(item.Department) ? "-" : item.Department)</td>
+                        <td class="review-record-time">
+                            <span class="review-time">@(item.TimeAdjustmentPending ? DisplayTime(item.FirstScanAt) : item.AdjustedStartTime?.ToString("HH:mm") ?? DisplayTime(item.FirstScanAt)) – @(item.TimeAdjustmentPending ? DisplayTime(item.LastScanAt) : item.AdjustedEndTime?.ToString("HH:mm") ?? DisplayTime(item.LastScanAt))</span>
+                        </td>
+                        <td class="review-record-result">
+                            <span class="result-tag @ResultClass(item)">@ResultText(item)</span>
+                        </td>
+                        <td class="review-record-events">
+                            @if (item.CalendarItems.Count > 0)
+                            {
+                                <AttendanceCalendarItemTags @key="item.AttendanceDailyId" Items="@item.CalendarItems" WorkDate="@item.WorkDate" Compact="true" />
+                            }
+                            else { <span>–</span> }
+                        </td>
+                        <td class="review-record-review"><div class="review-tags">@if (item.RequiresReview) { <span class="review-tag">รอตรวจสอบ</span> }<span class="response-tag @ResponseClass(item.LatestResponse)">@ResponseText(item.LatestResponse)</span></div></td>
+                        <td class="review-record-actions"><button type="button" class="detail-button" @onclick="() => OpenDetail(item)">ดูรายละเอียด</button></td>
                     </tr>
                     @if (expandedCommentDailyId == item.AttendanceDailyId)
                     {
                         <tr class="comment-detail-row">
-                            <td colspan="7">
-                                <LeaveCommentThread EntityId="@item.AttendanceDailyId" ApiPath="@($"api/attendance/{item.AttendanceDailyId}/comments")" DocumentLabel="@($"รายการการมาทำงาน {item.WorkDate:dd/MM/yyyy}")" CurrentEmployeeId="@currentEmployeeId" CommentCountChanged="count => UpdateCommentCount(item.AttendanceDailyId,count)" />
+                            <td colspan="8">
+                                <LeaveCommentThread EntityId="@item.AttendanceDailyId" ApiPath="@($"api/attendance/{item.AttendanceDailyId}/comments")" DocumentLabel="@($"รายการการมาทำงาน {item.WorkDate:dd/MM/yyyy}")" CurrentEmployeeId="@currentEmployeeId" InlineLoading="true" CommentCountChanged="count => UpdateCommentCount(item.AttendanceDailyId,count)" />
                             </td>
                         </tr>
                     }
@@ -133,7 +159,22 @@
                     <div><span>เวลาออก</span><strong>@DisplayTime(selectedItem.LastScanAt)</strong></div>
                     <div><span>ผลที่ระบบคำนวณ</span><strong>@ResultText(selectedItem)</strong></div>
                     <div><span>สถานะปัจจุบัน</span><strong>@FinalResultText(selectedItem)</strong></div>
+                    @if (selectedItem.AdjustedStartTime is { } adjustedStart && selectedItem.AdjustedEndTime is { } adjustedEnd)
+                    {
+                        <div><span>เวลาเข้า–ออกหลังปรับ</span><strong>@adjustedStart.ToString("HH:mm") – @adjustedEnd.ToString("HH:mm")</strong></div>
+                    }
                 </section>
+                @if (selectedItem.CalendarItems.Count > 0)
+                {
+                    <section class="response-detail">
+                        <strong>ใบลาและ Event</strong>
+                        <AttendanceCalendarItemTags @key="selectedItem.AttendanceDailyId" Items="@selectedItem.CalendarItems" WorkDate="@selectedItem.WorkDate" />
+                    </section>
+                }
+                @if (selectedItem.TimeAdjustmentPending)
+                {
+                    <div class="review-notice" role="status">บันทึกเวลาแล้ว ผลการมาทำงานและ Q Bonus จะอัปเดตหลังระบบคำนวณซ้ำ</div>
+                }
                 @if (selectedItem.RequiresReview) { <div class="review-notice"><strong>รอตรวจสอบ</strong><span>@(selectedItem.ReviewReason ?? "รายการนี้ต้องได้รับการตรวจสอบเพิ่มเติม")</span></div> }
 
                 @if (selectedItem.LatestResponse is null)
@@ -168,8 +209,13 @@
                     }
                 }
                 @if (!string.IsNullOrWhiteSpace(actionError)) { <div class="action-error">@actionError</div> }
+                @if (adjustmentSaved && !selectedItem.TimeAdjustmentPending) { <div class="adjustment-success" role="status">บันทึกการปรับสถานะแล้ว</div> }
             </div>
             <footer><button type="button" class="close-button" disabled="@isSaving" @onclick="CloseDetail">ปิด</button>
+                @if (selectedItem.CanAdjustAttendance)
+                {
+                    <button type="button" class="detail-button" disabled="@isSaving" @onclick="OpenAdjustment">ปรับสถานะการมาทำงาน</button>
+                }
                 @if (selectedItem.LatestResponse?.Status == "SUBMITTED")
                 {
                     @if (canReject && !IsOwnResponse(selectedItem)) { <button type="button" class="reject-button" disabled="@(isSaving || selectedReviewIssueTypes.Count == 0)" @onclick="ConfirmReject">ไม่อนุมัติรายการที่เลือก</button> }
@@ -190,6 +236,77 @@
 }
 
 <ConfirmActionDialog IsOpen="@confirmOpen" Title="@confirmTitle" Message="@confirmMessage" ConfirmText="@confirmText" Tone="@confirmTone" IsBusy="@isSaving" BusyText="กำลังบันทึก..." OnConfirm="ExecuteDecision" OnCancel="CloseConfirmation" />
+<ConfirmActionDialog IsOpen="@adjustmentOpen" Title="ปรับสถานะการมาทำงาน"
+                     Message="เลือกวิธีปรับผลการมาทำงานและระบุเหตุผล"
+                     ConfirmText="ยืนยันการปรับสถานะ" CancelText="ยกเลิก" IsBusy="@isSaving"
+                     ConfirmDisabled="@(!CanSaveAdjustment)"
+                     BusyText="กำลังบันทึก..." OnConfirm="SaveAdjustment" OnCancel="CloseAdjustment">
+    @if (selectedItem is { } adjustmentItem)
+    {
+        <div class="review-issue-list">
+            <label class="review-note">
+                วิธีปรับ
+                <select @bind="adjustmentMode" disabled="@isSaving">
+                    @if (adjustmentItem.FinalLateMinutes > 0 || adjustmentItem.FinalMissingMinutes > 0)
+                    {
+                        <option value="@WaiveAdjustmentMode">ยกสถานะมาสายหรือขาดงาน</option>
+                    }
+                    <option value="@TimeAdjustmentMode">แก้เวลาเข้า–ออกและคำนวณใหม่</option>
+                </select>
+            </label>
+            @if (IsTimeAdjustment)
+            {
+                <div class="attendance-comparison adjustment-times">
+                    <label class="review-note">เวลาเข้า
+                        <input type="text" inputmode="numeric" maxlength="5" placeholder="09:00"
+                               aria-describedby="attendance-adjustment-time-format"
+                               @bind="adjustedStartText" @bind:event="oninput" disabled="@isSaving" />
+                    </label>
+                    <label class="review-note">เวลาออก
+                        <input type="text" inputmode="numeric" maxlength="5" placeholder="18:00"
+                               aria-describedby="attendance-adjustment-time-format"
+                               @bind="adjustedEndText" @bind:event="oninput" disabled="@isSaving" />
+                    </label>
+                </div>
+                <small id="attendance-adjustment-time-format">เวลา 24 ชั่วโมง เช่น 09:05 หรือ 1800 สำหรับ 18:00</small>
+                @if ((adjustedStartText.Length >= 4 && AdjustedStartTime is null) ||
+                     (adjustedEndText.Length >= 4 && AdjustedEndTime is null))
+                {
+                    <small class="action-error">กรุณากรอกเวลาในช่วง 00:00 ถึง 23:59</small>
+                }
+                else if (AdjustedStartTime is { } start && AdjustedEndTime is { } end && start >= end)
+                {
+                    <small class="action-error">เวลาออกต้องอยู่หลังเวลาเข้าในวันเดียวกัน</small>
+                }
+            }
+            @if (!IsTimeAdjustment && adjustmentItem.FinalLateMinutes > 0)
+            {
+                <label class="review-issue">
+                    <input type="checkbox" disabled="@isSaving" checked="@adjustmentIssueTypes.Contains("LATE")"
+                           @onchange='args => SetAdjustmentIssue("LATE", args.Value is true)' />
+                    <span>ยกมาสาย (@adjustmentItem.FinalLateMinutes.ToString("N0") นาที)</span>
+                </label>
+            }
+            @if (!IsTimeAdjustment && adjustmentItem.FinalMissingMinutes > 0)
+            {
+                <label class="review-issue">
+                    <input type="checkbox" disabled="@isSaving" checked="@adjustmentIssueTypes.Contains("ABSENT")"
+                           @onchange='args => SetAdjustmentIssue("ABSENT", args.Value is true)' />
+                    <span>ยกขาดงาน (@adjustmentItem.FinalMissingMinutes.ToString("N0") นาที)</span>
+                </label>
+            }
+            <label class="review-note">
+                เหตุผลการปรับสถานะ
+                <textarea rows="3" maxlength="2000" required disabled="@isSaving"
+                          @bind="adjustmentReason" @bind:event="oninput"></textarea>
+            </label>
+            @if (adjustmentError is not null)
+            {
+                <div class="action-error" role="alert">@adjustmentError</div>
+            }
+        </div>
+    }
+</ConfirmActionDialog>
 <ConfirmActionDialog IsOpen="@eventConfirmOpen" Title="@eventConfirmTitle" Message="@eventConfirmMessage" ConfirmText="@eventConfirmText" Tone="@eventConfirmTone" IsBusy="@isSaving" BusyText="กำลังบันทึก..." OnConfirm="ExecuteEventDecision" OnCancel="CloseEventConfirmation" />
 
 @code {
@@ -222,6 +339,24 @@
     private AttendanceReviewItemDto? selectedItem;
     private string reviewNote = "";
     private readonly HashSet<string> selectedReviewIssueTypes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> adjustmentIssueTypes = new();
+    private bool adjustmentOpen;
+    private bool adjustmentSaved;
+    private string adjustmentReason = "";
+    private string? adjustmentError;
+    private const string WaiveAdjustmentMode = "waive";
+    private const string TimeAdjustmentMode = "time";
+    private string adjustmentMode = WaiveAdjustmentMode;
+    private bool IsTimeAdjustment => adjustmentMode == TimeAdjustmentMode;
+    private string adjustedStartText = string.Empty;
+    private string adjustedEndText = string.Empty;
+    private TimeOnly? originalAdjustmentStart;
+    private TimeOnly? originalAdjustmentEnd;
+    private TimeOnly? AdjustedStartTime => ReadAdjustmentTime(adjustedStartText, originalAdjustmentStart);
+    private TimeOnly? AdjustedEndTime => ReadAdjustmentTime(adjustedEndText, originalAdjustmentEnd);
+    private bool CanSaveAdjustment => !string.IsNullOrWhiteSpace(adjustmentReason) &&
+        (IsTimeAdjustment ? AdjustedStartTime is { } start && AdjustedEndTime is { } end && start < end
+            : adjustmentIssueTypes.Count > 0);
     private bool canApprove;
     private bool canReject;
     private string currentEmployeeId = string.Empty;
@@ -272,37 +407,46 @@
             selectedYear = targetDate.Year;
             selectedQuarter = ((targetDate.Month - 1) / 3) + 1;
         }
-        await Reload();
-        if (TargetDailyId.HasValue)
-        {
-            var target = filteredItems.FirstOrDefault(item => item.AttendanceDailyId == TargetDailyId.Value);
-            if (target is not null)
-            {
-                expandedCommentDailyId = target.AttendanceDailyId;
-                var index = filteredItems.FindIndex(item => item.AttendanceDailyId == target.AttendanceDailyId);
-                if (index >= 0) currentPage = (index / pageSize) + 1;
-            }
-        }
+        await Reload(openTarget: true);
     }
 
-    private async Task Reload()
+    private async Task Reload(bool openTarget = false)
     {
         isLoading = true; loadError = null;
+        using var loading = LoadingState.BeginRequest();
+        using var http = HttpClientFactory.CreateClient("HrApiBackground");
         try
         {
-            var user = await Http.GetFromJsonAsync<CurrentMicrosoftUserDto>("api/auth/me");
+            var user = await http.GetFromJsonAsync<CurrentMicrosoftUserDto>("api/auth/me");
             if (string.IsNullOrWhiteSpace(user?.EmployeeId)) throw new InvalidOperationException("ไม่พบบัญชีพนักงานที่เชื่อมกับ Microsoft");
             currentEmployeeId = user.EmployeeId;
-            var permissions = await Http.GetFromJsonAsync<CurrentPageActionPermissionsDto>($"api/page-permissions/current-actions?employeeId={Uri.EscapeDataString(user.EmployeeId)}&pageKey=ATTENDANCE_REVIEWS");
+            var from = new DateOnly(selectedYear, 1, 1); var to = new DateOnly(selectedYear, 12, 31);
+            var permissionsTask = http.GetFromJsonAsync<CurrentPageActionPermissionsDto>($"api/page-permissions/current-actions?employeeId={Uri.EscapeDataString(user.EmployeeId)}&pageKey=ATTENDANCE_REVIEWS");
+            var itemsTask = http.GetFromJsonAsync<List<AttendanceReviewItemDto>>($"api/attendance/reviews?startDate={from:yyyy-MM-dd}&endDate={to:yyyy-MM-dd}&includeCalendarItems=true");
+            var eventsTask = http.GetFromJsonAsync<List<AttendanceCalendarEventReviewDto>>($"api/attendance-calendar-events/reviews?startDate={from:yyyy-MM-dd}&endDate={to:yyyy-MM-dd}");
+            await Task.WhenAll(permissionsTask, itemsTask, eventsTask);
+            var permissions = await permissionsTask;
             canApprove = permissions?.AllowedActions.Contains("APPROVE") == true;
             canReject = permissions?.AllowedActions.Contains("REJECT") == true;
-            var from = new DateOnly(selectedYear, 1, 1); var to = new DateOnly(selectedYear, 12, 31);
-            items = await Http.GetFromJsonAsync<List<AttendanceReviewItemDto>>($"api/attendance/reviews?startDate={from:yyyy-MM-dd}&endDate={to:yyyy-MM-dd}") ?? [];
-            eventReviews = await Http.GetFromJsonAsync<List<AttendanceCalendarEventReviewDto>>($"api/attendance-calendar-events/reviews?startDate={from:yyyy-MM-dd}&endDate={to:yyyy-MM-dd}") ?? [];
+            items = await itemsTask ?? [];
+            eventReviews = await eventsTask ?? [];
             ApplyFilter();
+            if (openTarget && TargetDailyId is long targetId)
+            {
+                var targetIndex = filteredItems.FindIndex(item => item.AttendanceDailyId == targetId);
+                if (targetIndex >= 0)
+                {
+                    expandedCommentDailyId = targetId;
+                    currentPage = targetIndex / pageSize + 1;
+                }
+            }
         }
         catch (Exception exception) { loadError = $"โหลดรายการตรวจสอบไม่สำเร็จ: {exception.Message}"; }
-        finally { isLoading = false; }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
     }
 
     private void ApplyFilter()
@@ -340,10 +484,82 @@
     private void OpenDetail(AttendanceReviewItemDto item)
     {
         selectedItem = item; reviewNote = ""; actionError = null; selectedReviewIssueTypes.Clear();
+        adjustmentSaved = false;
         foreach (var issue in item.LatestResponse?.Issues.Where(issue => issue.Status == "SUBMITTED") ?? [])
             selectedReviewIssueTypes.Add(issue.IssueType);
     }
-    private void CloseDetail() { if (!isSaving && !confirmOpen) { selectedItem = null; selectedReviewIssueTypes.Clear(); } }
+    private void CloseDetail() { if (!isSaving && !confirmOpen && !adjustmentOpen) { selectedItem = null; selectedReviewIssueTypes.Clear(); } }
+
+    private void OpenAdjustment()
+    {
+        if (selectedItem is not { } item) return;
+        originalAdjustmentStart = item.AdjustedStartTime ?? (item.FirstScanAt is { } first ? TimeOnly.FromDateTime(first) : null);
+        originalAdjustmentEnd = item.AdjustedEndTime ?? (item.LastScanAt is { } last ? TimeOnly.FromDateTime(last) : null);
+        adjustedStartText = FormatAdjustmentTime(originalAdjustmentStart);
+        adjustedEndText = FormatAdjustmentTime(originalAdjustmentEnd);
+        adjustmentMode = item.AdjustedStartTime.HasValue || item.FinalLateMinutes + item.FinalMissingMinutes == 0
+            ? TimeAdjustmentMode : WaiveAdjustmentMode;
+        adjustmentIssueTypes.Clear();
+        adjustmentReason = "";
+        adjustmentError = null;
+        adjustmentSaved = false;
+        adjustmentOpen = true;
+    }
+
+    private void CloseAdjustment()
+    {
+        if (!isSaving) adjustmentOpen = false;
+    }
+
+    private void SetAdjustmentIssue(string issueType, bool selected)
+    {
+        if (selected) adjustmentIssueTypes.Add(issueType);
+        else adjustmentIssueTypes.Remove(issueType);
+    }
+
+    private static string FormatAdjustmentTime(TimeOnly? time) =>
+        time?.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+
+    private static TimeOnly? ReadAdjustmentTime(string text, TimeOnly? prefilledTime)
+    {
+        if (text == FormatAdjustmentTime(prefilledTime)) return prefilledTime;
+        var format = text.Length == 4 ? "HHmm" : "HH:mm";
+        return TimeOnly.TryParseExact(text, format, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var time) ? time : null;
+    }
+
+    private async Task SaveAdjustment()
+    {
+        if (selectedItem is not { CanAdjustAttendance: true } item || isSaving || !CanSaveAdjustment) return;
+
+        isSaving = true;
+        adjustmentError = null;
+        try
+        {
+            var request = IsTimeAdjustment
+                ? new AdjustAttendanceRequest([], adjustmentReason.Trim(), AdjustedStartTime, AdjustedEndTime)
+                : new AdjustAttendanceRequest(adjustmentIssueTypes.ToArray(), adjustmentReason.Trim());
+            using var response = await Http.PostAsJsonAsync(
+                $"api/attendance/reviews/daily/{item.AttendanceDailyId}/adjustment", request);
+            if (!response.IsSuccessStatusCode)
+            {
+                adjustmentError = (await response.Content.ReadAsStringAsync()).Trim().Trim('"');
+                if (string.IsNullOrWhiteSpace(adjustmentError)) adjustmentError = "บันทึกการปรับสถานะไม่สำเร็จ";
+                return;
+            }
+            adjustmentOpen = false;
+            await Reload();
+            selectedItem = loadError is null
+                ? items.Find(record => record.AttendanceDailyId == item.AttendanceDailyId)
+                : null;
+            adjustmentSaved = true;
+        }
+        catch (HttpRequestException)
+        {
+            adjustmentError = "เชื่อมต่อระบบไม่สำเร็จ กรุณาลองอีกครั้ง";
+        }
+        finally { isSaving = false; }
+    }
     private void ConfirmApprove() => OpenConfirmation("APPROVE", "ยืนยันการอนุมัติข้อโต้แย้งที่เลือก", $"ระบบจะยกเลิกเฉพาะสถานะ {SelectedIssueText} ส่วนสถานะอื่นจะยังคงเดิม", "อนุมัติ", "approve");
     private void ConfirmReject() => OpenConfirmation("REJECT", "ยืนยันการไม่อนุมัติข้อโต้แย้งที่เลือก", $"สถานะ {SelectedIssueText} จะยังคงอยู่ตามผลคำนวณเดิม", "ไม่อนุมัติ", "danger");
     private void OpenConfirmation(string decision, string title, string message, string text, string tone) { pendingDecision = decision; confirmTitle = title; confirmMessage = message; confirmText = text; confirmTone = tone; confirmOpen = true; }
@@ -420,12 +636,12 @@
     };
     private static string IssueStatusClass(string status) => $"issue-{status.ToLowerInvariant()}";
 
-    private static string ResultText(AttendanceReviewItemDto item) { var parts = new List<string>(); if (item.CalculatedLateMinutes > 0) parts.Add($"มาสาย {item.CalculatedLateMinutes} นาที"); if (item.CalculatedMissingMinutes > 0) parts.Add($"ขาดงาน {item.CalculatedMissingMinutes} นาที"); return parts.Count == 0 ? "มาปกติ" : string.Join(", ", parts); }
+    private static string ResultText(AttendanceReviewItemDto item) { var parts = new List<string>(); if (item.CalculatedLateMinutes > 0) parts.Add($"มาสาย {item.CalculatedLateMinutes:N0} นาที"); if (item.CalculatedMissingMinutes > 0) parts.Add($"ขาดงาน {item.CalculatedMissingMinutes:N0} นาที"); return parts.Count == 0 ? "มาปกติ" : string.Join(", ", parts); }
     private static string FinalResultText(AttendanceReviewItemDto item)
     {
         var parts = new List<string>();
-        if (item.FinalLateMinutes > 0) parts.Add($"มาสาย {item.FinalLateMinutes} นาที");
-        if (item.FinalMissingMinutes > 0) parts.Add($"ขาดงาน {item.FinalMissingMinutes} นาที");
+        if (item.FinalLateMinutes > 0) parts.Add($"มาสาย {item.FinalLateMinutes:N0} นาที");
+        if (item.FinalMissingMinutes > 0) parts.Add($"ขาดงาน {item.FinalMissingMinutes:N0} นาที");
         return parts.Count == 0 ? "มาปกติ" : string.Join(", ", parts);
     }
     private static string ResultClass(AttendanceReviewItemDto item) => item.CalculatedMissingMinutes > 0 ? "result-absent" : item.CalculatedLateMinutes > 0 ? "result-late" : "result-present";

@@ -12,11 +12,9 @@
         </div>
         @if (CanManage)
         {
-            <label class="employee-document-picker @(isUploading ? "disabled" : null)">
-                <span>+ เลือกเอกสาร</span>
-                <InputFile @key="inputVersion" OnChange="SelectFiles" multiple
-                           accept=".pdf,.jpg,.jpeg,.png" disabled="@isUploading" />
-            </label>
+            <InputFile class="file-picker-input compact-file-picker" aria-label="แนบเอกสารส่วนตัว"
+                       @key="inputVersion" OnChange="SelectFiles" multiple
+                       accept=".pdf,.jpg,.jpeg,.png" disabled="@isUploading" />
         }
     </div>
 

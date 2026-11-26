@@ -8,7 +8,7 @@ namespace HrProject.Api.Controllers;
 
 [ApiController]
 [Route("api/attendance")]
-public sealed class AttendanceController(
+public sealed partial class AttendanceController(
     NpgsqlDataSource dataSource,
     PageAccessService pageAccessService,
     PageActionPermissionService actionPermissionService,
@@ -21,6 +21,7 @@ public sealed class AttendanceController(
         [FromQuery] string employeeId,
         [FromQuery] DateOnly? startDate,
         [FromQuery] DateOnly? endDate,
+        [FromQuery] bool includeCalendarItems,
         CancellationToken cancellationToken)
     {
         var error = await ValidateOwnEmployee(employeeId, cancellationToken);
@@ -31,7 +32,9 @@ public sealed class AttendanceController(
             return BadRequest("ช่วงวันที่ต้องไม่เกิน 366 วัน");
 
         const string sql = """
-            SELECT id, employee_id, work_date, first_scan_at, last_scan_at,
+            SELECT id, employee_id, work_date,
+                   CASE WHEN time_adjusted_at <= calculated_at THEN work_date + adjusted_start_time ELSE first_scan_at END,
+                   CASE WHEN time_adjusted_at <= calculated_at THEN work_date + adjusted_end_time ELSE last_scan_at END,
                    scan_count, calculated_status, final_status, late_minutes,
                    missing_minutes, requires_review, review_reason,
                    calculated_at, override_reason,
@@ -40,7 +43,7 @@ public sealed class AttendanceController(
                      AND (daily.calculated_at AT TIME ZONE 'Asia/Bangkok') >= (daily.work_date + schedule.work_end),
                    (SELECT COUNT(*)::int FROM public.attendance_comments comment
                     WHERE comment.attendance_daily_id=daily.id AND comment.is_active=TRUE),
-                   daily.calculation_detail->>'firstScanSource'
+                   CASE WHEN time_adjusted_at <= calculated_at THEN NULL ELSE daily.calculation_detail->>'firstScanSource' END
             FROM public.attendance_daily_records daily
             CROSS JOIN LATERAL public.get_employee_work_schedule(daily.employee_id, daily.work_date) schedule
             WHERE daily.employee_id = @employee_id AND daily.work_date BETWEEN @start_date AND @end_date
@@ -48,24 +51,37 @@ public sealed class AttendanceController(
             ORDER BY daily.work_date
             """;
         var result = new List<AttendanceDailyDto>();
-        await using var command = dataSource.CreateCommand(sql);
-        command.Parameters.AddWithValue("employee_id", employeeId.Trim());
-        command.Parameters.AddWithValue("start_date", from);
-        command.Parameters.AddWithValue("end_date", to);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
+        await using (var command = dataSource.CreateCommand(sql))
         {
-            result.Add(new AttendanceDailyDto(
-                reader.GetInt64(0), reader.GetString(1), reader.GetFieldValue<DateOnly>(2),
-                reader.IsDBNull(3) ? null : reader.GetDateTime(3),
-                reader.IsDBNull(4) ? null : reader.GetDateTime(4), reader.GetInt32(5),
-                reader.GetString(6), reader.GetString(7), reader.GetInt32(8),
-                reader.GetInt32(9), reader.GetBoolean(10),
-                reader.IsDBNull(11) ? null : reader.GetString(11),
-                reader.GetFieldValue<DateTimeOffset>(12),
-                reader.IsDBNull(13) ? null : reader.GetString(13),
-                reader.GetBoolean(14), reader.GetBoolean(15), reader.GetInt32(16),
-                reader.IsDBNull(17) ? null : reader.GetString(17)));
+            command.Parameters.AddWithValue("employee_id", employeeId.Trim());
+            command.Parameters.AddWithValue("start_date", from);
+            command.Parameters.AddWithValue("end_date", to);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                result.Add(new AttendanceDailyDto(
+                    reader.GetInt64(0), reader.GetString(1), reader.GetFieldValue<DateOnly>(2),
+                    reader.IsDBNull(3) ? null : reader.GetDateTime(3),
+                    reader.IsDBNull(4) ? null : reader.GetDateTime(4), reader.GetInt32(5),
+                    reader.GetString(6), reader.GetString(7), reader.GetInt32(8),
+                    reader.GetInt32(9), reader.GetBoolean(10),
+                    reader.IsDBNull(11) ? null : reader.GetString(11),
+                    reader.GetFieldValue<DateTimeOffset>(12),
+                    reader.IsDBNull(13) ? null : reader.GetString(13),
+                    reader.GetBoolean(14), reader.GetBoolean(15), reader.GetInt32(16),
+                    reader.IsDBNull(17) ? null : reader.GetString(17)));
+            }
+        }
+        if (includeCalendarItems && result.Count > 0)
+        {
+            var calendarItems = await LoadCalendarItems(result.Select(row => row.Id), employeeId.Trim(),
+                reviewer: false, cancellationToken);
+            for (var index = 0; index < result.Count; index++)
+            {
+                var row = result[index];
+                if (calendarItems.TryGetValue(row.Id, out var items))
+                    result[index] = row with { CalendarItems = items };
+            }
         }
         return Ok(result);
     }
@@ -551,6 +567,7 @@ public sealed class AttendanceController(
     public async Task<ActionResult<IReadOnlyList<AttendanceReviewItemDto>>> GetReviewItems(
         [FromQuery] DateOnly? startDate,
         [FromQuery] DateOnly? endDate,
+        [FromQuery] bool includeCalendarItems,
         CancellationToken cancellationToken)
     {
         var actor = await GetAuthenticatedEmployee(cancellationToken);
@@ -563,7 +580,9 @@ public sealed class AttendanceController(
         if (to < from || to.DayNumber - from.DayNumber > 366)
             return BadRequest("ช่วงวันที่ต้องไม่เกิน 366 วัน");
 
-        const string sql = """
+        var allowedActions = await actionPermissionService.GetAllowedActions(
+            actor.Value.EmployeeId, "ATTENDANCE_REVIEWS", cancellationToken);
+        const string sql = $"""
             SELECT daily.id, daily.employee_id,
                    COALESCE(NULLIF(basic.full_name_th, ''), NULLIF(basic.full_name_en, ''), daily.employee_id),
                    COALESCE(company.department, ''), daily.work_date,
@@ -575,7 +594,10 @@ public sealed class AttendanceController(
                    response.id, response.response_text, response.status,
                    response.submitted_by, response.submitted_by_name, response.submitted_at,
                    (SELECT COUNT(*)::int FROM public.attendance_comments comment
-                    WHERE comment.attendance_daily_id=daily.id AND comment.is_active=TRUE)
+                    WHERE comment.attendance_daily_id=daily.id AND comment.is_active=TRUE),
+                   ({AttendanceAdjustmentEligibility}),
+                   daily.adjusted_start_time, daily.adjusted_end_time,
+                   COALESCE(daily.time_adjusted_at > daily.calculated_at, FALSE)
             FROM public.attendance_daily_records daily
             JOIN public.employees employee
               ON employee.employee_code = daily.employee_id AND employee.is_active = TRUE
@@ -598,6 +620,7 @@ public sealed class AttendanceController(
                   daily.calculated_late_minutes > 0
                   OR daily.calculated_missing_minutes > 0
                   OR daily.requires_review = TRUE
+                  OR daily.time_adjusted_at IS NOT NULL
               )
             ORDER BY CASE WHEN daily.requires_review THEN 0 ELSE 1 END,
                      CASE WHEN response.status = 'SUBMITTED' THEN 0 ELSE 1 END,
@@ -608,11 +631,13 @@ public sealed class AttendanceController(
             DateOnly WorkDate, DateTime? First, DateTime? Last, string CalculatedStatus, string FinalStatus,
             int Late, int Missing, int FinalLate, int FinalMissing, bool RequiresReview, string? ReviewReason,
             long? ResponseId, string? ResponseText, string? ResponseStatus,
-            string? SubmittedBy, string? SubmittedByName, DateTimeOffset? SubmittedAt, int CommentCount)>();
+            string? SubmittedBy, string? SubmittedByName, DateTimeOffset? SubmittedAt, int CommentCount,
+            bool CanAdjustAttendance, TimeOnly? AdjustedStartTime, TimeOnly? AdjustedEndTime, bool TimeAdjustmentPending)>();
         await using (var command = dataSource.CreateCommand(sql))
         {
             command.Parameters.AddWithValue("start_date", from);
             command.Parameters.AddWithValue("end_date", to);
+            AddAttendanceAdjustmentScope(command, actor.Value.EmployeeId, allowedActions);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
                 rows.Add((reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
@@ -625,9 +650,16 @@ public sealed class AttendanceController(
                     reader.IsDBNull(17) ? null : reader.GetString(17),
                     reader.IsDBNull(18) ? null : reader.GetString(18),
                     reader.IsDBNull(19) ? null : reader.GetString(19),
-                    reader.IsDBNull(20) ? null : reader.GetFieldValue<DateTimeOffset>(20),reader.GetInt32(21)));
+                    reader.IsDBNull(20) ? null : reader.GetFieldValue<DateTimeOffset>(20), reader.GetInt32(21),
+                    reader.GetBoolean(22),
+                    reader.IsDBNull(23) ? null : reader.GetFieldValue<TimeOnly>(23),
+                    reader.IsDBNull(24) ? null : reader.GetFieldValue<TimeOnly>(24),
+                    reader.GetBoolean(25)));
         }
 
+        var calendarItems = includeCalendarItems && rows.Count > 0
+            ? await LoadCalendarItems(rows.Select(row => row.DailyId), actor.Value.EmployeeId, reviewer: true, cancellationToken)
+            : null;
         var result = new List<AttendanceReviewItemDto>(rows.Count);
         foreach (var row in rows)
         {
@@ -643,7 +675,11 @@ public sealed class AttendanceController(
             result.Add(new AttendanceReviewItemDto(row.DailyId, row.EmployeeId, row.EmployeeName,
                 row.Department, row.WorkDate, row.First, row.Last, row.CalculatedStatus, row.FinalStatus,
                 row.Late, row.Missing, row.FinalLate, row.FinalMissing,
-                row.RequiresReview, row.ReviewReason, response,row.CommentCount));
+                row.RequiresReview, row.ReviewReason, response, row.CommentCount, row.CanAdjustAttendance,
+                row.AdjustedStartTime, row.AdjustedEndTime, row.TimeAdjustmentPending)
+            {
+                CalendarItems = calendarItems?.GetValueOrDefault(row.DailyId) ?? []
+            });
         }
         return Ok(result);
     }

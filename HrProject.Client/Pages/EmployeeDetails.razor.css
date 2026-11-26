@@ -6,6 +6,59 @@
 .profile-name { min-width: 0; }
 .employee-avatar { width: 4rem; height: 4rem; display: grid; flex: 0 0 auto; place-items: center; color: #fff; background: #ff6b35; border-radius: 50%; font-size: 1.25rem; font-weight: 800; }
 .employee-photo { object-fit: cover; border: 2px solid rgba(255,255,255,.75); }
+.employee-photo-trigger {
+    flex: 0 0 auto;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    cursor: zoom-in;
+}
+.employee-photo-trigger:hover .employee-photo { border-color: #fdba74; }
+.employee-photo-trigger:focus-visible { outline: 2px solid #fdba74; outline-offset: 4px; }
+.employee-photo-dialog {
+    width: min(40rem, 92vw);
+    max-height: 90dvh;
+    padding: 0;
+    margin: auto;
+    border: 0;
+    border-radius: .8rem;
+    color: #172641;
+    background: #fff;
+    box-shadow: 0 12px 36px #0f172a40;
+}
+.employee-photo-dialog::backdrop { background: #0f172acc; }
+.employee-photo-dialog-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: .75rem 1rem;
+    border-bottom: 1px solid #e2e8f0;
+}
+.employee-photo-dialog-header h2 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.employee-photo-close {
+    display: grid;
+    place-items: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    border: 1px solid #cbd5e1;
+    border-radius: .45rem;
+    background: #fff;
+    color: #172641;
+    font: inherit;
+    font-size: 1.35rem;
+    cursor: pointer;
+}
+.employee-photo-preview {
+    display: block;
+    width: auto;
+    height: auto;
+    max-width: calc(100% - 2rem);
+    max-height: 72dvh;
+    object-fit: contain;
+    margin: 1rem auto;
+}
 .employee-code { color: #fdba74; font-size: .78rem; font-weight: 700; letter-spacing: .06em; }
 .profile-summary h1 { margin: .15rem 0; font-size: 1.55rem; }
 .profile-summary p { margin: 0; color: #cbd5e1; }
@@ -50,7 +103,14 @@
 .edit-request-tabs button { min-width: max-content; padding: .75rem .9rem; color: #64748b; background: transparent; border: 0; border-bottom: 3px solid transparent; font: inherit; font-size: .8rem; font-weight: 600; }
 .edit-request-tabs button:hover { color: #334155; background: #fff; }
 .edit-request-tabs button.active { color: #ea580c; background: #fff; border-bottom-color: #ff6b35; }
-.edit-tab-panel { min-height: 220px; padding: 1rem; border: 1px solid #e2e8f0; border-radius: 0 0 .55rem .55rem; }
+.edit-tab-panel { min-width: 0; min-height: 220px; margin: 0 0 1rem; padding: 1rem; border: 1px solid #e2e8f0; border-radius: .55rem; }
+.edit-tab-panel legend { float: none; width: auto; margin: 0; padding: 0 .4rem; color: #334155; font-size: .9rem; font-weight: 700; }
+.employee-edit-modal-body .requested-field {
+    padding: .35rem;
+    border-radius: .45rem;
+    outline: 2px solid #fb923c;
+    background: #fff7ed;
+}
 .modal-table-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .75rem; }
 .modal-table-toolbar button { padding: .5rem .75rem; color: #fff; background: #2563eb; border: 0; border-radius: .4rem; font: inherit; font-size: .78rem; font-weight: 700; }
 .editable-modal-table { width: 100%; min-width: 760px; border-collapse: collapse; }
@@ -71,9 +131,7 @@
 .profile-image-request-actions { display:flex; align-items:flex-start; flex-direction:column; gap:.35rem; }
 .profile-image-request-actions strong { color:#1e293b; font-size:.9rem; }
 .profile-image-request-actions small { color:#64748b; font-size:.75rem; }
-.select-profile-image-button,.reset-profile-image-button { margin-top:.2rem; padding:.45rem .75rem; border-radius:.45rem; font:inherit; font-size:.78rem; font-weight:700; cursor:pointer; }
-.select-profile-image-button { position:relative; color:#fff !important; background:#2563eb; }
-.select-profile-image-button input { position:absolute; width:1px; height:1px; overflow:hidden; opacity:0; pointer-events:none; }
+.reset-profile-image-button { margin-top:.2rem; padding:.45rem .75rem; border-radius:.45rem; font:inherit; font-size:.78rem; font-weight:700; cursor:pointer; }
 .reset-profile-image-button { color:#475569; background:#fff; border:1px solid #cbd5e1; }
 .wide-field { grid-column: 1 / -1; }
 .address-detail-section { grid-column: 1 / -1; padding: 1rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: .65rem; }
@@ -84,16 +142,15 @@
 .address-editor-section h3 { margin: 0 0 .85rem; color: #14213d; font-size: .92rem; }
 .address-editor-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .85rem; }
 .address-editor-heading h3 { margin: 0; }
+.house-address-options { display: flex; flex-wrap: wrap; gap: .45rem; justify-content: flex-end; }
 .employee-edit-grid .same-address-check { display: flex; grid-template-columns: auto 1fr; align-items: center; gap: .45rem; padding: .4rem .65rem; color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: .45rem; white-space: nowrap; }
 .employee-edit-grid .same-address-check input { width: 1rem; min-height: 1rem; margin: 0; padding: 0; accent-color: #059669; }
 .edit-reason { display: grid; gap: .4rem; margin-top: 1rem; color: #334155; font-size: .84rem; font-weight: 600; }
 .edit-error { margin-top: .9rem; padding: .65rem .75rem; color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: .45rem; }
 .edit-request-attachments { display:grid; gap:.75rem; margin-top:1rem; padding:.9rem; background:#f8fafc; border:1px solid #e2e8f0; border-radius:.55rem; }
-.edit-request-attachment-heading { display:flex; align-items:center; justify-content:space-between; gap:1rem; }
+.edit-request-attachment-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:1rem; }
 .edit-request-attachment-heading > div { display:grid; gap:.2rem; color:#334155; font-size:.84rem; }
 .edit-request-attachment-heading small { color:#64748b; font-size:.72rem; font-weight:400; }
-.edit-request-file-button { position:relative; min-width:max-content; padding:.5rem .75rem; overflow:hidden; color:#1d4ed8; background:#eff6ff; border:1px solid #bfdbfe; border-radius:.45rem; font-size:.78rem; font-weight:700; cursor:pointer; }
-.edit-request-file-button input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
 .edit-request-attachment-list { display:grid; gap:.45rem; }
 .edit-request-attachment-list > div { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:.6rem; padding:.5rem .65rem; background:#fff; border:1px solid #dbeafe; border-radius:.45rem; }
 .edit-request-attachment-list span { overflow:hidden; color:#1e3a8a; font-size:.78rem; font-weight:600; text-overflow:ellipsis; white-space:nowrap; }
@@ -101,9 +158,9 @@
 .edit-request-attachment-list a:hover { text-decoration:underline; }
 .edit-request-attachment-list small { color:#64748b; font-size:.7rem; }
 .edit-request-attachment-list button { width:1.5rem; height:1.5rem; padding:0; color:#dc2626; background:#fff; border:1px solid #fecaca; border-radius:50%; cursor:pointer; }
-.employee-edit-modal.request-readonly .edit-tab-panel :is(input,select,textarea,button),
-.employee-edit-modal.request-readonly .edit-reason textarea,
-.employee-edit-modal.request-readonly .edit-request-file-button { pointer-events:none; opacity:.72; }
+.edit-request-attachment-list button.edit-request-attachment-download { width:auto; height:auto; min-width:0; padding:0; overflow:hidden; color:#2563eb; background:transparent; border:0; border-radius:0; font-size:.78rem; font-weight:600; text-align:left; text-overflow:ellipsis; white-space:nowrap; }
+.edit-request-attachment-list button.edit-request-attachment-download:hover:not(:disabled) { text-decoration:underline; }
+.edit-request-attachment-list button.edit-request-attachment-download:disabled { color:#94a3b8; cursor:wait; }
 .employee-edit-modal-footer { display: flex; justify-content: flex-end; gap: .7rem; padding: 1rem 1.4rem; border-top: 1px solid #e2e8f0; }
 .cancel-edit-button, .submit-edit-button { padding: .6rem .9rem; border-radius: .45rem; font: inherit; font-weight: 600; }
 .cancel-edit-button { color: #475569; background: #fff; border: 1px solid #cbd5e1; }

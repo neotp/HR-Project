@@ -187,7 +187,12 @@ public sealed record LeaveBonusDeductionDto(
     bool IsOverridden,
     string? UpdatedBy,
     string? UpdatedByName,
-    DateTimeOffset? UpdatedAt);
+    DateTimeOffset? UpdatedAt)
+{
+    public long? WaiveReasonId { get; init; }
+    public string? WaiveReasonName { get; init; }
+    public decimal WaivePercentPerDay { get; init; }
+}
 
 public sealed record UpdateLeaveBonusDeductionRequest(
     bool IsDeducted,
@@ -195,7 +200,10 @@ public sealed record UpdateLeaveBonusDeductionRequest(
     bool IsWaived,
     string AdjustmentReason,
     string ActionBy,
-    string ActionByName);
+    string ActionByName)
+{
+    public long? WaiveReasonId { get; init; }
+}
 
 public sealed record LeaveQuotaDto(
     long Id,
@@ -207,7 +215,10 @@ public sealed record LeaveQuotaDto(
     decimal UsedHours,
     decimal RemainingHours,
     string? Notes,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt)
+{
+    public decimal? AvailableTodayHours { get; init; }
+}
 
 public sealed record SaveLeaveQuotaRequest(
     string EmployeeId,

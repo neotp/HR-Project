@@ -1,19 +1,38 @@
 <CascadingAuthenticationState>
     <Router AppAssembly="@typeof(App).Assembly">
         <Found Context="routeData">
-            <AuthorizeRouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)">
-                <NotAuthorized>
-                    <RedirectToLogin />
-                </NotAuthorized>
-                <Authorizing>
-                    <div class="loading-overlay" role="status">
-                        <div class="loading-dialog">
-                            <span class="loading-dialog-title">Loading...</span>
-                            <p class="loading-dialog-message">กำลังตรวจสอบสิทธิ์...</p>
+            @if (AllowsAnonymous(routeData.PageType))
+            {
+                <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)" />
+            }
+            else
+            {
+                <AuthorizeView>
+                    <Authorized Context="authenticatedState">
+                        @if (authenticatedState.User.HasClaim("auth_source", "LOCAL"))
+                        {
+                            @ProtectedRoute(routeData)
+                        }
+                        else
+                        {
+                            <MicrosoftEmployeeSessionGate @key="MicrosoftAccountKey(authenticatedState.User)">
+                                @ProtectedRoute(routeData)
+                            </MicrosoftEmployeeSessionGate>
+                        }
+                    </Authorized>
+                    <NotAuthorized Context="anonymousState">
+                        <RedirectToLogin />
+                    </NotAuthorized>
+                    <Authorizing>
+                        <div class="loading-overlay" role="status">
+                            <div class="loading-dialog">
+                                <span class="loading-dialog-title">Loading...</span>
+                                <p class="loading-dialog-message">กำลังตรวจสอบสิทธิ์...</p>
+                            </div>
                         </div>
-                    </div>
-                </Authorizing>
-            </AuthorizeRouteView>
+                    </Authorizing>
+                </AuthorizeView>
+            }
             <FocusOnNavigate RouteData="@routeData" Selector="h1" />
         </Found>
         <NotFound>
@@ -24,3 +43,20 @@
         </NotFound>
     </Router>
 </CascadingAuthenticationState>
+
+@code {
+    private static RenderFragment ProtectedRoute(RouteData routeData) =>
+        @<AuthorizeRouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)">
+            <NotAuthorized Context="routeAuthorizationState">
+                <RedirectToLogin />
+            </NotAuthorized>
+        </AuthorizeRouteView>;
+
+    private static string MicrosoftAccountKey(System.Security.Claims.ClaimsPrincipal user) =>
+        $"{user.FindFirst("tid")?.Value}/{user.FindFirst("oid")?.Value ?? user.FindFirst("sub")?.Value}";
+
+    private static bool AllowsAnonymous(Type pageType) =>
+        pageType.IsDefined(
+            typeof(Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute),
+            inherit: true);
+}

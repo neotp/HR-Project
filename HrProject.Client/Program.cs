@@ -56,6 +56,9 @@ builder.Services.AddMsalAuthentication(options =>
 {
     builder.Configuration.Bind("AzureAd", options.ProviderOptions.Authentication);
     options.ProviderOptions.LoginMode = "redirect";
+    // Keep the Microsoft session available to links opened in another tab of
+    // the same browser (for example links from email or Outlook Calendar).
+    options.ProviderOptions.Cache.CacheLocation = "localStorage";
     options.ProviderOptions.DefaultAccessTokenScopes.Add(apiScope);
     options.ProviderOptions.Authentication.PostLogoutRedirectUri =
         builder.HostEnvironment.BaseAddress.TrimEnd('/') +

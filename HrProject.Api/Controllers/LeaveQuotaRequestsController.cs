@@ -534,7 +534,8 @@ public sealed class LeaveQuotaRequestsController(
             var creditedHours = approvedHours!.Value;
             var excessHours = 0m;
 
-            if (isCrossYearApproval)
+            var isVacation = string.Equals(leaveTypeCode, "VACATION", StringComparison.OrdinalIgnoreCase);
+            if (isCrossYearApproval || isVacation)
             {
                 const string quotaLockSql = "SELECT pg_advisory_xact_lock(hashtextextended(@lock_key, 0))";
                 await using (var quotaLockCommand = new NpgsqlCommand(quotaLockSql, connection, transaction))
@@ -546,7 +547,10 @@ public sealed class LeaveQuotaRequestsController(
                         $"LEAVE_QUOTA:{employeeId}:{leaveTypeId}:{targetQuotaYear}";
                     await quotaLockCommand.ExecuteNonQueryAsync(cancellationToken);
                 }
+            }
 
+            if (isCrossYearApproval && !isVacation)
+            {
                 const string currentQuotaSql = """
                     SELECT quota_hours
                     FROM public.leave_quotas
@@ -568,18 +572,13 @@ public sealed class LeaveQuotaRequestsController(
             const string upsertQuotaSql = """
                 INSERT INTO public.leave_quotas
                     (employee_id, leave_type_id, quota_year, quota_hours, notes,
-                     created_by, created_by_name, updated_by, updated_by_name,
-                     annual_excess_hours)
+                     created_by, created_by_name, updated_by, updated_by_name)
                 VALUES
                     (@employee_id, @leave_type_id, @quota_year, @hours, @notes,
-                     @action_by, @action_by_name, @action_by, @action_by_name,
-                     CASE WHEN @is_vacation THEN GREATEST(@hours - 96, 0) ELSE 0 END)
+                     @action_by, @action_by_name, @action_by, @action_by_name)
                 ON CONFLICT (employee_id, leave_type_id, quota_year)
                 DO UPDATE SET
                     quota_hours = public.leave_quotas.quota_hours + EXCLUDED.quota_hours,
-                    annual_excess_hours = CASE WHEN @is_vacation
-                        THEN GREATEST(public.leave_quotas.quota_hours + EXCLUDED.quota_hours - 96, 0)
-                        ELSE public.leave_quotas.annual_excess_hours END,
                     notes = EXCLUDED.notes,
                     updated_by = EXCLUDED.updated_by,
                     updated_by_name = EXCLUDED.updated_by_name
@@ -594,8 +593,6 @@ public sealed class LeaveQuotaRequestsController(
                 command.Parameters.AddWithValue("leave_type_id", leaveTypeId);
                 command.Parameters.AddWithValue("quota_year", targetQuotaYear);
                 command.Parameters.AddWithValue("hours", creditedHours);
-                command.Parameters.AddWithValue("is_vacation",
-                    string.Equals(leaveTypeCode, "VACATION", StringComparison.OrdinalIgnoreCase));
                 command.Parameters.AddWithValue("notes", $"เพิ่มจากคำขอ {id}");
                 command.Parameters.AddWithValue("action_by", actorEmployeeId);
                 command.Parameters.AddWithValue("action_by_name", actorName);

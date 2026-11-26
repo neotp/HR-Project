@@ -35,7 +35,7 @@ try
 
     var result = await JobApplicationImporter.ImportAsync(connectionString, filePath, dryRun);
     Console.WriteLine(
-        $"{(dryRun ? "DRY_RUN_OK" : "IMPORT_OK")} file={Path.GetFileName(filePath)} rows={result.TotalRows} inserted={result.Inserted} skipped={result.Skipped} invalid={result.Invalid}");
+        $"{(dryRun ? "DRY_RUN_OK" : "IMPORT_OK")} file={Path.GetFileName(filePath)} rows={result.TotalRows} inserted={result.Inserted} updated={result.Updated} skipped={result.Skipped} invalid={result.Invalid}");
     return 0;
 }
 catch (FileNotFoundException exception)

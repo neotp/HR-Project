@@ -1,22 +1,27 @@
 @inject IJSRuntime JS
 
-<div class="searchable-select" @ref="rootElement">
+<DropdownFocusBoundary OnLeave="CloseDropdown">
+<div class="searchable-select @(UseNativeFallback ? "native-fallback" : null)" @ref="rootElement">
     @ChildContent
-    <div class="searchable-select-control">
-        <input type="text"
-               value="@searchText"
-               placeholder="@effectivePlaceholder"
-               autocomplete="off"
-               disabled="@isDisabled"
-               role="combobox"
-               aria-expanded="@isOpen"
-               aria-autocomplete="list"
-               @onfocus="OpenAsync"
-               @oninput="Search"
-               @onkeydown="HandleKeyDown"
-               @onblur="CloseAfterSelectionAsync" />
-        <span class="searchable-select-chevron" aria-hidden="true">⌄</span>
-    </div>
+    @if (!UseNativeFallback)
+    {
+        <div class="searchable-select-control">
+            <input id="@InputId" type="text"
+                   value="@searchText"
+                   placeholder="@effectivePlaceholder"
+                   aria-label="@AriaLabel"
+                   autocomplete="off"
+                   disabled="@isDisabled"
+                   role="combobox"
+                   aria-expanded="@(isOpen ? "true" : "false")"
+                   aria-autocomplete="list"
+                   @onfocus="OpenAsync"
+                   @onclick="OpenAsync"
+                   @oninput="Search"
+                   @onkeydown="HandleKeyDown" />
+            <span class="searchable-select-chevron" aria-hidden="true">⌄</span>
+        </div>
+    }
 
     @if (isOpen && !isDisabled)
     {
@@ -35,6 +40,7 @@
                             class="searchable-select-option @(optionIndex == activeIndex ? "active" : string.Empty)"
                             disabled="@option.Disabled"
                             role="option"
+                            tabindex="-1"
                             aria-selected="@option.Selected"
                             @onmousedown:preventDefault="true"
                             @onclick="() => SelectAsync(option)">
@@ -46,24 +52,33 @@
     }
 </div>
 
+</DropdownFocusBoundary>
+
 @code {
     [Parameter, EditorRequired] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public string? InputId { get; set; }
+    [Parameter] public string? AriaLabel { get; set; }
+    [Parameter] public bool FallbackToNative { get; set; }
     [Parameter] public string Placeholder { get; set; } = "-- เลือกหรือพิมพ์ค้นหา --";
 
     private ElementReference rootElement;
     private List<NativeSelectOption> options = [];
     private string searchText = string.Empty;
+    private string filterText = string.Empty;
     private string selectedText = string.Empty;
     private string effectivePlaceholder = "-- เลือกหรือพิมพ์ค้นหา --";
     private bool isDisabled;
     private bool isOpen;
     private int activeIndex = -1;
+    private int synchronizationId;
+    private bool hasNativeState;
+    private bool UseNativeFallback => FallbackToNative && !hasNativeState;
 
     private List<NativeSelectOption> FilteredOptions
     {
         get
         {
-            var term = searchText.Trim();
+            var term = filterText.Trim();
             return options
                 .Where(option => !string.IsNullOrWhiteSpace(option.Text))
                 .Where(option => term.Length == 0 ||
@@ -76,14 +91,14 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        // Refresh the option list when the control is opened. Refreshing it on every
-        // render while the popup is open causes a render loop (especially for
-        // cascading selects such as BU -> department -> position).
-        await SynchronizeAsync(updateOptions: firstRender);
+        // Native options can arrive asynchronously or change for a cascading field.
+        // Compare their contents before rendering again to avoid a render loop.
+        await SynchronizeAsync();
     }
 
-    private async Task SynchronizeAsync(bool updateOptions)
+    private async Task SynchronizeAsync()
     {
+        var requestId = ++synchronizationId;
         NativeSelectState? state;
         try
         {
@@ -94,19 +109,29 @@
             return;
         }
 
-        if (state is null)
+        if (state is null || requestId != synchronizationId)
             return;
 
-        var changed = false;
-        if (updateOptions)
+        var changed = UseNativeFallback;
+        hasNativeState = true;
+        var incomingOptions = state.Options ?? [];
+        if (!options.SequenceEqual(incomingOptions))
         {
-            options = state.Options ?? [];
+            options = incomingOptions;
+            var filteredCount = FilteredOptions.Count;
+            activeIndex = filteredCount > 0 ? Math.Clamp(activeIndex, 0, filteredCount - 1) : -1;
             changed = true;
         }
 
         if (isDisabled != state.Disabled)
         {
             isDisabled = state.Disabled;
+            if (isDisabled)
+            {
+                isOpen = false;
+                filterText = string.Empty;
+                activeIndex = -1;
+            }
             changed = true;
         }
 
@@ -117,10 +142,10 @@
             changed = true;
         }
 
-        if (!isOpen && !string.Equals(selectedText, state.SelectedText, StringComparison.Ordinal))
+        if (!string.Equals(selectedText, state.SelectedText ?? string.Empty, StringComparison.Ordinal))
         {
             selectedText = state.SelectedText ?? string.Empty;
-            searchText = selectedText;
+            if (!isOpen) searchText = selectedText;
             changed = true;
         }
 
@@ -130,17 +155,20 @@
 
     private async Task OpenAsync()
     {
-        await SynchronizeAsync(updateOptions: true);
-        if (isDisabled)
+        if (isOpen) return;
+        await SynchronizeAsync();
+        if (isDisabled || isOpen)
             return;
 
         isOpen = true;
+        filterText = string.Empty;
         activeIndex = Math.Max(0, FilteredOptions.FindIndex(option => option.Selected));
     }
 
     private void Search(ChangeEventArgs args)
     {
         searchText = args.Value?.ToString() ?? string.Empty;
+        filterText = searchText;
         isOpen = true;
         activeIndex = FilteredOptions.Count > 0 ? 0 : -1;
     }
@@ -153,6 +181,7 @@
         await JS.InvokeVoidAsync("hrSearchableSelect.select", rootElement, option.Value);
         selectedText = option.Text;
         searchText = option.Text;
+        filterText = string.Empty;
         isOpen = false;
         activeIndex = -1;
     }
@@ -172,21 +201,20 @@
         {
             await SelectAsync(filtered[activeIndex]);
         }
-        else if (args.Key == "Escape")
+        else if (args.Key is "Escape" or "Tab")
         {
-            isOpen = false;
-            searchText = selectedText;
+            CloseDropdown();
         }
     }
 
-    private async Task CloseAfterSelectionAsync()
+    private void CloseDropdown()
     {
-        await Task.Delay(160);
         if (!isOpen)
             return;
 
         isOpen = false;
         searchText = selectedText;
+        filterText = string.Empty;
     }
 
     private sealed class NativeSelectState
@@ -197,7 +225,7 @@
         public List<NativeSelectOption>? Options { get; set; }
     }
 
-    private sealed class NativeSelectOption
+    private sealed record NativeSelectOption
     {
         public string Value { get; set; } = string.Empty;
         public string Text { get; set; } = string.Empty;

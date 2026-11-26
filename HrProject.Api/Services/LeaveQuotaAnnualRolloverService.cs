@@ -24,7 +24,8 @@ public sealed class LeaveQuotaAnnualRolloverService(NpgsqlDataSource dataSource)
                             ELSE leave_type.default_hours END AS new_entitlement_hours,
                        GREATEST(COALESCE(previous_quota.quota_hours, 0)
                            - COALESCE(previous_usage.used_hours, 0), 0) AS previous_remaining_hours,
-                       COALESCE(future_carry_usage.reserved_hours, 0) AS future_carry_reserved_hours
+                       COALESCE(future_carry_usage.reserved_hours, 0) AS future_carry_reserved_hours,
+                       COALESCE(approved_extra.hours, 0) AS approved_extra_hours
                 FROM public.employees employee
                 JOIN public.employee_company_info company ON company.employee_id = employee.id
                 LEFT JOIN public.employee_basic_info basic ON basic.employee_id = employee.id
@@ -34,10 +35,21 @@ public sealed class LeaveQuotaAnnualRolloverService(NpgsqlDataSource dataSource)
                   ON previous_quota.employee_id = employee.employee_code
                  AND previous_quota.leave_type_id = leave_type.id
                  AND previous_quota.quota_year = @quota_year - 1
+                LEFT JOIN public.leave_quotas existing_quota
+                  ON existing_quota.employee_id = employee.employee_code
+                 AND existing_quota.leave_type_id = leave_type.id
+                 AND existing_quota.quota_year = @quota_year
+                LEFT JOIN LATERAL
+                (
+                    SELECT SUM((h.after_data->>'creditedHours')::NUMERIC) AS hours
+                    FROM public.leave_quota_history h
+                    WHERE h.leave_quota_id = existing_quota.id
+                      AND h.after_data ? 'creditedHours'
+                ) approved_extra ON leave_type.code = 'VACATION'
                 LEFT JOIN LATERAL
                 (
                     SELECT COALESCE(SUM(allocation.allocated_hours), 0) AS used_hours
-                    FROM public.leave_document_quota_allocations allocation
+                    FROM public.leave_quota_effective_allocations allocation
                     WHERE allocation.employee_id = employee.employee_code
                       AND allocation.leave_type_id = leave_type.id
                       AND allocation.source_quota_year = @quota_year - 1
@@ -46,7 +58,7 @@ public sealed class LeaveQuotaAnnualRolloverService(NpgsqlDataSource dataSource)
                 LEFT JOIN LATERAL
                 (
                     SELECT COALESCE(SUM(allocation.allocated_hours), 0) AS reserved_hours
-                    FROM public.leave_document_quota_allocations allocation
+                    FROM public.leave_quota_effective_allocations allocation
                     WHERE allocation.employee_id = employee.employee_code
                       AND allocation.leave_type_id = leave_type.id
                       AND allocation.source_quota_year = @quota_year - 1
@@ -105,7 +117,7 @@ public sealed class LeaveQuotaAnnualRolloverService(NpgsqlDataSource dataSource)
                      created_by, created_by_name, updated_by, updated_by_name,
                      quota_status, new_entitlement_hours, carried_forward_hours,
                      annual_excess_hours, finalized_at)
-                SELECT employee_id, leave_type_id, @quota_year, opening_quota_hours,
+                SELECT employee_id, leave_type_id, @quota_year, opening_quota_hours + approved_extra_hours,
                        @notes, 'SYSTEM', @system_name, 'SYSTEM', @system_name,
                        'FINALIZED', new_entitlement_hours, carried_forward_hours,
                        annual_excess_hours, CURRENT_TIMESTAMP

@@ -17,23 +17,26 @@
         </div>
     </header>
 
-    <section class="content-card employee-search-card">
+    <section class="content-card employee-search-card search-filter-card">
         <div class="content-card-header">ค้นหาพนักงาน</div>
-        <div class="content-card-body employee-search-body">
-            <div class="employee-search-fields">
-                <label>
-                    <span>รหัส ชื่อ หรืออีเมล</span>
-                    <EmployeeSearchSelect Items="employees" @bind-Value="searchText" @bind-Value:after="ResetPaging" Placeholder="-- เลือกหรือพิมพ์ค้นหาพนักงาน --" />
-                </label>
-                <label>
-                    <span>ตำแหน่ง</span>
-                    <StringSearchSelect Items="@PositionSearchOptions" @bind-Value="positionSearch" @bind-Value:after="ResetPaging" Placeholder="-- เลือกหรือพิมพ์ค้นหาตำแหน่ง --" />
-                </label>
-                <label>
-                    <span>แผนก</span>
-                    <StringSearchSelect Items="@DepartmentSearchOptions" @bind-Value="departmentSearch" @bind-Value:after="ResetPaging" Placeholder="-- เลือกหรือพิมพ์ค้นหาแผนก --" />
-                </label>
-            </div>
+        <div class="content-card-body">
+            <SearchFilterBar HasActiveFilters="@(positionSearch.Length > 0 || departmentSearch.Length > 0)">
+                <Primary>
+                    <EmployeeSearchSelect Items="employees" @bind-Value="searchText" @bind-Value:after="ResetPaging" AriaLabel="รหัส ชื่อ หรืออีเมลพนักงาน" Placeholder="-- เลือกหรือพิมพ์ค้นหาพนักงาน --" />
+                </Primary>
+                <Filters>
+                    <div class="employee-search-fields">
+                        <label>
+                            <span>ตำแหน่ง</span>
+                            <StringSearchSelect Items="@PositionSearchOptions" @bind-Value="positionSearch" @bind-Value:after="ResetPaging" Placeholder="-- เลือกหรือพิมพ์ค้นหาตำแหน่ง --" />
+                        </label>
+                        <label>
+                            <span>แผนก</span>
+                            <StringSearchSelect Items="@DepartmentSearchOptions" @bind-Value="departmentSearch" @bind-Value:after="ResetPaging" Placeholder="-- เลือกหรือพิมพ์ค้นหาแผนก --" />
+                        </label>
+                    </div>
+                </Filters>
+            </SearchFilterBar>
         </div>
     </section>
 
@@ -50,11 +53,11 @@
             else
             {
                 <div class="employee-table-scroll">
-                    <table class="table employee-table">
+                    <table class="table employee-table mobile-card-table">
                         <thead>
                             <tr>
                                 <th>รหัสพนักงาน</th>
-                                <th>ชื่อพนักงาน</th>
+                                <th class="person-name-column">ชื่อพนักงาน</th>
                                 <th>แผนก</th>
                                 <th>ตำแหน่ง</th>
                                 <th>Email</th>
@@ -73,13 +76,13 @@
                                     title="เปิดข้อมูลพนักงาน"
                                     @onclick="() => OpenEmployee(employee.Id)"
                                     @onkeydown="args => HandleRowKey(args, employee.Id)">
-                                    <td>@EmployeeCodeFormat.Display(employee.EmployeeCode)</td>
-                                    <td><strong>@DisplayName(employee)</strong></td>
-                                    <td>@DisplayValue(employee.Department)</td>
-                                    <td>@DisplayValue(employee.Position)</td>
-                                    <td>@DisplayValue(employee.Email)</td>
-                                    <td><span class="resigned-status">ลาออก</span></td>
-                                    <td><span class="view-details">ดูข้อมูล ›</span></td>
+                                    <td class="resigned-code-cell">@EmployeeCodeFormat.Display(employee.EmployeeCode)</td>
+                                    <td class="person-name-column resigned-name-cell"><strong>@DisplayName(employee)</strong></td>
+                                    <td class="resigned-department-cell">@DisplayValue(employee.Department)</td>
+                                    <td class="resigned-position-cell">@DisplayValue(employee.Position)</td>
+                                    <td class="resigned-email-cell">@DisplayValue(employee.Email)</td>
+                                    <td class="resigned-status-cell"><span class="resigned-status">ลาออก</span></td>
+                                    <td class="resigned-action-cell"><span class="view-details">ดูข้อมูล ›</span></td>
                                 </tr>
                             }
                         </tbody>
@@ -160,7 +163,7 @@
     private void ClearMainSearch() { searchText = string.Empty; currentPage = 1; }
     private void ClearPositionSearch() { positionSearch = string.Empty; currentPage = 1; }
     private void ClearDepartmentSearch() { departmentSearch = string.Empty; currentPage = 1; }
-    private void OpenEmployee(int id) => Navigation.NavigateTo($"/employees/{id}?from=resigned");
+    private void OpenEmployee(int id) => Navigation.NavigateToApp($"employees/{id}?from=resigned");
 
     private void HandleRowKey(KeyboardEventArgs args, int id)
     {

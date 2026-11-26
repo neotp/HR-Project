@@ -1,0 +1,446 @@
+@page "/system/data-import"
+@using System.Net.Http.Json
+@using HrProject.Shared.Models
+@inject HttpClient Http
+@inject IJSRuntime JS
+
+<PageTitle>นำเข้าข้อมูล | HR Project</PageTitle>
+<section class="manage-page import-page">
+    <header class="page-header-card"><div class="page-header-content"><div class="page-header-text">
+        <h1>นำเข้าข้อมูล</h1><p>เลือกไฟล์ ตรวจคอลัมน์และข้อมูล แล้วตรวจผลก่อนยืนยันนำเข้า</p>
+    </div></div></header>
+    @if (!string.IsNullOrWhiteSpace(error)) { <div class="import-message error" role="alert">@error</div> }
+    @if (!string.IsNullOrWhiteSpace(message)) { <div class="import-message success" role="status">@message</div> }
+    @if (loading) { <section class="content-card"><div class="content-card-body">กำลังโหลด...</div></section> }
+    else
+    {
+        <details class="content-card import-section" open><summary class="content-card-header">เลือกไฟล์และตั้งค่าการนำเข้า</summary><div class="content-card-body">
+            <div class="import-config-toolbar"><div class="import-kind-tabs" role="group" aria-label="ประเภทข้อมูล">
+                @foreach (var item in catalogs)
+                { <button type="button" class="@(kind == item.Kind ? "selected" : "")" disabled="@busy" @onclick="()=>ChangeKind(item.Kind)">@item.Label</button> }
+            </div><button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="OpenColumnSettings">ตั้งค่าคอลัมน์เริ่มต้น</button></div>
+            @if(!string.IsNullOrWhiteSpace(defaultsError)){<p class="field-error">@defaultsError</p>}
+            <ol class="import-steps"><li class="@(workbook is null ? "current" : "")">1. เลือกไฟล์</li><li class="@(workbook is not null && preview is null ? "current" : "")">2. จับคู่คอลัมน์</li><li class="@(preview is not null ? "current" : "")">3. ตรวจสอบและยืนยัน</li></ol>
+            @if (!CanPreview) { <p class="import-note">บัญชีนี้ยังไม่มีสิทธิ์ตรวจไฟล์ กรุณากำหนดสิทธิ์ “ตรวจสอบไฟล์” ในหน้าจัดการสิทธิ์</p> }
+            else
+            {
+                <div class="import-form-grid">
+                    <div class="import-file-field">
+                        <label for="import-workbook">ไฟล์ Excel</label>
+                        <InputFile id="import-workbook" class="file-picker-input" aria-describedby="import-workbook-help"
+                                   OnChange="SelectFile" accept=".xlsx" disabled="@busy" />
+                        <small id="import-workbook-help">รองรับไฟล์ .xlsx ขนาดไม่เกิน 10 MB</small>
+                    </div>
+                    <label>ชื่อระบบต้นทาง<input @bind="sourceSystem" @bind:after="Invalidate" disabled="@busy" maxlength="100" /></label>
+                    @if (kind == "EMPLOYEE")
+                    {
+                        <label>วิธีนำเข้า<select @bind="employeeMode" @bind:after="Invalidate" disabled="@busy"><option value="UPDATE">อัปเดตพนักงานที่มีอยู่</option><option value="INSERT">เพิ่มพนักงานใหม่</option><option value="UPSERT">เพิ่มใหม่และอัปเดต</option></select></label>
+                        <label class="import-checkbox"><input type="checkbox" @bind="overwriteBlank" @bind:after="Invalidate" disabled="@busy" /> ให้ค่าว่างเขียนทับข้อมูลเดิม</label>
+                    }
+                    @if (kind == "PRODUCT_TARGET")
+                    {
+                        <label>รอบข้อมูล<input @bind="productPeriod" @bind:after="Invalidate" placeholder="เช่น 2026Q3" maxlength="20" disabled="@busy" /></label>
+                        <label>วิธีนำเข้า<select @bind="productMode" @bind:after="Invalidate" disabled="@busy">
+                            <option value="">-- เลือกวิธีนำเข้า --</option>
+                            <option value="ADD">เพิ่มต่อจากชุดปัจจุบัน</option>
+                            <option value="REPLACE">แทนที่ชุดปัจจุบันเฉพาะพนักงานในไฟล์</option>
+                        </select></label>
+                    }
+                    @if (workbook is not null)
+                    {
+                        <label>ชีต<select @bind="sheetName" @bind:after="ResetColumns" disabled="@busy">@foreach(var sheet in workbook.Sheets){<option value="@sheet.Name">@sheet.Name</option>}</select></label>
+                        <label>แถวหัวคอลัมน์<select @bind="headerRow" @bind:after="MatchColumns" disabled="@busy">@foreach(var row in SelectedSheet?.SampleRows ?? []){<option value="@row.RowNumber">แถว @row.RowNumber — @HeaderSummary(row)</option>}</select></label>
+                    }
+                </div>
+                <div class="import-toolbar"><span class="import-muted">@fileName</span><button class="btn btn-outline-secondary" type="button" disabled="@busy" @onclick="DownloadTemplate">ดาวน์โหลด Template @kind</button></div>
+                @if (kind is "LEAVE" or "QUOTA")
+                {
+                    <label class="import-checkbox"><input type="checkbox" @bind="skipErrorRows" @bind:after="Invalidate" disabled="@busy" /> ข้ามแถวที่มีข้อผิดพลาด และนำเข้าเฉพาะแถวที่ผ่าน</label>
+                    <p class="import-muted">ข้ามทั้งแถว Excel รวมทุกประเภทโควต้าในแถวนั้น รายการปัญหายังแสดงและดาวน์โหลดได้เพื่อแก้ไขภายหลัง</p>
+                }
+                @if (kind == "EMPLOYEE") { <p class="import-note">จับคู่เฉพาะฟิลด์ที่ต้องการอัปเดต ช่องที่เลือก “ไม่นำเข้า” จะไม่ถูกแก้ไข Email1 ใช้สำหรับ Microsoft Login ส่วน Email ใช้แสดงในข้อมูลพนักงาน</p> }
+                else if (kind == "QUOTA")
+                {
+                    <p class="import-note">รองรับไฟล์สรุปโควต้าแบบหนึ่งคนต่อแถว ใช้ปี รหัสพนักงาน และยอดทั้งหมด / ใช้แล้ว / คงเหลือ หน่วยชั่วโมง ของลาป่วย พักร้อน และลากิจเท่านั้น รอบนี้ข้าม “อื่นๆ”</p>
+                    <p class="import-note">ยอดใช้ในไฟล์เป็นยอดล่าสุดที่รวมใบลาที่หักอยู่ใน HR แล้ว ระบบตั้งยอดคงเหลือให้ตรงไฟล์และเก็บยอดใช้ตั้งต้นแยกจากเอกสาร ตรวจพรีวิวให้ตรงก่อนยืนยัน</p>
+                }
+                else if (kind == "PRODUCT_TARGET")
+                {
+                    <p class="import-note">ใช้ Code, BU, Brand และ Commgrp Target จากชีตเดียวกัน หนึ่งแถวคือหนึ่งชุดความสัมพันธ์ของพนักงาน ชื่อ Product BU, Brand และ Comm.grp ต้องมีใน Master Data และเปิดใช้งานก่อน หากมี Commgrp Target Key ระบบจะเก็บแต่ละ Key แยกกัน หนึ่ง Comm.grp มีหลาย Key ได้ และแสดงชื่อกลุ่มเพียงครั้งเดียว</p>
+                    @if (productMode == "REPLACE")
+                    {
+                        <p class="import-note">แทนที่ทุกรายการปัจจุบันของพนักงานที่อยู่ในไฟล์ด้วยชุดในไฟล์นี้ กรุณาใส่รายการของแต่ละคนให้ครบ</p>
+                    }
+                }
+                else if (kind == "LEAVE")
+                {
+                    <label class="import-checkbox">
+                        <input type="checkbox" @bind="leaveHistoryOnly" @bind:after="Invalidate" disabled="@busy" />
+                        นำเข้าเป็นประวัติอย่างเดียว
+                    </label>
+                    <p class="import-note">เลือกตัวเลือกนี้เมื่อยอดโควต้าล่าสุดรวมรายการในไฟล์แล้ว ระบบจะบันทึกชั่วโมงในใบลาโดยไม่หักหรือคืนโควต้า</p>
+                }
+            }
+        </div></details>
+
+        @if (workbook is not null && CanPreview)
+        {
+            <details class="content-card import-section" open><summary class="content-card-header">จับคู่คอลัมน์<span class="import-muted">* จำเป็นต้องระบุ</span></summary><div class="content-card-body">
+                <div class="table-responsive"><table class="import-table"><thead><tr><th>ฟิลด์ในระบบ / ชื่อมาตรฐาน</th><th>คอลัมน์ในไฟล์</th><th>ตัวอย่างข้อมูล</th></tr></thead><tbody>
+                    @foreach(var field in Fields)
+                    {
+                        var chosen=columns.GetValueOrDefault(field.Key,"");
+                        <tr><td><strong>@field.Label @(field.Required ? "*" : "")</strong><code>@field.Key</code><small>@field.Format</small></td>
+                            <td><select aria-label="@($"คอลัมน์สำหรับ {field.Label}")" value="@chosen" disabled="@busy" @onchange="e=>SetColumn(field.Key,e.Value?.ToString()??string.Empty)"><option value="">@(field.Required ? "-- ไม่พบคอลัมน์ กรุณาเลือก --" : "-- ไม่นำเข้า --")</option>@foreach(var col in Headers){<option value="@col.Key">@col.Key — @col.Value</option>}</select>
+                                @if(field.Required && chosen.Length==0){<small class="field-error">ไม่พบ @field.Key กรุณาเลือกคอลัมน์ที่จะใช้แทน</small>}
+                                else if (field.Key == "CommGroupTargetKey")
+                                {
+                                    <small>@(chosen.Length > 0 ? $"ใช้รหัสต้นทางจากคอลัมน์ {chosen}" : "เว้นได้หากไฟล์ไม่มีรหัสต้นทาง")</small>
+                                }
+                                else if(chosen.Length==0){<small>ยังไม่จับคู่ @field.Key — เลือกคอลัมน์แทนได้ หรือเว้นเพื่อไม่นำเข้า</small>}</td>
+                            <td class="sample-values">@foreach(var value in Samples(chosen)){<span>@value</span>}</td></tr>
+                    }
+                </tbody></table></div>
+                @if(kind=="LEAVE")
+                {
+                    <p class="import-muted">ประเภทลารองรับรหัสเดิมอัตโนมัติ: 1 = ลาป่วย, 2 = ลาพักร้อน/ลากิจรับเงิน, 3 = ลากิจไม่รับเงินเดือน, 5 = ลาคลอดผู้ชาย, 6 = ลาบวช</p>
+                    <p class="import-muted">รหัส 4 รวมลาคลอด/ลาบวช ต้องแยกในไฟล์แต่ละรายการเป็น UNPAID (ลาคลอด) หรือ ORDINATION (ลาบวช) ก่อนนำเข้า ห้ามแปลงรหัส 4 ทั้งคอลัมน์หากมีทั้งสองประเภท</p>
+                    <details class="import-value-map"><summary>กำหนดการแปลงค่าเพิ่มเติม</summary>
+                        <p class="import-muted">การแปลงที่กำหนดเองมีผลก่อนการจับคู่รหัสเดิมอัตโนมัติ</p>
+                        @foreach(var map in valueMaps)
+                        {
+                            <div class="value-map-row"><select aria-label="ฟิลด์ที่แปลง" @bind="map.Field" @bind:after="Invalidate" disabled="@busy"><option value="LeaveType">ประเภทการลา</option><option value="LeaveKind">ชนิดการลา</option><option value="Status">สถานะ</option><option value="HasMedicalCertificate">ใบรับรองแพทย์</option></select>
+                                <input aria-label="ค่าต้นทาง" placeholder="ค่าต้นทาง เช่น 1" @bind="map.From" @bind:after="Invalidate" disabled="@busy" />
+                                <select aria-label="ค่าในระบบ" @bind="map.To" @bind:after="Invalidate" disabled="@busy"><option value="">-- เลือกค่าในระบบ --</option>@foreach(var target in Targets(map.Field)){<option value="@target.Key">@target.Value</option>}</select>
+                                <button type="button" class="btn btn-outline-danger" disabled="@busy" @onclick="()=>RemoveMap(map)">ลบ</button></div>
+                        }
+                        <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="AddMap">+ เพิ่มการแปลงค่า</button>
+                    </details>
+                }
+                <div class="import-toolbar"><span class="import-muted">เลขแถวในผลตรวจจะตรงกับ Excel</span><button type="button" class="btn btn-primary" disabled="@(busy || MissingRequired)" @onclick="ValidateFile">@(busy ? "กำลังดำเนินการ..." : "ตรวจสอบและพรีวิว")</button></div>
+            </div></details>
+        }
+
+        @if(preview is not null)
+        {
+            <details class="content-card import-section" open><summary class="content-card-header">ผลตรวจสอบ @(historyView ? "จากประวัติ" : "")</summary><div class="content-card-body">
+                <div class="import-totals"><div>ทั้งหมด<strong>@preview.Total</strong></div><div>เพิ่มใหม่<strong>@preview.Inserted</strong></div><div>อัปเดต<strong>@preview.Updated</strong></div><div>ข้าม<strong>@preview.Skipped</strong></div><div class="error">ข้อผิดพลาด<strong>@preview.Issues.Count(i=>i.Severity=="ERROR")</strong></div><div>คำเตือน<strong>@preview.Issues.Count(i=>i.Severity=="WARNING")</strong></div></div>
+                @if (preview.ErrorRowsSkipped > 0)
+                {
+                    <p class="import-note" role="status">จะข้าม @preview.ErrorRowsSkipped แถว Excel ที่มีข้อผิดพลาด นำเข้าเฉพาะรายการที่ผ่านตามพรีวิว ข้อผิดพลาดยังเก็บไว้ในผลตรวจ</p>
+                }
+                <div class="import-review-tabs" aria-label="ผลตรวจสอบ">
+                    <button type="button" class="@(reviewTab == "rows" ? "selected" : "")" @onclick='()=>reviewTab="rows"'>พรีวิวรายการ (@preview.Rows.Count)</button>
+                    <button type="button" class="@(reviewTab == "issues" ? "selected" : "")" @onclick='()=>reviewTab="issues"'>รายการที่ต้องตรวจ (@preview.Issues.Count)</button>
+                </div>
+                <div class="import-review-content">
+                @if(reviewTab == "issues")
+                {
+                    <div class="import-review-panel"><div class="import-toolbar"><strong>รายการที่ต้องตรวจ</strong><button type="button" class="btn btn-outline-secondary" @onclick="DownloadIssues">ดาวน์โหลดรายการปัญหา</button></div>
+                    <div class="table-responsive"><table class="import-table"><thead><tr><th>แถว Excel</th><th>คอลัมน์ / ฟิลด์</th><th>ค่าที่พบ</th><th>ผลตรวจ / วิธีแก้</th></tr></thead><tbody>
+                        @if (preview.Issues.Count == 0)
+                        {
+                            <tr><td colspan="4">ไม่มีรายการที่ต้องตรวจ</td></tr>
+                        }
+                        @foreach(var issue in preview.Issues.Skip(issuePage*issuePageSize).Take(issuePageSize))
+                        {<tr><td><button type="button" class="import-row-link" @onclick="()=>SelectIssueRow(issue.RowNumber)">แถว @issue.RowNumber</button></td><td>@issue.Column / @IssueFieldLabel(issue.Field)</td><td class="wrap">@issue.Value</td><td class="wrap @(issue.Severity=="ERROR" ? "field-error" : "field-warning")">@(issue.Severity=="ERROR" ? "ข้อผิดพลาด" : "คำเตือน"): @issue.Message</td></tr>}
+                    </tbody></table></div>
+                    <div class="import-pagination"><label>แถวต่อหน้า <select @bind="issuePageSize" @bind:after="ResetIssuePage">@foreach(var size in PageSizes){<option value="@size">@size</option>}</select></label><button type="button" disabled="@(issuePage==0)" @onclick="()=>issuePage--">ก่อนหน้า</button><span>หน้า @(issuePage+1) / @Math.Max(1,(preview.Issues.Count+issuePageSize-1)/issuePageSize)</span><button type="button" disabled="@((issuePage+1)*issuePageSize>=preview.Issues.Count)" @onclick="()=>issuePage++">ถัดไป</button></div></div>
+                }
+                @if (reviewTab == "rows")
+                {
+                <div class="import-review-panel"><h3>พรีวิวรายการ</h3><div class="table-responsive"><table class="import-table"><thead><tr>
+                    <th>แถว</th><th>ตัวอ้างอิง</th>
+                    @if (kind == "PRODUCT_TARGET")
+                    {
+                        <th>Comm.grp</th>
+                        <th>Commgrp Target Key</th>
+                    }
+                    @if (kind == "QUOTA")
+                    {
+                        <th>ทั้งหมด (ชม.)</th><th>ใช้แล้ว (ชม.)</th><th>คงเหลือ (ชม.)</th>
+                    }
+                    <th>การดำเนินการ</th><th>ข้อมูล / ค่าก่อนและหลัง</th>
+                </tr></thead><tbody>
+                    @foreach(var row in preview.Rows.Skip(rowPage*rowPageSize).Take(rowPageSize))
+                    {<tr class="@(selectedRow == row.RowNumber ? "import-selected-row" : "")"><td>@row.RowNumber</td><td class="wrap">@row.Key<small>@row.Values.GetValueOrDefault("_employeeName") @row.Values.GetValueOrDefault("_department")</small></td>
+                        @if (kind == "PRODUCT_TARGET")
+                        {
+                            var targetKey = row.Values.GetValueOrDefault("CommGroupTargetKey");
+                            <td class="wrap">@row.Values.GetValueOrDefault("CommGroup")</td>
+                            <td class="wrap">@(string.IsNullOrWhiteSpace(targetKey) ? "–" : targetKey)</td>
+                        }
+                        @if (kind == "QUOTA")
+                        {
+                            <td>@row.Values.GetValueOrDefault("Total")</td>
+                            <td>@row.Values.GetValueOrDefault("Used")</td>
+                            <td>@row.Values.GetValueOrDefault("Remaining")</td>
+                        }
+                        <td>@ActionText(row.Action) @if(row.Values.ContainsKey("_skipReason")){<small class="field-error">ข้ามเพราะข้อผิดพลาด</small>}</td><td class="wrap"><details open="@(selectedRow == row.RowNumber)"><summary>ดูข้อมูล (@row.Changes.Count ฟิลด์ที่เปลี่ยน)</summary>
+                        @if(row.Changes.Count>0){@foreach(var change in row.Changes){<div><strong>@FieldLabel(change.Field)</strong>: @(change.Before.Length>0?change.Before:"(ว่าง)") → @(change.After.Length>0?change.After:"(ว่าง)")</div>}}
+                        else{@foreach(var item in row.Values.Where(v=>!v.Key.StartsWith('_'))){<div><strong>@FieldLabel(item.Key)</strong>: @item.Value</div>}}
+                    </details></td></tr>}
+                </tbody></table></div>
+                <div class="import-pagination"><label>แถวต่อหน้า <select @bind="rowPageSize" @bind:after="ResetRowPage">@foreach(var size in PageSizes){<option value="@size">@size</option>}</select></label><button type="button" disabled="@(rowPage==0)" @onclick="()=>rowPage--">ก่อนหน้า</button><span>หน้า @(rowPage+1) / @Math.Max(1,(preview.Rows.Count+rowPageSize-1)/rowPageSize)</span><button type="button" disabled="@((rowPage+1)*rowPageSize>=preview.Rows.Count)" @onclick="()=>rowPage++">ถัดไป</button></div>
+                </div>
+                }
+                </div>
+@if (kind == "LEAVE" && leaveHistoryOnly && !historyView)
+                {
+                    <p class="import-note">นำเข้าเป็นประวัติอย่างเดียว รายการชุดนี้ไม่มีผลต่อโควต้า</p>
+                }
+                @if(preview.QuotaImpact.Count>0)
+                {
+                    <details><summary>ผลต่อโควต้าวันลา (@preview.QuotaImpact.Count รายการ)</summary><div class="table-responsive"><table class="import-table"><thead><tr><th>รหัสพนักงาน</th><th>ประเภทลา / ปี</th><th>คงเหลือก่อนนำเข้า (ชม.)</th><th>ใช้เพิ่ม (ชม.)</th><th>คาดว่าคงเหลือ (ชม.)</th></tr></thead><tbody>
+                        @foreach(var q in preview.QuotaImpact){<tr><td>@q.EmployeeCode</td><td>@q.LeaveType / @q.Year</td><td>@q.AvailableHours</td><td>@q.Hours</td><td>@(q.AvailableHours-q.Hours)</td></tr>}
+                    </tbody></table></div></details>
+                }
+                                @if(!historyView && !committed)
+                {
+                    <label class="import-checkbox"><input type="checkbox" @bind="accepted" disabled="@busy" /> ตรวจพรีวิวและคำเตือนแล้ว ยืนยันผลที่จะบันทึกและผลต่อโควต้า</label>
+                    @if (commitInProgress)
+                    {
+                        <p role="status">กำลังบันทึกข้อมูล กรุณารอผลการนำเข้า</p>
+                    }
+                    <div class="import-toolbar"><span class="import-muted">@(CanWrite ? "พรีวิวมีอายุ 2 ชั่วโมง หากแก้ไฟล์หรือตัวเลือกต้องตรวจใหม่" : "บัญชีนี้ยังไม่มีสิทธิ์นำเข้าข้อมูลประเภทนี้")</span><button class="btn btn-primary" type="button" disabled="@(busy || !preview.CanCommit || !accepted || !CanWrite || preview.Inserted+preview.Updated==0)" @onclick="()=>confirmOpen=true">ยืนยันนำเข้าข้อมูล</button></div>
+                }
+            </div></details>
+        }
+
+        @if(actions.Contains("VIEW_HISTORY"))
+        {
+            <details class="content-card import-section" open><summary class="content-card-header">ประวัติการนำเข้า</summary><div class="content-card-body table-responsive"><div class="import-toolbar"><button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="RefreshHistory">รีเฟรช</button></div>
+                <label>สถานะประวัติ
+                    <select @bind="historyStatus" @bind:after="ReloadHistory" disabled="@busy">
+                        <option value="COMPLETED">นำเข้าสำเร็จ</option>
+                        <option value="PREVIEW">ตรวจไฟล์แล้วแต่ยังไม่นำเข้า</option>
+                        <option value="">ทั้งหมด</option>
+                    </select>
+                </label>
+                <table class="import-table"><thead><tr><th>วันที่ / ผู้ดำเนินการ</th><th>ประเภท / ไฟล์ / ชีต</th><th>สถานะ</th><th>ผลตรวจ</th><th></th></tr></thead><tbody>
+                    @if(history.Count==0){<tr><td colspan="5">ไม่มีประวัติตามสถานะที่เลือก</td></tr>}
+                    @foreach(var batch in history){<tr><td>@batch.CreatedAt.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm")<small>@batch.Actor</small></td><td class="wrap">@batch.Kind — @batch.FileName<small>@batch.SheetName</small></td><td>@(batch.Status=="COMPLETED"?"นำเข้าแล้ว":"ตรวจไฟล์แล้ว")</td><td>เพิ่ม @batch.Inserted / อัปเดต @batch.Updated / ข้าม @batch.Skipped</td><td><button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="()=>ShowHistory(batch)">รายละเอียด</button></td></tr>}
+                </tbody></table>
+            </div></details>
+        }
+    }
+</section>
+@if(columnSettingsOpen)
+{
+    <div class="import-settings-overlay" role="dialog" aria-modal="true" aria-labelledby="import-settings-title" @onkeydown="SettingsKeyDown">
+        <section class="import-settings-dialog">
+            <header class="import-settings-header"><div><h2 id="import-settings-title">ตั้งค่าคอลัมน์เริ่มต้น — @catalogs.FirstOrDefault(c=>c.Kind==kind)?.Label</h2><p>ชื่อที่บันทึกใช้ร่วมกันสำหรับการนำเข้าข้อมูลประเภทนี้</p></div><button type="button" aria-label="ปิดหน้าตั้งค่า" disabled="@busy" @onclick="()=>columnSettingsOpen=false">×</button></header>
+            <div class="import-settings-body">
+                @if(!string.IsNullOrWhiteSpace(defaultsError)){<div class="import-message error" role="alert">@defaultsError</div>}
+                @if(!string.IsNullOrWhiteSpace(defaultsMessage)){<div class="import-message success" role="status">@defaultsMessage</div>}
+                <p class="import-note">ดูชื่อฟิลด์และชื่อคอลัมน์มาตรฐานได้ในตารางนี้ กำหนดชื่อคอลัมน์ในไฟล์ให้ระบบจับคู่เมื่ออัปโหลด เช่น วันที่สร้าง → Create Date หากไม่พบชื่อนี้จะลองชื่อมาตรฐาน แล้วแจ้งให้เลือกคอลัมน์แทน</p>
+                @if(!CanEditDefaults){<p class="import-muted">ดูค่าได้ทุกฟิลด์ การบันทึกต้องมีสิทธิ์ “ตั้งค่าคอลัมน์เริ่มต้น” ในหน้าจัดการสิทธิ์</p>}
+                <div class="table-responsive"><table class="import-table import-defaults-table"><thead><tr><th>ฟิลด์ในระบบ</th><th>ชื่อคอลัมน์มาตรฐาน</th><th>ชื่อคอลัมน์ในไฟล์ที่จับคู่เริ่มต้น</th><th>รูปแบบข้อมูล</th></tr></thead><tbody>
+                    @foreach(var field in Fields)
+                    {
+                        <tr><td><strong>@field.Label @(field.Required?"*":"")</strong><small>@(field.Required?"จำเป็น":"ไม่บังคับ")</small></td><td><code>@field.Key</code></td>
+                            <td><textarea aria-label="@($"ชื่อคอลัมน์เริ่มต้นของ {field.Label}")" rows="1" maxlength="500" placeholder="@field.Key" @bind="defaultDraft[field.Key]" disabled="@(busy||!CanEditDefaults||!defaultsAvailable)"></textarea></td><td>@field.Format</td></tr>
+                    }
+                </tbody></table></div>
+                <p class="import-muted">* ฟิลด์จำเป็นต้องมีชื่อคอลัมน์ ส่วนฟิลด์ไม่บังคับเว้นว่างได้เพื่อไม่จับคู่อัตโนมัติ การเปลี่ยนในหน้านี้จะมีผลเมื่อกดบันทึก</p>
+                @if(SelectedDefaults?.UpdatedAt is DateTimeOffset updatedAt){<p class="import-muted">บันทึกล่าสุด @updatedAt.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm") โดย @SelectedDefaults.UpdatedBy</p>}
+            </div>
+            <footer class="import-settings-footer">
+                @if(CanEditDefaults){<button type="button" class="btn btn-outline-secondary" disabled="@(busy||!defaultsAvailable)" @onclick="ResetDefaultDraft">คืนชื่อมาตรฐาน</button>}
+                <button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="ReloadColumnSettings">โหลดค่าที่บันทึก</button>
+                <span></span><button type="button" class="btn btn-outline-secondary" disabled="@busy" @onclick="()=>columnSettingsOpen=false">ปิด</button>
+                @if(CanEditDefaults){<button type="button" class="btn btn-primary" disabled="@(busy||!defaultsAvailable||!DefaultsDirty)" @onclick="SaveColumnSettings">@(busy?"กำลังบันทึก...":"บันทึกค่าเริ่มต้น")</button>}
+            </footer>
+        </section>
+    </div>
+}
+<ConfirmActionDialog IsOpen="@confirmOpen" IsBusy="@busy" Title="ยืนยันนำเข้าข้อมูล"
+    Message="@($"เพิ่ม {preview?.Inserted ?? 0} รายการ และอัปเดต {preview?.Updated ?? 0} รายการ ตามพรีวิวที่ตรวจสอบแล้ว" + (preview?.ErrorRowsSkipped > 0 ? $" โดยข้าม {preview.ErrorRowsSkipped} แถว Excel ที่มีข้อผิดพลาด" : "") + (kind == "PRODUCT_TARGET" ? $" รอบ {productPeriod} — {(productMode == "REPLACE" ? "แทนที่ชุดปัจจุบันของพนักงานในไฟล์" : "เพิ่มต่อจากชุดปัจจุบัน")}" : ""))"
+    ConfirmText="นำเข้าข้อมูล" OnConfirm="Commit" OnCancel="()=>confirmOpen=false" />
+<ConfirmActionDialog IsOpen="@(!string.IsNullOrWhiteSpace(commitError))" ShowCancel="false"
+    Title="ยืนยันนำเข้าไม่สำเร็จ" Message="@(commitError ?? string.Empty)"
+    ConfirmText="ปิด" OnConfirm="()=>commitError=null" />
+
+@code {
+    private List<ImportCatalogDto> catalogs=[];
+    private List<ImportBatchDto> history=[];
+    private string historyStatus = "COMPLETED";
+    private List<LeaveTypeDto> leaveTypes=[];
+    private HashSet<string> actions=[];
+    private string kind="EMPLOYEE",sourceSystem="Legacy",employeeMode="UPDATE",fileName="",content="",sheetName="";
+    private string productPeriod = "", productMode = "";
+    private string? error,message;
+    private int headerRow=1,rowPage,issuePage;
+    private int rowPageSize = 25, issuePageSize = 50;
+    private static readonly int[] PageSizes = [10, 25, 50, 100, 200];
+    private string reviewTab = "rows";
+    private int? selectedRow;
+    private void SelectIssueRow(int rowNumber)
+    {
+        var index = preview?.Rows.ToList().FindIndex(row => row.RowNumber == rowNumber) ?? -1;
+        if (index < 0) return;
+        reviewTab = "rows";
+        selectedRow = rowNumber;
+        rowPage = index / rowPageSize;
+    }
+    private void ResetRowPage() => rowPage = 0;
+    private void ResetIssuePage() => issuePage = 0;
+    private bool skipErrorRows,overwriteBlank,busy,loading=true,accepted,confirmOpen,historyView,committed;
+    private bool leaveHistoryOnly;
+    private ImportWorkbookDto? workbook;
+    private ImportPreviewDto? preview;
+    private Dictionary<string,string> columns=[];
+    private Dictionary<string,ImportColumnDefaultsDto> savedDefaults=[];
+    private Dictionary<string,string> defaultDraft=[];
+    private bool columnSettingsOpen,defaultsAvailable;
+    private string? defaultsError,defaultsMessage;
+    private string? commitError;
+    private bool commitInProgress;
+    private readonly List<ValueMap> valueMaps=[];
+    private sealed class ValueMap { public string Field {get;set;}="LeaveType";public string From{get;set;}="";public string To{get;set;}=""; }
+    private bool CanPreview=>actions.Contains("PREVIEW");
+    private bool CanEditDefaults=>actions.Contains("EDIT_COLUMN_DEFAULTS");
+    private ImportColumnDefaultsDto? SelectedDefaults=>savedDefaults.GetValueOrDefault(kind);
+    private IReadOnlyDictionary<string,string> EffectiveDefaults=>SelectedDefaults?.Columns??Fields.ToDictionary(f=>f.Key,f=>f.Key);
+    private bool DefaultsDirty=>Fields.Any(f=>defaultDraft.GetValueOrDefault(f.Key,"")!=EffectiveDefaults.GetValueOrDefault(f.Key,f.Key));
+    private bool CanWrite=>actions.Contains("IMPORT_"+kind);
+    private IReadOnlyList<ImportFieldDto> Fields=>catalogs.FirstOrDefault(c=>c.Kind==kind)?.Fields??[];
+    private ImportSheetDto? SelectedSheet=>workbook?.Sheets.FirstOrDefault(s=>s.Name==sheetName);
+    private IEnumerable<KeyValuePair<string,string>> Headers=>SelectedSheet?.SampleRows.FirstOrDefault(r=>r.RowNumber==headerRow)?.Cells.Where(c=>c.Value.Length>0)??[];
+    private bool MissingRequired=>Fields.Any(f=>f.Required&&string.IsNullOrWhiteSpace(columns.GetValueOrDefault(f.Key)));
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var me=await Http.GetFromJsonAsync<CurrentMicrosoftUserDto>("api/auth/me");
+            var permission=await Http.GetFromJsonAsync<CurrentPageActionPermissionsDto>($"api/page-permissions/current-actions?employeeId={Uri.EscapeDataString(me?.EmployeeId??"")}&pageKey=DATA_IMPORT");
+            actions=permission?.AllowedActions.ToHashSet(StringComparer.OrdinalIgnoreCase)??[];
+            catalogs=await Http.GetFromJsonAsync<List<ImportCatalogDto>>("api/data-imports/catalog")??[];
+            try{await FetchColumnDefaults();}catch(Exception ex){defaultsError="โหลดค่าเริ่มต้นไม่สำเร็จ: "+ex.Message;}
+            if(CanPreview)leaveTypes=await Http.GetFromJsonAsync<List<LeaveTypeDto>>("api/leave-types")??[];
+            await RefreshHistory();
+        }
+        catch(Exception ex){error="โหลดข้อมูลไม่สำเร็จ: "+ex.Message;}
+        finally{loading=false;}
+    }
+    private void Invalidate(){preview=null;reviewTab="rows";selectedRow=null;accepted=false;committed=false;historyView=false;message=null;commitError=null;}
+    private void ChangeKind(string value){kind=value;valueMaps.Clear();MatchColumns();}
+    private void SetColumn(string field,string column){columns[field]=column;Invalidate();}
+    private void ResetColumns(){headerRow=SelectedSheet?.SampleRows.FirstOrDefault()?.RowNumber??1;MatchColumns();}
+    private void MatchColumns(){Invalidate();columns=ImportColumnMatching.Match(Fields,EffectiveDefaults,Headers);}
+    private void OpenColumnSettings(){defaultDraft=Fields.ToDictionary(f=>f.Key,f=>EffectiveDefaults.GetValueOrDefault(f.Key,f.Key));defaultsMessage=null;columnSettingsOpen=true;}
+    private void SettingsKeyDown(KeyboardEventArgs e){if(e.Key=="Escape"&&!busy)columnSettingsOpen=false;}
+    private void ResetDefaultDraft(){defaultDraft=Fields.ToDictionary(f=>f.Key,f=>f.Key);defaultsMessage=null;}
+    private async Task FetchColumnDefaults()
+    {
+        using var response=await Http.GetAsync("api/data-imports/column-defaults");await EnsureSuccess(response);
+        var data=await response.Content.ReadFromJsonAsync<List<ImportColumnDefaultsDto>>()??[];
+        savedDefaults=data.ToDictionary(d=>d.Kind);defaultsAvailable=true;defaultsError=null;
+    }
+    private async Task ReloadColumnSettings()
+    {
+        if(busy)return;busy=true;defaultsMessage=null;
+        try{await FetchColumnDefaults();defaultDraft=Fields.ToDictionary(f=>f.Key,f=>EffectiveDefaults.GetValueOrDefault(f.Key,f.Key));MatchColumns();}
+        catch(Exception ex){defaultsError=ex.Message;}
+        finally{busy=false;}
+    }
+    private async Task SaveColumnSettings()
+    {
+        if(busy||!CanEditDefaults||!defaultsAvailable)return;busy=true;defaultsError=null;defaultsMessage=null;
+        try
+        {
+            using var response=await Http.PutAsJsonAsync($"api/data-imports/column-defaults/{kind}",new SaveImportColumnDefaultsRequest(defaultDraft,SelectedDefaults?.Version??0));
+            await EnsureSuccess(response);var saved=await response.Content.ReadFromJsonAsync<ImportColumnDefaultsDto>()??throw new InvalidOperationException("ไม่พบค่าที่บันทึก");
+            savedDefaults[kind]=saved;defaultDraft=new(saved.Columns);MatchColumns();
+            defaultsMessage="บันทึกค่าเริ่มต้นแล้ว จะใช้กับไฟล์และ Template ของประเภทนี้ หากเลือกไฟล์ไว้แล้ว กรุณาตรวจการจับคู่และพรีวิวใหม่";
+        }
+        catch(Exception ex){defaultsError=ex.Message;}
+        finally{busy=false;}
+    }
+    private IEnumerable<string> Samples(string column)=>SelectedSheet?.SampleRows.Where(r=>r.RowNumber>headerRow).Take(3).Select(r=>r.Cells.GetValueOrDefault(column,"")).Where(v=>v.Length>0)??[];
+    private static string HeaderSummary(ImportSourceRow row)=>string.Join(", ",row.Cells.Values.Where(v=>v.Length>0).Take(3)).Replace('\n',' ');
+    private string FieldLabel(string key)=>catalogs.SelectMany(c=>c.Fields).FirstOrDefault(f=>f.Key==key)?.Label??key;
+    private static string IssueFieldLabel(string key) => key == "Email2" ? "Email" : key;
+    private static string ActionText(string action)=>action switch{"INSERT"=>"เพิ่มใหม่","UPDATE"=>"อัปเดต","SKIP"=>"ข้าม",_=>action};
+    private void AddMap(){valueMaps.Add(new());Invalidate();}
+    private void RemoveMap(ValueMap map){valueMaps.Remove(map);Invalidate();}
+    private Dictionary<string,string> Targets(string field)=>field switch
+    {
+        "LeaveType"=>leaveTypes.ToDictionary(t=>t.Code,t=>t.NameTh),
+        "LeaveKind"=>new(){{"ADVANCE","ลาล่วงหน้า"},{"RETROACTIVE","ลาย้อนหลัง"}},
+        "Status"=>new(){{"APPROVED","อนุมัติ"},{"CANCELLED","ยกเลิก"}},
+        _=>new(){{"true","มี"},{"false","ไม่มี"}}
+    };
+    private async Task SelectFile(InputFileChangeEventArgs e)=>await Run(async()=>
+    {
+        Invalidate();workbook=null;content="";fileName=e.File.Name;
+        using var stream=new MemoryStream();await e.File.OpenReadStream(10*1024*1024).CopyToAsync(stream);content=Convert.ToBase64String(stream.ToArray());
+        using var response=await Http.PostAsJsonAsync("api/data-imports/inspect",new ImportFileRequest(fileName,content));
+        await EnsureSuccess(response);workbook=await response.Content.ReadFromJsonAsync<ImportWorkbookDto>();sheetName=workbook?.Sheets.FirstOrDefault()?.Name??"";ResetColumns();
+    });
+    private async Task ValidateFile()=>await Run(async()=>
+    {
+        Invalidate();
+        if(valueMaps.Any(m=>m.From.Trim().Length==0||m.To.Length==0))throw new InvalidOperationException("กรอกค่าต้นทางและค่าในระบบให้ครบทุกแถวที่แปลงค่า");
+        if(valueMaps.GroupBy(m=>m.Field+"|"+m.From.Trim()).Any(g=>g.Count()>1))throw new InvalidOperationException("ค่าต้นทางสำหรับแปลงซ้ำกัน");
+        var maps=valueMaps.GroupBy(m=>m.Field).ToDictionary(g=>g.Key,g=>g.ToDictionary(m=>m.From.Trim(),m=>m.To));
+        var request=new ImportPreviewRequest(kind,fileName,content,sheetName,headerRow,columns,sourceSystem,employeeMode,overwriteBlank,maps,
+            kind == "LEAVE" && leaveHistoryOnly, productPeriod, productMode, (kind is "LEAVE" or "QUOTA") && skipErrorRows);
+        using var response=await Http.PostAsJsonAsync("api/data-imports/preview",request);await EnsureSuccess(response);
+        preview=await response.Content.ReadFromJsonAsync<ImportPreviewDto>();rowPage=issuePage=0;await RefreshHistory();
+    });
+    private async Task Commit()=>await Run(async()=>
+    {
+        confirmOpen=false;if(preview is null)return;
+        commitError = null;
+        commitInProgress = true;
+        try
+        {
+            using var response = await Http.PostAsJsonAsync($"api/data-imports/{preview.BatchId}/commit", new ImportCommitRequest(accepted));
+            await EnsureSuccess(response);
+        }
+        catch (Exception ex)
+        {
+            commitError = ex.Message;
+            return;
+        }
+        finally
+        {
+            commitInProgress = false;
+        }
+        committed=true;message=$"นำเข้าสำเร็จ: เพิ่ม {preview.Inserted} อัปเดต {preview.Updated} ข้าม {preview.Skipped} รายการ";await RefreshHistory();
+    });
+    private async Task DownloadTemplate()=>await Run(async()=>
+    {
+        using var response=await Http.GetAsync($"api/data-imports/template/{kind}");await EnsureSuccess(response);
+        await JS.InvokeVoidAsync("hrDownload.downloadBytes",$"Import_{kind}_template.xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",await response.Content.ReadAsByteArrayAsync());
+    });
+    private async Task ReloadHistory() => await Run(RefreshHistory);
+    private async Task RefreshHistory()
+    {
+        if (!actions.Contains("VIEW_HISTORY")) return;
+        using var response = await Http.GetAsync($"api/data-imports/history?status={Uri.EscapeDataString(historyStatus)}");
+        await EnsureSuccess(response);
+        history = await response.Content.ReadFromJsonAsync<List<ImportBatchDto>>() ?? [];
+    }
+    private async Task ShowHistory(ImportBatchDto batch)=>await Run(async()=>
+    {
+        using var response=await Http.GetAsync($"api/data-imports/history/{batch.Id}");await EnsureSuccess(response);
+        ChangeKind(batch.Kind);preview=await response.Content.ReadFromJsonAsync<ImportPreviewDto>();historyView=true;rowPage=issuePage=0;
+    });
+    private static string Csv(string value){if(value.Length>0&&"=+-@\t\r".Contains(value[0]))value="'"+value;return "\""+value.Replace("\"","\"\"")+"\"";}
+    private async Task DownloadIssues()
+    {
+        if(preview is null)return;
+        var lines=new List<string>{"แถว,ฟิลด์,คอลัมน์,ค่าที่พบ,ระดับ,รายละเอียด"};
+        lines.AddRange(preview.Issues.Select(i=>string.Join(',',new[]{i.RowNumber.ToString(),IssueFieldLabel(i.Field),i.Column,i.Value,i.Severity,i.Message}.Select(Csv))));
+        await JS.InvokeVoidAsync("hrDownload.downloadText","import-issues.csv","\uFEFF"+string.Join("\r\n",lines),"text/csv;charset=utf-8");
+    }
+    private static async Task EnsureSuccess(HttpResponseMessage response)
+    {
+        if(response.IsSuccessStatusCode)return;
+        if(response.StatusCode==System.Net.HttpStatusCode.Forbidden)throw new InvalidOperationException("บัญชีนี้ไม่มีสิทธิ์ดำเนินการ กรุณาตรวจสิทธิ์หน้าข้อมูลนำเข้า");
+        var detail=await response.Content.ReadAsStringAsync();throw new InvalidOperationException(string.IsNullOrWhiteSpace(detail)?$"ดำเนินการไม่สำเร็จ ({(int)response.StatusCode})":detail);
+    }
+    private async Task Run(Func<Task> action){if(busy)return;busy=true;error=null;try{await action();}catch(Exception ex){error=ex.Message;}finally{busy=false;}}
+}

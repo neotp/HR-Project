@@ -11,7 +11,9 @@ public sealed record EmployeeListFilterRequest(
     string ResponsibilityProvince = "",
     string ProductBusinessUnit = "",
     string Brand = "",
-    string CommGroup = "");
+    string CommGroup = "",
+    string Keyword = "",
+    string SupervisorName = "");
 
 public sealed record EmployeeListItemDto(
     int Id,

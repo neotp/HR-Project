@@ -3,11 +3,13 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.ResponseCompression;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
 using HrProject.Api.Tools;
 using HrProject.Api.Services;
 using System.Text;
+using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -21,6 +23,17 @@ builder.Logging.AddDebug();
 // Add services to the container.
 
 builder.Services.AddControllers();
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddFixedWindowLimiter("integration-token", limiter =>
+    {
+        limiter.PermitLimit = 60;
+        limiter.Window = TimeSpan.FromMinutes(1);
+        limiter.QueueLimit = 0;
+        limiter.AutoReplenishment = true;
+    });
+});
 builder.Services.AddResponseCompression(options =>
 {
     options.EnableForHttps = true;
@@ -28,6 +41,78 @@ builder.Services.AddResponseCompression(options =>
 });
 var connectionString = builder.Configuration.GetConnectionString("HrDatabase")
     ?? throw new InvalidOperationException("Connection string 'HrDatabase' is not configured.");
+
+if (args.Length >= 1 &&
+    (string.Equals(args[0], "--preview-emergency-address-backfill", StringComparison.OrdinalIgnoreCase) ||
+     string.Equals(args[0], "--backfill-emergency-addresses", StringComparison.OrdinalIgnoreCase)))
+{
+    var apply = string.Equals(args[0], "--backfill-emergency-addresses", StringComparison.OrdinalIgnoreCase);
+    var result = await EmergencyContactAddressBackfill.RunAsync(connectionString, apply);
+    Console.WriteLine(
+        $"Emergency contact address {(apply ? "backfill" : "preview")}: " +
+        $"withAddress={result.WithAddress}, resolved={result.Resolved}, changedEmployees={result.ChangedEmployees}, " +
+        $"province={result.Provinces}, district={result.Districts}, " +
+        $"subdistrict={result.Subdistricts}, postalCode={result.PostalCodes}.");
+    return;
+}
+
+if (args.Length >= 3 && string.Equals(args[0], "--import-employee-pair", StringComparison.OrdinalIgnoreCase))
+{
+    var emp1Path = Path.GetFullPath(args[1]);
+    var emp2Path = Path.GetFullPath(args[2]);
+    var taxYear = args.Length >= 4 && short.TryParse(args[3], out var requestedTaxYear)
+        ? requestedTaxYear
+        : (short)TimeZoneInfo.ConvertTimeBySystemTimeZoneId(
+            DateTimeOffset.UtcNow,
+            OperatingSystem.IsWindows() ? "SE Asia Standard Time" : "Asia/Bangkok").Year;
+    var migrationPath = Path.GetFullPath(Path.Combine(
+        builder.Environment.ContentRootPath,
+        "..", "database", "Scripts", "105_extend_employee_pair_import_fields.sql"));
+    var result = await EmployeeWorkbookImporter.ImportPairAsync(
+        connectionString, emp1Path, emp2Path, migrationPath, taxYear);
+    Console.WriteLine(
+        $"Employee pair import completed: emp1Rows={result.Emp1Rows}, emp2Rows={result.Emp2Rows}, " +
+        $"inserted={result.InsertedEmployees}, updated={result.UpdatedEmployees}, deactivated={result.DeactivatedEmployees}, " +
+        $"family={result.FamilyRows}, taxYear={taxYear}, tax={result.TaxRows}, " +
+        $"businessUnits={result.BusinessUnits}, departments={result.Departments}, " +
+        $"positions={result.Positions}, linkedSupervisors={result.LinkedSupervisors}, " +
+        $"structuredCurrentAddresses={result.StructuredCurrentAddresses}, " +
+        $"structuredIdCardAddresses={result.StructuredIdCardAddresses}.");
+    return;
+}
+
+if (args.Length >= 3 && string.Equals(args[0], "--verify-employee-pair", StringComparison.OrdinalIgnoreCase))
+{
+    var taxYear = args.Length >= 4 && short.TryParse(args[3], out var requestedTaxYear)
+        ? requestedTaxYear
+        : (short)TimeZoneInfo.ConvertTimeBySystemTimeZoneId(
+            DateTimeOffset.UtcNow,
+            OperatingSystem.IsWindows() ? "SE Asia Standard Time" : "Asia/Bangkok").Year;
+    var result = await EmployeeWorkbookImporter.VerifyPairAsync(
+        connectionString, Path.GetFullPath(args[1]), Path.GetFullPath(args[2]), taxYear);
+    Console.WriteLine(
+        $"Employee pair verification: source={result.SourceEmployees}, matched={result.MatchedEmployees}, " +
+        $"basic={result.BasicRows}, personal={result.PersonalRows}, company={result.CompanyRows}, " +
+        $"family={result.FamilyRows}, accounting={result.AccountingRows}, taxYear={taxYear}, tax={result.TaxRows}, " +
+        $"missingMasterPaths={result.MissingMasterPaths}, duplicateCanonicalCodes={result.DuplicateCanonicalCodes}.");
+    return;
+}
+
+if (args.Length >= 2 && string.Equals(args[0], "--audit-employee-address-import", StringComparison.OrdinalIgnoreCase))
+{
+    var result = await EmployeeWorkbookImporter.AuditAddressesAsync(connectionString, Path.GetFullPath(args[1]));
+    Console.WriteLine(
+        $"Address audit: current={result.CurrentMatched}/{result.CurrentTotal}, " +
+        $"idCard={result.IdCardMatched}/{result.IdCardTotal}, " +
+        $"dbOriginalCurrent={result.DatabaseCurrentOriginalMatches}, " +
+        $"dbOriginalIdCard={result.DatabaseIdCardOriginalMatches}, " +
+        $"dbStructuredCurrent={result.DatabaseCurrentStructured}, " +
+        $"dbStructuredIdCard={result.DatabaseIdCardStructured}, " +
+        $"dbCurrentPostalCodes={result.DatabaseCurrentPostalCodes}, " +
+        $"dbIdCardPostalCodes={result.DatabaseIdCardPostalCodes}.");
+    foreach (var area in result.UnmatchedAdministrativeAreas) Console.WriteLine(area);
+    return;
+}
 
 if (args.Length >= 3 &&
     (string.Equals(args[0], "--preview-product-target-import", StringComparison.OrdinalIgnoreCase) ||
@@ -43,6 +128,32 @@ if (args.Length >= 3 &&
         $"missingCodes={string.Join(",", result.MissingEmployeeCodes)}, productBU={result.ProductBusinessUnits}, " +
         $"brands={result.Brands}, commGroups={result.CommGroups}, currentAssignments={result.CurrentAssignments}, " +
         $"extraCurrentAssignments={result.ExtraCurrentAssignments}");
+    return;
+}
+
+if (args.Length >= 2 &&
+    (string.Equals(args[0], "--preview-employee-export-update", StringComparison.OrdinalIgnoreCase) ||
+     string.Equals(args[0], "--update-employee-export", StringComparison.OrdinalIgnoreCase)))
+{
+    var preview = string.Equals(args[0], "--preview-employee-export-update", StringComparison.OrdinalIgnoreCase);
+    var result = await EmployeeExportWorkbookUpdater.RunAsync(
+        connectionString, Path.GetFullPath(args[1]), preview);
+    Console.WriteLine($"Employee export {(preview ? "preview" : "update")}: " +
+        $"source={result.SourceRows}, matched={result.MatchedEmployees}, " +
+        $"changedEmployees={result.ChangedEmployees}, missingCodes={result.MissingCodes.Count}, " +
+        $"excludedProvisionalEmployees={result.ExcludedProvisionalEmployees}");
+    foreach (var (field, count) in result.ChangesByField)
+        Console.WriteLine($"  {field}: {count}");
+    foreach (var (table, count) in result.MissingTabs)
+        Console.WriteLine($"  missing {table} rows: {count}");
+    if (result.UnmatchedProvinces.Count > 0)
+        Console.WriteLine($"  unmapped responsibility provinces: {string.Join(", ", result.UnmatchedProvinces)}");
+    if (result.SkippedLongPhoneCodes.Count > 0)
+        Console.WriteLine($"  emergency phones over 50 characters, left unchanged: {string.Join(", ", result.SkippedLongPhoneCodes)}");
+    if (result.LongProvinceScalarCodes.Count > 0)
+        Console.WriteLine($"  responsibility province lists over 150 characters, updated in link table only: {string.Join(", ", result.LongProvinceScalarCodes)}");
+    if (result.MissingCodes.Count > 0)
+        Console.WriteLine($"  unmatched codes: {string.Join(", ", result.MissingCodes.Take(30))}");
     return;
 }
 
@@ -185,6 +296,138 @@ if (args.Length >= 1 && string.Equals(args[0], "--migrate-leave-bonus-deduction"
     await using var migrationCommand = migrationDataSource.CreateCommand(migrationSql);
     await migrationCommand.ExecuteNonQueryAsync();
     Console.WriteLine("Added leave bonus deduction policy and document snapshots successfully.");
+    return;
+}
+
+if (args.Length >= 1 && string.Equals(args[0], "--migrate-q-bonus", StringComparison.OrdinalIgnoreCase))
+{
+    var migrationPath = Path.GetFullPath(Path.Combine(
+        builder.Environment.ContentRootPath,
+        "..", "Database", "Scripts", "107_create_q_bonus.sql"));
+    var migrationSql = await File.ReadAllTextAsync(migrationPath);
+    await using var migrationDataSource = NpgsqlDataSource.Create(connectionString);
+    await using var migrationCommand = migrationDataSource.CreateCommand(migrationSql);
+    await migrationCommand.ExecuteNonQueryAsync();
+    Console.WriteLine("Q Bonus master, waive reasons, and quarterly results migration completed.");
+    return;
+}
+
+if (args.Length >= 1 && string.Equals(args[0], "--migrate-q-bonus-live", StringComparison.OrdinalIgnoreCase))
+{
+    var migrationPath = Path.GetFullPath(Path.Combine(
+        builder.Environment.ContentRootPath,
+        "..", "Database", "Scripts", "108_make_q_bonus_live.sql"));
+    var migrationSql = await File.ReadAllTextAsync(migrationPath);
+    await using var migrationDataSource = NpgsqlDataSource.Create(connectionString);
+    await using var migrationCommand = migrationDataSource.CreateCommand(migrationSql);
+    migrationCommand.CommandTimeout = 600;
+    await migrationCommand.ExecuteNonQueryAsync();
+    Console.WriteLine("Q Bonus live projection migration completed.");
+    return;
+}
+
+if (args.Length >= 1 && string.Equals(args[0], "--preview-q-bonus-live", StringComparison.OrdinalIgnoreCase))
+{
+    await using var previewDataSource = NpgsqlDataSource.Create(connectionString);
+    await using var previewCommand = previewDataSource.CreateCommand("""
+        WITH sources AS (
+            SELECT employee_id,work_date AS source_date
+            FROM public.attendance_daily_records
+            WHERE work_date>=DATE '2026-01-01'
+              AND final_status IN ('PRESENT','LATE','ABSENT')
+            UNION ALL
+            SELECT creator_employee_id,leave_date
+            FROM public.leave_documents
+            WHERE leave_date>=DATE '2026-01-01' AND status='APPROVED'
+        )
+        SELECT (SELECT count(*) FROM public.attendance_daily_records
+                WHERE work_date>=DATE '2026-01-01'
+                  AND final_status IN ('PRESENT','LATE','ABSENT')),
+               (SELECT count(*) FROM public.leave_documents
+                WHERE leave_date>=DATE '2026-01-01' AND status='APPROVED'),
+               (SELECT count(*) FROM (SELECT DISTINCT employee_id,
+                       EXTRACT(YEAR FROM source_date),EXTRACT(QUARTER FROM source_date)
+                       FROM sources) q)
+        """);
+    await using var previewReader = await previewCommand.ExecuteReaderAsync();
+    if (!await previewReader.ReadAsync()) throw new InvalidOperationException("Q Bonus preview returned no row.");
+    Console.WriteLine($"Q Bonus live migration preview: attendance rows={previewReader.GetInt64(0)}, approved leave rows={previewReader.GetInt64(1)}, employee-quarters={previewReader.GetInt64(2)}.");
+    return;
+}
+
+if (args.Length >= 1 && string.Equals(args[0], "--verify-q-bonus", StringComparison.OrdinalIgnoreCase))
+{
+    await using var verifyDataSource = NpgsqlDataSource.Create(connectionString);
+    await using var verifyCommand = verifyDataSource.CreateCommand("""
+        SELECT (SELECT count(*) FROM public.q_bonus_policies),
+               (SELECT count(*) FROM public.q_bonus_waive_reasons),
+               (SELECT count(*) FROM public.q_bonus_results),
+               (SELECT count(*) FROM public.application_pages WHERE page_key='Q_BONUS_MANAGE'),
+               (SELECT count(*) FROM public.employee_page_permissions permission
+                JOIN public.application_pages page ON page.id=permission.application_page_id
+                WHERE page.page_key='Q_BONUS_MANAGE' AND permission.can_access),
+               (SELECT count(*) FROM public.app_role_page_permissions permission
+                JOIN public.application_pages page ON page.id=permission.application_page_id
+                WHERE page.page_key='Q_BONUS_MANAGE' AND permission.can_access)
+        """);
+    await using var verifyReader = await verifyCommand.ExecuteReaderAsync();
+    if (!await verifyReader.ReadAsync()) throw new InvalidOperationException("Q Bonus verification returned no row.");
+    Console.WriteLine($"Q Bonus verified: policies={verifyReader.GetInt64(0)}, waive reasons={verifyReader.GetInt64(1)}, results={verifyReader.GetInt64(2)}, management pages={verifyReader.GetInt64(3)}, direct grants={verifyReader.GetInt64(4)}, role grants={verifyReader.GetInt64(5)}.");
+    return;
+}
+
+if (args.Length >= 1 && string.Equals(args[0], "--inspect-q-bonus-access", StringComparison.OrdinalIgnoreCase))
+{
+    await using var inspectDataSource = NpgsqlDataSource.Create(connectionString);
+    await using var inspectCommand = inspectDataSource.CreateCommand("""
+        SELECT role.role_key,role.is_active,permission.created_at,
+               permission.updated_at,permission.updated_by,
+               (SELECT count(*) FROM public.app_role_members member
+                WHERE member.app_role_id=role.id)
+        FROM public.app_role_page_permissions permission
+        JOIN public.app_roles role ON role.id=permission.app_role_id
+        JOIN public.application_pages page ON page.id=permission.application_page_id
+        WHERE page.page_key='Q_BONUS_MANAGE' AND permission.can_access
+        """);
+    await using var inspectReader = await inspectCommand.ExecuteReaderAsync();
+    while (await inspectReader.ReadAsync())
+        Console.WriteLine($"Q Bonus role grant: role={inspectReader.GetString(0)}, active={inspectReader.GetBoolean(1)}, created={inspectReader.GetFieldValue<DateTimeOffset>(2):O}, updated={inspectReader.GetFieldValue<DateTimeOffset>(3):O}, by={inspectReader.GetString(4)}, members={inspectReader.GetInt64(5)}.");
+    return;
+}
+
+if (args.Length >= 1 && string.Equals(args[0], "--verify-q-bonus-live", StringComparison.OrdinalIgnoreCase))
+{
+    await using var liveDataSource = NpgsqlDataSource.Create(connectionString);
+    await using var liveCommand = liveDataSource.CreateCommand("""
+        SELECT (SELECT count(*) FROM public.q_bonus_results WHERE status='LIVE'),
+               (SELECT count(*) FROM public.q_bonus_result_items),
+               (SELECT count(*) FROM pg_trigger
+                WHERE tgname IN ('trg_q_bonus_attendance','trg_q_bonus_leave','trg_q_bonus_policy')
+                  AND NOT tgisinternal),
+               (SELECT count(*) FROM public.q_bonus_results result
+                LEFT JOIN LATERAL (
+                    SELECT COALESCE(SUM(gross_percent),0) AS gross,
+                           COALESCE(SUM(waived_percent),0) AS waived
+                    FROM public.q_bonus_result_items item WHERE item.result_id=result.id
+                ) totals ON TRUE
+                WHERE result.gross_percent<>totals.gross
+                   OR result.waived_percent<>totals.waived
+                   OR result.net_percent<>GREATEST(0,totals.gross-totals.waived)),
+               (SELECT count(*) FROM public.q_bonus_result_items item
+                LEFT JOIN public.attendance_daily_records attendance ON attendance.id=item.source_id
+                WHERE item.category IN ('ABSENT','LATE_DAY')
+                  AND (attendance.id IS NULL
+                    OR attendance.final_status NOT IN ('PRESENT','LATE','ABSENT')
+                    OR (item.category='ABSENT' AND attendance.missing_minutes<=0)
+                    OR (item.category='LATE_DAY' AND attendance.late_minutes<=0))),
+               (SELECT count(*) FROM public.q_bonus_result_items item
+                LEFT JOIN public.leave_documents document ON document.id=item.source_id
+                WHERE item.unit='ชั่วโมง'
+                  AND (document.id IS NULL OR document.status<>'APPROVED'))
+        """);
+    await using var liveReader = await liveCommand.ExecuteReaderAsync();
+    if (!await liveReader.ReadAsync()) throw new InvalidOperationException("Q Bonus live verification returned no row.");
+    Console.WriteLine($"Q Bonus live verified: results={liveReader.GetInt64(0)}, items={liveReader.GetInt64(1)}, triggers={liveReader.GetInt64(2)}, total mismatches={liveReader.GetInt64(3)}, stale attendance items={liveReader.GetInt64(4)}, stale leave items={liveReader.GetInt64(5)}.");
     return;
 }
 
@@ -439,6 +682,19 @@ if (args.Length >= 1 && string.Equals(args[0], "--migrate-employee-work-schedule
     await using var migrationCommand = migrationSource.CreateCommand(migrationSql);
     await migrationCommand.ExecuteNonQueryAsync();
     Console.WriteLine("Employee work schedules migration completed.");
+    return;
+}
+
+if (args.Length >= 1 && string.Equals(args[0], "--migrate-emergency-contact-address-fields", StringComparison.OrdinalIgnoreCase))
+{
+    var migrationPath = Path.GetFullPath(Path.Combine(
+        builder.Environment.ContentRootPath,
+        "..", "database", "Scripts", "106_add_emergency_contact_address_fields.sql"));
+    var migrationSql = await File.ReadAllTextAsync(migrationPath);
+    await using var migrationSource = NpgsqlDataSource.Create(connectionString);
+    await using var migrationCommand = migrationSource.CreateCommand(migrationSql);
+    await migrationCommand.ExecuteNonQueryAsync();
+    Console.WriteLine("Emergency contact address fields migration completed.");
     return;
 }
 
@@ -1163,6 +1419,89 @@ if (args.Length >= 1 && string.Equals(args[0], "--verify-attendance-pipeline", S
     return;
 }
 
+if (args.Length >= 1 && string.Equals(args[0], "--audit-attendance-reset", StringComparison.OrdinalIgnoreCase))
+{
+    await using var auditSource = NpgsqlDataSource.Create(connectionString);
+    await using (var command = auditSource.CreateCommand("""
+        SELECT 'raw-' || EXTRACT(YEAR FROM captured_at)::int AS bucket,
+               count(*),min(captured_at)::text,max(captured_at)::text
+        FROM public.attendance_raw_scans GROUP BY EXTRACT(YEAR FROM captured_at)
+        UNION ALL
+        SELECT 'daily-' || EXTRACT(YEAR FROM work_date)::int,
+               count(*),min(work_date)::text,max(work_date)::text
+        FROM public.attendance_daily_records GROUP BY EXTRACT(YEAR FROM work_date)
+        ORDER BY bucket
+        """))
+    await using (var reader = await command.ExecuteReaderAsync())
+        while (await reader.ReadAsync())
+            Console.WriteLine($"{reader.GetString(0)}: count={reader.GetInt64(1)}, min={reader.GetString(2)}, max={reader.GetString(3)}");
+    await using (var command = auditSource.CreateCommand("""
+        SELECT work_date,final_status,count(*),
+               COALESCE(sum(missing_minutes),0),COALESCE(sum(scan_count),0)
+        FROM public.attendance_daily_records
+        GROUP BY work_date,final_status
+        ORDER BY work_date DESC,final_status LIMIT 24
+        """))
+    await using (var reader = await command.ExecuteReaderAsync())
+        while (await reader.ReadAsync())
+            Console.WriteLine($"daily {reader.GetFieldValue<DateOnly>(0):yyyy-MM-dd} {reader.GetString(1)}: rows={reader.GetInt64(2)}, missingMinutes={reader.GetInt64(3)}, scans={reader.GetInt64(4)}");
+    await using (var command = auditSource.CreateCommand("""
+        SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Bangkok')::date,
+               (SELECT count(*) FROM public.attendance_raw_scans
+                WHERE captured_at::date=(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Bangkok')::date),
+               (SELECT count(*) FROM public.attendance_raw_scans
+                WHERE captured_at::date=((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Bangkok')::date+INTERVAL '543 years')::date),
+               (SELECT count(*) FROM public.attendance_responses),
+               (SELECT count(*) FROM public.attendance_daily_history),
+               (SELECT count(*) FROM public.attendance_comments),
+               (SELECT count(*) FROM public.attendance_recalculation_queue)
+        """))
+    await using (var reader = await command.ExecuteReaderAsync())
+    {
+        await reader.ReadAsync();
+        Console.WriteLine($"BangkokToday={reader.GetFieldValue<DateOnly>(0):yyyy-MM-dd}, todayRaw={reader.GetInt64(1)}, BuddhistYearTodayRaw={reader.GetInt64(2)}, responses={reader.GetInt64(3)}, dailyHistory={reader.GetInt64(4)}, comments={reader.GetInt64(5)}, queue={reader.GetInt64(6)}");
+    }
+    await using (var command = auditSource.CreateCommand("""
+        WITH active AS (
+            SELECT employee.employee_code
+            FROM public.employees employee
+            LEFT JOIN public.employee_company_info company ON company.employee_id=employee.id
+            WHERE employee.is_active AND NOT COALESCE(company.exclude_attendance_calculation,FALSE)
+        ), duplicate_keys AS (
+            SELECT COALESCE(NULLIF(ltrim(employee_code,'0'),''),'0') AS normalized_code
+            FROM active GROUP BY 1 HAVING count(*)>1
+        )
+        SELECT (SELECT count(*) FROM active),
+               (SELECT count(*) FROM duplicate_keys),
+               (SELECT count(*) FROM active a JOIN duplicate_keys d
+                ON COALESCE(NULLIF(ltrim(a.employee_code,'0'),''),'0')=d.normalized_code),
+               (SELECT count(DISTINCT source_employee_id) FROM public.attendance_raw_scans
+                WHERE captured_at::date=(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Bangkok')::date),
+               (SELECT count(*) FROM active a WHERE EXISTS (
+                SELECT 1 FROM public.attendance_raw_scans scan
+                WHERE scan.source_employee_id=a.employee_code
+                  AND scan.captured_at::date=(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Bangkok')::date))
+        """))
+    await using (var reader = await command.ExecuteReaderAsync())
+    {
+        await reader.ReadAsync();
+        Console.WriteLine($"eligibleEmployees={reader.GetInt64(0)}, duplicateNormalizedCodes={reader.GetInt64(1)}, duplicateEmployeeRows={reader.GetInt64(2)}, todayScannedCodes={reader.GetInt64(3)}, eligibleScannedToday={reader.GetInt64(4)}");
+    }
+    await using (var command = auditSource.CreateCommand("""
+        SELECT CURRENT_TIMESTAMP,
+               (SELECT last_success_at FROM public.attendance_sync_states
+                WHERE source_system='HIKVISION'),
+               (SELECT max(calculated_at) FROM public.attendance_daily_records)
+        """))
+    await using (var reader = await command.ExecuteReaderAsync())
+    {
+        await reader.ReadAsync();
+        var now = reader.GetFieldValue<DateTimeOffset>(0);
+        Console.WriteLine($"workerSyncAgeSeconds={(reader.IsDBNull(1) ? -1 : (now-reader.GetFieldValue<DateTimeOffset>(1)).TotalSeconds):0}, dailyCalculationAgeSeconds={(reader.IsDBNull(2) ? -1 : (now-reader.GetFieldValue<DateTimeOffset>(2)).TotalSeconds):0}");
+    }
+    return;
+}
+
 if (args.Length >= 1 && string.Equals(args[0], "--cleanup-future-attendance", StringComparison.OrdinalIgnoreCase))
 {
     await using var cleanupDataSource = NpgsqlDataSource.Create(connectionString);
@@ -1172,6 +1511,79 @@ if (args.Length >= 1 && string.Equals(args[0], "--cleanup-future-attendance", St
         """);
     var deleted = await cleanupCommand.ExecuteNonQueryAsync();
     Console.WriteLine($"Deleted future attendance records: {deleted}");
+    return;
+}
+
+if (args.Length >= 1 && string.Equals(args[0], "--reset-attendance-daily-to-today", StringComparison.OrdinalIgnoreCase))
+{
+    var bangkokToday = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7));
+    if (args.Length != 3 || args[1] != bangkokToday.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) ||
+        args[2] != "CONFIRM_TEST_RESET")
+        throw new InvalidOperationException("Pass today's Bangkok date and CONFIRM_TEST_RESET. Stop the deployed Worker first.");
+
+    var archiveSchema = $"attendance_reset_{bangkokToday.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture)}_{DateTime.UtcNow:HHmmss}_{Guid.NewGuid().ToString("N")[..6]}";
+    string[] archiveTables =
+    [
+        "attendance_daily_records", "attendance_daily_history", "attendance_responses",
+        "attendance_response_attachments", "attendance_response_issues",
+        "attendance_comments", "attendance_comment_attachments",
+        "q_bonus_results", "q_bonus_result_items"
+    ];
+    await using var resetSource = NpgsqlDataSource.Create(connectionString);
+    await using var resetConnection = await resetSource.OpenConnectionAsync();
+    await using var resetTransaction = await resetConnection.BeginTransactionAsync();
+    async Task<long> ResetScalar(string sql)
+    {
+        await using var command = new NpgsqlCommand(sql, resetConnection, resetTransaction)
+            { CommandTimeout = 600 };
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+    async Task<int> ResetExecute(string sql)
+    {
+        await using var command = new NpgsqlCommand(sql, resetConnection, resetTransaction)
+            { CommandTimeout = 600 };
+        return await command.ExecuteNonQueryAsync();
+    }
+
+    await ResetExecute("SET LOCAL lock_timeout = '15s'");
+    await ResetExecute($"CREATE SCHEMA \"{archiveSchema}\"");
+    foreach (var table in archiveTables)
+        await ResetExecute($"CREATE TABLE \"{archiveSchema}\".\"{table}\" AS TABLE public.\"{table}\"");
+    var archivedDaily = await ResetScalar($"SELECT count(*) FROM \"{archiveSchema}\".attendance_daily_records");
+    var archivedBonus = await ResetScalar($"SELECT count(*) FROM \"{archiveSchema}\".q_bonus_results");
+
+    // The Q Bonus trigger would recalculate the same quarter for each of tens
+    // of thousands of deleted rows. Suppress it only within this transaction;
+    // the final projection is rebuilt once from surviving approved leave.
+    await ResetExecute("ALTER TABLE public.attendance_daily_records DISABLE TRIGGER trg_q_bonus_attendance");
+    var deletedDaily = await ResetExecute("DELETE FROM public.attendance_daily_records");
+    await ResetExecute("ALTER TABLE public.attendance_daily_records ENABLE TRIGGER trg_q_bonus_attendance");
+    if (deletedDaily != archivedDaily)
+        throw new InvalidOperationException("Attendance backup count differs from deleted count; reset rolled back.");
+    await ResetExecute("DELETE FROM public.q_bonus_results");
+
+    var approvedLeaveDates = new List<(string EmployeeId, DateOnly Date)>();
+    await using (var command = new NpgsqlCommand("""
+        SELECT DISTINCT creator_employee_id,leave_date FROM public.leave_documents
+        WHERE status='APPROVED'
+        """, resetConnection, resetTransaction))
+    await using (var reader = await command.ExecuteReaderAsync())
+        while (await reader.ReadAsync())
+            approvedLeaveDates.Add((reader.GetString(0),reader.GetFieldValue<DateOnly>(1)));
+    foreach (var (employeeId, date) in approvedLeaveDates)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT public.refresh_q_bonus_employee_quarter(@employee_id,@work_date)",
+            resetConnection, resetTransaction) { CommandTimeout = 600 };
+        command.Parameters.AddWithValue("employee_id", employeeId);
+        command.Parameters.AddWithValue("work_date", date);
+        await command.ExecuteNonQueryAsync();
+    }
+    var remainingDaily = await ResetScalar("SELECT count(*) FROM public.attendance_daily_records");
+    if (remainingDaily != 0)
+        throw new InvalidOperationException("Attendance rows remain after reset; reset rolled back.");
+    await resetTransaction.CommitAsync();
+    Console.WriteLine($"Attendance reset committed: archived schema={archiveSchema}, daily rows removed={deletedDaily}, previous Q results archived={archivedBonus}, approved leave dates restored={approvedLeaveDates.Count}.");
     return;
 }
 
@@ -1962,6 +2374,87 @@ if (args.Length >= 1 && string.Equals(args[0], "--migrate-employee-comm-groups",
     return;
 }
 
+if (args.Length >= 1 && string.Equals(args[0], "--migrate-employee-reporting-to", StringComparison.OrdinalIgnoreCase))
+{
+    var migrationPath = Path.GetFullPath(Path.Combine(
+        builder.Environment.ContentRootPath,
+        "..", "database", "Scripts", "110_create_employee_reporting_to.sql"));
+    var migrationSql = await File.ReadAllTextAsync(migrationPath);
+    await using var migrationDataSource = NpgsqlDataSource.Create(connectionString);
+    await using var migrationCommand = migrationDataSource.CreateCommand(migrationSql);
+    await migrationCommand.ExecuteNonQueryAsync();
+    await using var verifyCommand = migrationDataSource.CreateCommand("""
+        SELECT (SELECT COUNT(*) FROM public.system_master_items
+                WHERE category_code = 'REPORTING_TO_TYPE'),
+               (SELECT COUNT(*) FROM public.system_master_items
+                WHERE category_code = 'REPORTING_TO_TYPE'
+                  AND item_code = 'ADD_ACTICAL_APPROVE'),
+               (SELECT COUNT(*) FROM public.employee_reporting_to)
+        """);
+    await using var verification = await verifyCommand.ExecuteReaderAsync();
+    await verification.ReadAsync();
+    Console.WriteLine($"Reporting To migration complete: types={verification.GetInt64(0)}, " +
+                      $"addActicalType={verification.GetInt64(1)}, assignments={verification.GetInt64(2)}.");
+    return;
+}
+
+if (args.Length >= 1 && string.Equals(args[0], "--migrate-api-clients", StringComparison.OrdinalIgnoreCase))
+{
+    var migrationPath = Path.GetFullPath(Path.Combine(
+        builder.Environment.ContentRootPath,
+        "..", "database", "Scripts", "111_create_api_clients.sql"));
+    var migrationSql = await File.ReadAllTextAsync(migrationPath);
+    await using var migrationDataSource = NpgsqlDataSource.Create(connectionString);
+    await using var migrationCommand = migrationDataSource.CreateCommand(migrationSql);
+    await migrationCommand.ExecuteNonQueryAsync();
+    Console.WriteLine("API client migration complete.");
+    return;
+}
+
+if (args.Length >= 1 && string.Equals(args[0], "--migrate-employee-email2", StringComparison.OrdinalIgnoreCase))
+{
+    var migrationPath = Path.GetFullPath(Path.Combine(
+        builder.Environment.ContentRootPath,
+        "..", "database", "Scripts", "112_add_employee_email2.sql"));
+    var migrationSql = await File.ReadAllTextAsync(migrationPath);
+    await using var migrationDataSource = NpgsqlDataSource.Create(connectionString);
+    await using var migrationCommand = migrationDataSource.CreateCommand(migrationSql);
+    await migrationCommand.ExecuteNonQueryAsync();
+    Console.WriteLine("Employee Email2 migration complete.");
+    return;
+}
+
+if (args.Length >= 1 && string.Equals(args[0], "--migrate-data-import-defaults", StringComparison.OrdinalIgnoreCase))
+{
+    var migrationPath = Path.GetFullPath(Path.Combine(
+        builder.Environment.ContentRootPath, "..", "database", "Scripts", "114_create_data_import_column_defaults.sql"));
+    await using var migrationDataSource = NpgsqlDataSource.Create(connectionString);
+    await using (var migrationCommand = migrationDataSource.CreateCommand(await File.ReadAllTextAsync(migrationPath)))
+        await migrationCommand.ExecuteNonQueryAsync();
+    await using var verification = migrationDataSource.CreateCommand("""
+        SELECT current_database(),to_regclass('public.data_import_column_defaults') IS NOT NULL,
+            (SELECT COUNT(*) FROM public.application_page_actions action
+             JOIN public.application_pages page ON page.id=action.application_page_id
+             WHERE page.page_key='DATA_IMPORT' AND action.action_key='EDIT_COLUMN_DEFAULTS' AND action.is_active=TRUE)
+        """);
+    await using var result = await verification.ExecuteReaderAsync();
+    if (!await result.ReadAsync() || !result.GetBoolean(1) || result.GetInt64(2) != 1)
+        throw new InvalidOperationException("Data import column defaults verification failed.");
+    Console.WriteLine($"Data import column defaults migration verified: database={result.GetString(0)}, table=ready, permission=ready.");
+    return;
+}
+
+if (args.Length >= 1 && string.Equals(args[0], "--migrate-data-import", StringComparison.OrdinalIgnoreCase))
+{
+    var migrationPath = Path.GetFullPath(Path.Combine(
+        builder.Environment.ContentRootPath, "..", "database", "Scripts", "113_create_data_imports.sql"));
+    await using var migrationDataSource = NpgsqlDataSource.Create(connectionString);
+    await using var migrationCommand = migrationDataSource.CreateCommand(await File.ReadAllTextAsync(migrationPath));
+    await migrationCommand.ExecuteNonQueryAsync();
+    Console.WriteLine("Data import schema and permissions migration complete.");
+    return;
+}
+
 // The database is hosted on another server. Keep pooled connections alive so a
 // firewall/NAT idle timeout does not hand a dead connector to background jobs.
 var pooledConnectionSettings = new NpgsqlConnectionStringBuilder(connectionString);
@@ -1969,10 +2462,13 @@ if (pooledConnectionSettings.KeepAlive == 0)
     pooledConnectionSettings.KeepAlive = 30;
 builder.Services.AddSingleton(NpgsqlDataSource.Create(pooledConnectionSettings.ConnectionString));
 builder.Services.AddSingleton<PageActionPermissionService>();
+builder.Services.AddSingleton<DataImportService>();
+builder.Services.AddSingleton<ImportColumnDefaultsService>();
 builder.Services.AddSingleton<PageAccessService>();
 builder.Services.AddSingleton<LeaveQuotaAnnualRolloverService>();
 builder.Services.AddHostedService<LeaveQuotaAnnualRolloverWorker>();
 builder.Services.AddSingleton<LocalJwtService>();
+builder.Services.AddSingleton<ApiClientTokenService>();
 builder.Services.AddSingleton<IPasswordHasher<HrProject.Api.Controllers.LocalAuthenticationController.LocalUser>,
     PasswordHasher<HrProject.Api.Controllers.LocalAuthenticationController.LocalUser>>();
 builder.Services.AddHttpClient();
@@ -2039,25 +2535,61 @@ builder.Services.AddAuthentication(options =>
             ClockSkew = TimeSpan.FromSeconds(30),
             NameClaimType = "name"
         };
+    })
+    .AddJwtBearer(ApiClientTokenService.AuthenticationScheme, options =>
+    {
+        options.MapInboundClaims = false;
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = ApiClientTokenService.Issuer,
+            ValidateAudience = true,
+            ValidAudience = ApiClientTokenService.Audience,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = new SymmetricSecurityKey(
+                ApiClientTokenService.GetSigningKey(builder.Configuration)),
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromSeconds(30)
+        };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var principal = context.Principal;
+                if (!Guid.TryParse(principal?.FindFirst("sub")?.Value, out var id) ||
+                    !int.TryParse(principal?.FindFirst("token_version")?.Value, out var version) ||
+                    string.IsNullOrWhiteSpace(principal?.FindFirst("client_id")?.Value))
+                {
+                    context.Fail("Invalid API client token.");
+                    return;
+                }
+                var source = context.HttpContext.RequestServices.GetRequiredService<NpgsqlDataSource>();
+                await using var command = source.CreateCommand("""
+                    SELECT EXISTS(SELECT 1 FROM public.api_clients
+                                  WHERE id = @id AND client_id = @client_id
+                                    AND token_version = @version AND is_active = TRUE)
+                    """);
+                command.Parameters.AddWithValue("id", id);
+                command.Parameters.AddWithValue("client_id", principal!.FindFirst("client_id")!.Value);
+                command.Parameters.AddWithValue("version", version);
+                if ((bool?)await command.ExecuteScalarAsync(context.HttpContext.RequestAborted) != true)
+                    context.Fail("API client is disabled or token has been revoked.");
+            }
+        };
     });
 
+builder.Services.AddSingleton<IAuthorizationHandler, MicrosoftEmployeeAccess>();
 builder.Services.AddAuthorization(options =>
 {
-    options.AddPolicy("HrApiScope", policy =>
+    options.AddPolicy("EmployeeIntegrationRead", policy =>
     {
-        policy.AddAuthenticationSchemes(entraScheme, LocalJwtService.AuthenticationScheme);
+        policy.AddAuthenticationSchemes(ApiClientTokenService.AuthenticationScheme);
         policy.RequireAuthenticatedUser();
         policy.RequireAssertion(context =>
-        {
-            var scopes = context.User.FindFirst("scp")?.Value?
-                .Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
-            return context.User.HasClaim("auth_source", "LOCAL") ||
-                   scopes.Contains(requiredScope, StringComparer.OrdinalIgnoreCase) ||
-                   context.User.HasClaim("roles", "Users.Read");
-        });
+            context.User.HasClaim("auth_source", "API_CLIENT") &&
+            context.User.HasClaim("scope", ApiClientTokenService.ReadScope));
     });
-    options.FallbackPolicy = new AuthorizationPolicyBuilder(
-            entraScheme, LocalJwtService.AuthenticationScheme)
+    var hrIdentityPolicy = new AuthorizationPolicyBuilder(entraScheme, LocalJwtService.AuthenticationScheme)
         .RequireAuthenticatedUser()
         .RequireAssertion(context =>
         {
@@ -2068,6 +2600,12 @@ builder.Services.AddAuthorization(options =>
                    context.User.HasClaim("roles", "Users.Read");
         })
         .Build();
+    options.AddPolicy(MicrosoftEmployeeAccess.IdentityPolicy, hrIdentityPolicy);
+    var hrApiPolicy = new AuthorizationPolicyBuilder(hrIdentityPolicy)
+        .AddRequirements(new LinkedMicrosoftEmployeeRequirement())
+        .Build();
+    options.AddPolicy("HrApiScope", hrApiPolicy);
+    options.FallbackPolicy = hrApiPolicy;
 });
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ??
     ["https://localhost:7169", "http://localhost:5043"];
@@ -2158,8 +2696,10 @@ app.UseForwardedHeaders();
 app.UseResponseCompression();
 app.UseHttpsRedirection();
 
+app.UseRouting();
 app.UseCors();
 
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 

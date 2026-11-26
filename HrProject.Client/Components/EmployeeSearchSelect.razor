@@ -1,17 +1,19 @@
 @using HrProject.Shared.Models
 
+<DropdownFocusBoundary OnLeave="CloseDropdown">
 <div class="employee-combobox @(InlineOptions ? "inline-options" : string.Empty)">
     <input type="text"
            @bind="SearchText"
            @bind:event="oninput"
            placeholder="@Placeholder"
+           aria-label="@AriaLabel"
            autocomplete="off"
            disabled="@Disabled"
            role="combobox"
            aria-expanded="@isOpen"
            aria-autocomplete="list"
            @onfocus="Open"
-           @onblur="CloseAfterSelection" />
+            />
 
     @if (isOpen && !Disabled)
     {
@@ -38,7 +40,10 @@
     }
 </div>
 
+</DropdownFocusBoundary>
+
 @code {
+
     [Parameter] public IReadOnlyList<Employee> Items { get; set; } = [];
     [Parameter] public string Value { get; set; } = string.Empty;
     [Parameter] public EventCallback<string> ValueChanged { get; set; }
@@ -46,8 +51,10 @@
     [Parameter] public bool InlineOptions { get; set; }
     [Parameter] public string ExcludeEmployeeCode { get; set; } = string.Empty;
     [Parameter] public string Placeholder { get; set; } = "พิมพ์ชื่อ รหัส หรืออีเมลพนักงาน";
+    [Parameter] public string? AriaLabel { get; set; }
 
     private string searchText = string.Empty;
+    private string filterText = string.Empty;
     private string synchronizedValue = string.Empty;
     private bool isOpen;
 
@@ -61,6 +68,7 @@
                 return;
 
             searchText = next;
+            filterText = next;
             isOpen = true;
             if (synchronizedValue.Length == 0)
                 return;
@@ -74,7 +82,7 @@
     {
         get
         {
-            var term = searchText.Trim();
+            var term = filterText.Trim();
             return Items
                 .Where(employee => !string.Equals(
                     employee.EmployeeCode, ExcludeEmployeeCode, StringComparison.OrdinalIgnoreCase))
@@ -107,20 +115,25 @@
             : $"{selected.FullName} ({EmployeeCodeFormat.Display(selected.EmployeeCode)})";
     }
 
-    private void Open() => isOpen = true;
+    private void Open()
+    {
+        filterText = string.Empty;
+        isOpen = true;
+    }
 
     private async Task SelectEmployee(Employee employee)
     {
         searchText = $"{employee.FullName} ({EmployeeCodeFormat.Display(employee.EmployeeCode)})";
+        filterText = string.Empty;
         synchronizedValue = employee.EmployeeCode;
         isOpen = false;
         await ValueChanged.InvokeAsync(employee.EmployeeCode);
     }
 
-    private async Task CloseAfterSelection()
+    private void CloseDropdown()
     {
-        await Task.Delay(150);
         isOpen = false;
+        filterText = string.Empty;
     }
 
     private static string EmployeeDetails(Employee employee)

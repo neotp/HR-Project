@@ -2,19 +2,21 @@
 @inject HttpClient Http
 @inject NavPendingRefreshState PendingRefreshState
 
-<PageTitle>จัดการบัญชี Local | HR Project</PageTitle>
+<PageTitle>จัดการบัญชี | HR Project</PageTitle>
 
 <section class="manage-page local-account-page">
     <header class="page-header-card">
         <div class="page-header-content"><div class="page-header-text">
-            <h1>จัดการบัญชี Local</h1>
-            <p>สร้างบัญชี รีเซ็ตรหัสผ่าน และควบคุมสถานะการเข้าใช้งานของพนักงาน</p>
+            <h1>จัดการบัญชี</h1>
+            <p>จัดการบัญชี Local ของพนักงานและบัญชีสำหรับระบบที่เชื่อมต่อ API</p>
         </div></div>
         @if (!isLoading && CanCreate)
         {
             <button class="create-account-button" type="button" @onclick="OpenCreateAccount">+ สร้างบัญชี</button>
         }
     </header>
+
+    <AccountManagementTabs />
 
     @if (!string.IsNullOrWhiteSpace(message) && !isAccountModalOpen)
     {
@@ -38,8 +40,8 @@
                     <span>คำขอรีเซ็ตรหัสผ่าน</span><small>@resetRequests.Count รายการ</small>
                 </div>
                 <div class="content-card-body table-responsive">
-                    <table class="account-table">
-                        <thead><tr><th>วันที่ขอ</th><th>รหัสพนักงาน</th><th>พนักงาน</th><th>ชื่อผู้ใช้</th><th>ดำเนินการ</th></tr></thead>
+                    <table class="account-table mobile-card-table">
+                        <thead><tr><th>วันที่ขอ</th><th>รหัสพนักงาน</th><th class="person-name-column">พนักงาน</th><th>ชื่อผู้ใช้</th><th>ดำเนินการ</th></tr></thead>
                         <tbody>
                             @if (resetRequests.Count == 0)
                             {
@@ -48,7 +50,7 @@
                             @foreach (var request in resetRequests)
                             {
                                 <tr><td>@request.RequestedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</td>
-                                    <td>@EmployeeCodeFormat.Display(request.EmployeeId)</td><td><strong>@request.EmployeeName</strong></td>
+                                    <td>@EmployeeCodeFormat.Display(request.EmployeeId)</td><td class="person-name-column"><strong>@request.EmployeeName</strong></td>
                                     <td>@request.Username</td><td class="row-actions"><button type="button" @onclick="() => SelectResetRequest(request)">รีเซ็ตรหัสผ่าน</button></td></tr>
                             }
                         </tbody>
@@ -61,21 +63,32 @@
         {
             <section class="content-card">
                 <div class="content-card-header account-list-header">
-                    <span>รายการบัญชี Local</span><small>@accounts.Count รายการ</small>
+                    <span>รายการบัญชี Local</span><small aria-live="polite">@filteredAccounts.Count รายการ</small>
                 </div>
-                <div class="content-card-body table-responsive">
-                    <table class="account-table">
-                        <thead><tr><th>รหัสพนักงาน</th><th>ชื่อพนักงาน</th><th>ชื่อผู้ใช้</th><th>เข้าใช้ล่าสุด</th><th>สถานะ</th><th>ดำเนินการ</th></tr></thead>
+                <div class="content-card-body">
+                    <div class="account-search">
+                        <label for="local-account-search">ค้นหาบัญชี Local</label>
+                        <div class="account-search-controls">
+                            <input id="local-account-search" type="search" autocomplete="off"
+                                   placeholder="รหัสพนักงาน ชื่อพนักงาน หรือชื่อผู้ใช้"
+                                   @bind="accountSearch" @bind:event="oninput" @bind:after="AccountSearchChanged" />
+                            <button type="button" class="btn btn-outline-secondary"
+                                    disabled="@(accountSearch.Length == 0)" @onclick="ClearAccountSearch">ล้างการค้นหา</button>
+                        </div>
+                    </div>
+                    <div class="table-responsive">
+                    <table class="account-table mobile-card-table">
+                        <thead><tr><th>รหัสพนักงาน</th><th class="person-name-column">ชื่อพนักงาน</th><th>ชื่อผู้ใช้</th><th>เข้าใช้ล่าสุด</th><th>สถานะ</th><th>ดำเนินการ</th></tr></thead>
                         <tbody>
-                            @if (accounts.Count == 0)
+                            @if (filteredAccounts.Count == 0)
                             {
-                                <tr><td colspan="6" class="empty-cell">ยังไม่มีบัญชี Local</td></tr>
+                                <tr><td colspan="6" class="empty-cell">@(accounts.Count == 0 ? "ยังไม่มีบัญชี Local" : "ไม่พบบัญชีที่ตรงกับคำค้นหา")</td></tr>
                             }
-                            @foreach (var account in accounts)
+                            @foreach (var account in filteredAccounts.Skip((accountPage - 1) * accountPageSize).Take(accountPageSize))
                             {
-                                <tr>
+                                <tr @key="account.EmployeeId">
                                     <td>@EmployeeCodeFormat.Display(account.EmployeeId)</td>
-                                    <td><strong>@account.EmployeeName</strong></td>
+                                    <td class="person-name-column"><strong>@account.EmployeeName</strong></td>
                                     <td>@account.Username</td>
                                     <td>@(account.LastLoginAt?.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? "-")</td>
                                     <td><span class="status-pill @(account.IsActive ? "active" : "inactive")">@(account.IsActive ? "ใช้งาน" : "ระงับ")</span></td>
@@ -96,6 +109,8 @@
                             }
                         </tbody>
                     </table>
+                    </div>
+                    <Pagination TotalItems="@filteredAccounts.Count" @bind-CurrentPage="accountPage" @bind-PageSize="accountPageSize" />
                 </div>
             </section>
         }
@@ -158,6 +173,10 @@
 @code {
     private List<Employee> employees = [];
     private List<LocalAccountDto> accounts = [];
+    private IReadOnlyList<LocalAccountDto> filteredAccounts = [];
+    private string accountSearch = string.Empty;
+    private int accountPage = 1;
+    private int accountPageSize = 10;
     private List<LocalPasswordResetRequestDto> resetRequests = [];
     private HashSet<string> actions = new(StringComparer.OrdinalIgnoreCase);
     private string employeeId = string.Empty;
@@ -211,9 +230,37 @@
 
     private async Task LoadAccounts()
     {
-        if (CanView) accounts = await Http.GetFromJsonAsync<List<LocalAccountDto>>("api/local-auth/accounts") ?? [];
+        if (CanView)
+        {
+            accounts = await Http.GetFromJsonAsync<List<LocalAccountDto>>("api/local-auth/accounts") ?? [];
+            FilterAccounts();
+        }
         if (CanReset) resetRequests = await Http.GetFromJsonAsync<List<LocalPasswordResetRequestDto>>(
             "api/local-auth/password-reset-requests") ?? [];
+    }
+
+    private void AccountSearchChanged()
+    {
+        accountPage = 1;
+        FilterAccounts();
+    }
+
+    private void ClearAccountSearch()
+    {
+        accountSearch = string.Empty;
+        AccountSearchChanged();
+    }
+
+    private void FilterAccounts()
+    {
+        var term = accountSearch.Trim();
+        filteredAccounts = term.Length == 0 ? accounts : accounts.Where(account =>
+            account.EmployeeId.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+            EmployeeCodeFormat.Display(account.EmployeeId).Contains(term, StringComparison.OrdinalIgnoreCase) ||
+            account.EmployeeName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+            account.Username.Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
+        var lastPage = Math.Max(1, (filteredAccounts.Count + accountPageSize - 1) / accountPageSize);
+        accountPage = Math.Clamp(accountPage, 1, lastPage);
     }
 
     private void EmployeeChanged()

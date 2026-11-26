@@ -1,3 +1,4 @@
+using System.Net.Mail;
 using System.Security.Claims;
 using HrProject.Api.Services;
 using HrProject.Shared.Models;
@@ -13,6 +14,7 @@ namespace HrProject.Api.Controllers;
 public sealed class ManagerLeaveNotificationsController(
     NpgsqlDataSource dataSource,
     MicrosoftGraphMailService mailService,
+    IConfiguration configuration,
     PageActionPermissionService actionPermissionService,
     PageAccessService pageAccessService) : ControllerBase
 {
@@ -147,6 +149,16 @@ public sealed class ManagerLeaveNotificationsController(
         if (!recipient.Email.Contains('@', StringComparison.Ordinal))
             return BadRequest("พนักงานที่เลือกยังไม่มีอีเมลที่สามารถส่งได้");
 
+        // The Entra entry named Everyone is a user, not a group. Its exact mail address
+        // must be configured explicitly; a display-name lookup could reach the wrong user.
+        var everyoneEmail = configuration["ManagerLeaveNotifications:EveryoneEmail"]?.Trim();
+        if (string.IsNullOrWhiteSpace(everyoneEmail) ||
+            !MailAddress.TryCreate(everyoneEmail, out var everyoneAddress) ||
+            !string.Equals(everyoneAddress.Address, everyoneEmail, StringComparison.OrdinalIgnoreCase))
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                "ยังไม่ได้ตั้งค่าอีเมล Everyone สำหรับแจ้งลาลูกน้อง กรุณาติดต่อผู้ดูแลระบบ");
+        var everyoneRecipientEmail = everyoneAddress.Address;
+
         var leaveTypeName = await FindLeaveTypeName(request.LeaveTypeId, cancellationToken);
         if (string.IsNullOrWhiteSpace(leaveTypeName))
             return BadRequest("ไม่พบประเภทการลาที่เลือก หรือประเภทการลานี้ถูกปิดใช้งานแล้ว");
@@ -192,7 +204,7 @@ public sealed class ManagerLeaveNotificationsController(
                 actor.Name, recipient.Name, leaveTypeName, leaveDate,
                 request.Note?.Trim() ?? string.Empty);
             await mailService.SendAsync(
-                actor.Email, recipient.Email, emailSubject, body, cancellationToken);
+                actor.Email, [recipient.Email, everyoneRecipientEmail], emailSubject, body, cancellationToken);
             await UpdateSendStatus(notificationId, "SENT", null, cancellationToken);
         }
         catch (Exception exception)

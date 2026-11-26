@@ -18,6 +18,7 @@ public sealed class LeaveApprovalEmailService(
 {
     public async Task SendAsync(
         string creatorEmployeeId,
+        string? approverEmployeeId,
         string creatorName,
         string leaveTypeName,
         IReadOnlyCollection<LeaveApprovalEmailItem> items,
@@ -25,7 +26,7 @@ public sealed class LeaveApprovalEmailService(
         CancellationToken cancellationToken)
     {
         var addresses = await FindAddresses(
-            creatorEmployeeId, cancellationToken);
+            creatorEmployeeId, approverEmployeeId, cancellationToken);
         if (string.IsNullOrWhiteSpace(addresses.SenderEmail) ||
             !addresses.SenderEmail.Contains('@', StringComparison.Ordinal))
             throw new InvalidOperationException("ผู้ขอลายังไม่มี Email ในข้อมูลพนักงาน");
@@ -45,6 +46,7 @@ public sealed class LeaveApprovalEmailService(
 
     private async Task<MailAddresses> FindAddresses(
         string creatorEmployeeId,
+        string? approverEmployeeId,
         CancellationToken cancellationToken)
     {
         const string sql = """
@@ -78,28 +80,40 @@ public sealed class LeaveApprovalEmailService(
             SELECT r.sender_email, d.employee_code, d.email_address
             FROM requester r
             LEFT JOIN manager_directory d
-              ON UPPER(BTRIM(COALESCE(r.supervisor_employee_id, ''))) = UPPER(d.employee_code)
-              OR UPPER(BTRIM(COALESCE(r.leave_approver_employee_id, ''))) = UPPER(d.employee_code)
-              OR REGEXP_REPLACE(UPPER(BTRIM(COALESCE(r.supervisor_name, ''))), '\s+', ' ', 'g') = ANY(d.names)
-              OR REGEXP_REPLACE(UPPER(BTRIM(COALESCE(r.leave_approver_name, ''))), '\s+', ' ', 'g') = ANY(d.names)
-              OR UPPER(BTRIM(COALESCE(r.supervisor_name, ''))) = UPPER(d.employee_code)
-              OR UPPER(BTRIM(COALESCE(r.leave_approver_name, ''))) = UPPER(d.employee_code)
+              ON (@approver_employee_id <> '' AND
+                  UPPER(BTRIM(@approver_employee_id)) = UPPER(d.employee_code))
+              OR (@approver_employee_id = '' AND
+                 (UPPER(BTRIM(COALESCE(r.supervisor_employee_id, ''))) = UPPER(d.employee_code)
+                  OR UPPER(BTRIM(COALESCE(r.leave_approver_employee_id, ''))) = UPPER(d.employee_code)
+                  OR REGEXP_REPLACE(UPPER(BTRIM(COALESCE(r.supervisor_name, ''))), '\s+', ' ', 'g') = ANY(d.names)
+                  OR REGEXP_REPLACE(UPPER(BTRIM(COALESCE(r.leave_approver_name, ''))), '\s+', ' ', 'g') = ANY(d.names)
+                  OR UPPER(BTRIM(COALESCE(r.supervisor_name, ''))) = UPPER(d.employee_code)
+                  OR UPPER(BTRIM(COALESCE(r.leave_approver_name, ''))) = UPPER(d.employee_code)))
             """;
 
         string? senderEmail = null;
         var recipientEmployeeIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var recipients = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         await using var command = dataSource.CreateCommand(sql);
         command.Parameters.AddWithValue("employee_code", creatorEmployeeId.Trim());
+        command.Parameters.AddWithValue("approver_employee_id", approverEmployeeId?.Trim() ?? string.Empty);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
             if (!reader.IsDBNull(0))
                 senderEmail = reader.GetString(0);
             if (!reader.IsDBNull(1)) recipientEmployeeIds.Add(reader.GetString(1));
+            if (!reader.IsDBNull(2))
+            {
+                var recipientEmail = reader.GetString(2).Trim();
+                if (recipientEmail.Contains('@', StringComparison.Ordinal))
+                    recipients.Add(recipientEmail);
+            }
         }
 
-        var recipients = await workflowNotificationService.GetRecipientEmailsAsync(
+        var configuredRecipients = await workflowNotificationService.GetRecipientEmailsAsync(
             "LEAVE_PENDING", recipientEmployeeIds, cancellationToken);
+        recipients.UnionWith(configuredRecipients);
         if (!string.IsNullOrWhiteSpace(senderEmail))
             recipients.Remove(senderEmail);
         return new MailAddresses(senderEmail, recipients.ToArray());
@@ -121,9 +135,7 @@ public sealed class LeaveApprovalEmailService(
               <td style="padding:8px;border:1px solid #e2e8f0">{{item.StartTime:HH:mm}}</td>
               <td style="padding:8px;border:1px solid #e2e8f0;text-align:right">{{item.LeaveHours:0.##}} ชั่วโมง</td>
               <td style="padding:8px;border:1px solid #e2e8f0;white-space:nowrap">
-                <a href="{{E(BuildDocumentUrl(clientBaseUrl, item.DocumentId, null))}}" style="display:inline-block;padding:6px 10px;color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe;border-radius:5px;text-decoration:none">ดูเอกสาร</a>
-                <a href="{{E(BuildDocumentUrl(clientBaseUrl, item.DocumentId, "approve"))}}" style="display:inline-block;margin-left:4px;padding:6px 10px;color:#fff;background:#16a34a;border:1px solid #15803d;border-radius:5px;text-decoration:none">อนุมัติ</a>
-                <a href="{{E(BuildDocumentUrl(clientBaseUrl, item.DocumentId, "reject"))}}" style="display:inline-block;margin-left:4px;padding:6px 10px;color:#fff;background:#dc2626;border:1px solid #b91c1c;border-radius:5px;text-decoration:none">ไม่อนุมัติ</a>
+                <a href="{{E($"{clientBaseUrl}/leave/pending?documentId={item.DocumentId}")}}" style="display:inline-block;padding:6px 10px;color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe;border-radius:5px;text-decoration:none">ดูเอกสาร</a>
               </td>
             </tr>
             """));
@@ -147,16 +159,10 @@ public sealed class LeaveApprovalEmailService(
               </table>
               <p><strong>เหตุผล:</strong></p>
               <div style="white-space:pre-wrap;padding:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px">{{E(leaveReason)}}</div>
-              <p style="color:#64748b;font-size:12px">เมื่อกดปุ่ม ระบบจะเปิดหน้าเอกสารให้ตรวจสอบและยืนยันก่อนดำเนินการ</p>
+              <p style="color:#64748b;font-size:12px">กดดูเอกสารเพื่อเปิดใบลาในหน้าเอกสารรออนุมัติและพิจารณาคำขอ</p>
               <p style="color:#64748b;font-size:12px">อีเมลนี้ส่งโดยระบบ HR หลังจากมีการสร้างเอกสารขออนุมัติลา</p>
             </div>
             """;
-    }
-
-    private static string BuildDocumentUrl(string clientBaseUrl, long documentId, string? action)
-    {
-        var url = $"{clientBaseUrl}/leave/pending?documentId={documentId}";
-        return string.IsNullOrWhiteSpace(action) ? url : $"{url}&action={action}";
     }
 
     private sealed record MailAddresses(

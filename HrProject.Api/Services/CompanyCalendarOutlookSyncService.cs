@@ -236,7 +236,7 @@ public sealed class CompanyCalendarOutlookSyncService(
             """;
         var calendarEvent = new Dictionary<string, object?>
         {
-            ["subject"] = $"Test [{typeName}] {item.EventName}",
+            ["subject"] = $"[{typeName}] {item.EventName}",
             ["body"] = new { contentType = "HTML", content = body },
             ["start"] = new { dateTime = $"{graphDate}T00:00:00", timeZone = TimeZone },
             ["end"] = new { dateTime = $"{graphEndDate}T00:00:00", timeZone = TimeZone },

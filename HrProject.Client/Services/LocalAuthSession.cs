@@ -15,6 +15,7 @@ public sealed class LocalAuthSession(IHttpClientFactory httpClientFactory)
     private string? username;
     private bool mustChangePassword;
     private bool restoreAttempted;
+    private DateTimeOffset retryRefreshAfter;
 
     public event Action? StateChanged;
     public bool IsAuthenticated =>
@@ -23,6 +24,7 @@ public sealed class LocalAuthSession(IHttpClientFactory httpClientFactory)
     public CurrentMicrosoftUserDto? CurrentUser => currentUser;
     public string? Username => username;
     public bool MustChangePassword => mustChangePassword;
+    public bool SessionExpired { get; private set; }
 
     public async Task<LocalAuthTokenDto> LoginAsync(
         string username, string password, CancellationToken cancellationToken = default)
@@ -48,21 +50,37 @@ public sealed class LocalAuthSession(IHttpClientFactory httpClientFactory)
         try
         {
             if (IsAuthenticated) return true;
-            if (restoreAttempted) return false;
-            restoreAttempted = true;
+            if (SessionExpired || (restoreAttempted && currentUser is null) ||
+                retryRefreshAfter > DateTimeOffset.UtcNow) return false;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
             try
             {
-                var response = await SendWithCredentials(
-                    HttpMethod.Post, "api/local-auth/refresh", null, cancellationToken);
-                if (!response.IsSuccessStatusCode) return false;
-                var session = await response.Content.ReadFromJsonAsync<LocalAuthTokenDto>(cancellationToken);
-                if (session is null) return false;
+                using var response = await SendWithCredentials(
+                    HttpMethod.Post, "api/local-auth/refresh", null, timeout.Token);
+                if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
+                {
+                    restoreAttempted = true;
+                    if (currentUser is not null)
+                    {
+                        ClearSession();
+                        SessionExpired = true;
+                        StateChanged?.Invoke();
+                    }
+                    return false;
+                }
+                response.EnsureSuccessStatusCode();
+                var session = await response.Content.ReadFromJsonAsync<LocalAuthTokenDto>(timeout.Token)
+                    ?? throw new InvalidOperationException("ไม่พบข้อมูลเซสชัน");
                 Apply(session);
+                restoreAttempted = true;
                 StateChanged?.Invoke();
                 return true;
             }
-            catch
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested &&
+                exception is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException or InvalidOperationException)
             {
+                retryRefreshAfter = DateTimeOffset.UtcNow.AddSeconds(5);
                 return false;
             }
         }
@@ -75,9 +93,9 @@ public sealed class LocalAuthSession(IHttpClientFactory httpClientFactory)
     public async Task<string?> GetAccessTokenAsync(CancellationToken cancellationToken = default)
     {
         if (IsAuthenticated) return accessToken;
-        if (currentUser is not null)
-            restoreAttempted = false;
         await TryRestoreAsync(cancellationToken);
+        if (!IsAuthenticated && currentUser is not null)
+            throw new HttpRequestException("ต่ออายุเซสชันไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง");
         return IsAuthenticated ? accessToken : null;
     }
 
@@ -112,11 +130,8 @@ public sealed class LocalAuthSession(IHttpClientFactory httpClientFactory)
         }
         finally
         {
-            accessToken = null;
-            currentUser = null;
-            username = null;
-            mustChangePassword = false;
-            expiresAt = default;
+            ClearSession();
+            SessionExpired = false;
             restoreAttempted = true;
             StateChanged?.Invoke();
         }
@@ -152,11 +167,23 @@ public sealed class LocalAuthSession(IHttpClientFactory httpClientFactory)
 
     private void Apply(LocalAuthTokenDto session)
     {
+        SessionExpired = false;
+        retryRefreshAfter = default;
         accessToken = session.AccessToken;
         expiresAt = session.ExpiresAt;
         currentUser = session.User;
         username = session.Username;
         mustChangePassword = session.MustChangePassword;
+    }
+
+    private void ClearSession()
+    {
+        accessToken = null;
+        currentUser = null;
+        username = null;
+        mustChangePassword = false;
+        expiresAt = default;
+        retryRefreshAfter = default;
     }
 
     private async Task<HttpResponseMessage> SendWithCredentials(

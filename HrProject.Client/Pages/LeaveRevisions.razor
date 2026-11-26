@@ -14,23 +14,29 @@
         </div>
     </header>
 
-    <section class="content-card criteria-card">
-        <div class="content-card-header">Criteria ค้นหาเอกสาร</div>
+    <section class="content-card criteria-card search-filter-card">
+        <div class="content-card-header">ค้นหาเอกสาร</div>
         <div class="content-card-body">
-            <div class="criteria-grid">
-                <label>คำค้นหา
-                    <input @bind="searchText" placeholder="เลขที่เอกสาร ชื่อพนักงาน หรือแผนก" />
-                </label>
-                <div class="criteria-field"><span class="criteria-field-label">ประเภทการลา</span>
-                    <CriteriaMultiSelect Options="@LeaveTypeFilterOptions" Values="@selectedLeaveTypes" ValuesChanged="SetLeaveTypeFilters" />
-                </div>
-                <label>วันที่ลาเริ่มต้น<DateTimePicker @bind-Value="startDate" AriaLabel="วันที่ลาเริ่มต้น" /></label>
-                <label>วันที่ลาสิ้นสุด<DateTimePicker @bind-Value="endDate" AriaLabel="วันที่ลาสิ้นสุด" /></label>
-            </div>
-            <div class="criteria-actions">
-                <button class="btn btn-primary" type="button" @onclick="Search">ค้นหา</button>
-                <button class="btn btn-reset" type="button" @onclick="Reset">ล้างข้อมูล</button>
-            </div>
+            <SearchFilterBar HasActiveFilters="@(selectedLeaveTypes.Count > 0 || startDate.HasValue || endDate.HasValue)">
+                <Primary>
+                    <input type="search" class="filter-keyword" aria-label="คำค้นหา" @bind="searchText" @bind:event="oninput" @onkeydown="SearchOnEnter" placeholder="เลขที่เอกสาร ชื่อพนักงาน หรือแผนก" />
+                </Primary>
+                <Actions>
+                    <button class="btn btn-primary" type="button" @onclick="Search">ค้นหา</button>
+                </Actions>
+                <Filters>
+                    <div class="criteria-grid">
+                        <div class="criteria-field"><span class="criteria-field-label">ประเภทการลา</span>
+                            <CriteriaMultiSelect Options="@LeaveTypeFilterOptions" Values="@selectedLeaveTypes" ValuesChanged="SetLeaveTypeFilters" />
+                        </div>
+                        <label>วันที่ลาเริ่มต้น<DateTimePicker @bind-Value="startDate" AriaLabel="วันที่ลาเริ่มต้น" /></label>
+                        <label>วันที่ลาสิ้นสุด<DateTimePicker @bind-Value="endDate" AriaLabel="วันที่ลาสิ้นสุด" /></label>
+                        <div class="criteria-actions">
+                            <button class="btn btn-reset" type="button" @onclick="Reset">ล้างข้อมูล</button>
+                        </div>
+                    </div>
+                </Filters>
+            </SearchFilterBar>
         </div>
     </section>
 
@@ -51,6 +57,10 @@
             else
             {
                 <div class="bulk-toolbar">
+                    <label class="bulk-select-all">
+                        <span>เลือกทั้งหมด</span>
+                        <input type="checkbox" checked="@AreAllPageItemsSelected" @onchange="ToggleCurrentPage" />
+                    </label>
                     @if (!string.IsNullOrWhiteSpace(bulkMessage))
                     {
                         <span class="bulk-message @(bulkSucceeded ? "success" : "error")">@bulkMessage</span>
@@ -65,12 +75,12 @@
                     <input class="bulk-reason" @bind="bulkRejectRemark" placeholder="เหตุผลที่ไม่อนุมัติ (ไม่บังคับ)" />
                 </div>
                 <div class="table-responsive">
-                    <table class="table employee-table revision-table">
+                    <table class="table employee-table revision-table mobile-card-table">
                         <thead>
                             <tr>
                                 <th class="select-column"><input type="checkbox" aria-label="เลือกทั้งหมดในหน้านี้" checked="@AreAllPageItemsSelected" @onchange="ToggleCurrentPage" /></th>
                                 <th>เลขที่เอกสาร</th>
-                                <th>ผู้ขอลา</th>
+                                <th class="person-name-column">ผู้ขอลา</th>
                                 <th>แผนก</th>
                                 <th>ประเภทการลาเดิม</th>
                                 <th>วันที่ลาเดิม</th>
@@ -88,7 +98,7 @@
                             {
                                 @foreach (var document in PagedDocuments)
                                 {
-                                    <tr class="@(expandedCommentDocumentId == document.Id ? "comment-row-open" : null)">
+                                    <tr class="revision-document-row @(expandedCommentDocumentId == document.Id ? "comment-row-open" : null)">
                                         <td class="select-column"><input type="checkbox" aria-label="เลือก @document.DocumentNo" disabled="@(IsOwnRequest(document))" checked="@selectedIds.Contains(document.Id)" @onchange="eventArgs => ToggleItem(document.Id, (bool?)eventArgs.Value == true)" /></td>
                                         <td>
                                             <CommentToggleButton CommentCount="@document.CommentCount"
@@ -97,7 +107,7 @@
                                                                  OnToggle="() => ToggleComments(document.Id)" />
                                             <LeaveDocumentHoverPreview Document="@document" ShowEditRequestDetails="true"><button class="document-number" type="button" @onclick="() => OpenDocument(document)">@document.DocumentNo</button></LeaveDocumentHoverPreview>
                                         </td>
-                                        <td>@document.CreatorName</td>
+                                        <td class="person-name-column">@document.CreatorName</td>
                                         <td>@document.CreatorDepartment</td>
                                         <td>@document.LeaveTypeName</td>
                                         <td>@document.LeaveDate.ToString("dd/MM/yyyy")</td>
@@ -164,43 +174,43 @@
                     <div class="comparison-grid">
                         <section class="comparison-card current">
                             <h3>ข้อมูลเอกสารเดิม</h3>
-                            <label>ชนิดการลา<input value="@KindText(selectedDocument.LeaveKind)" disabled /></label>
-                            <label>ประเภทการลา<input value="@selectedDocument.LeaveTypeName" disabled /></label>
-                            <label>วันที่ลา<input value="@selectedDocument.LeaveDate.ToString("dd/MM/yyyy")" disabled /></label>
-                            <label>เวลาเริ่มต้น<input value="@selectedDocument.StartTime.ToString("HH:mm")" disabled /></label>
-                            <label>จำนวนชั่วโมง<input value="@selectedDocument.LeaveHours.ToString("0.##")" disabled /></label>
+                            <label>ชนิดการลา<span class="comparison-value">@KindText(selectedDocument.LeaveKind)</span></label>
+                            <label>ประเภทการลา<span class="comparison-value">@selectedDocument.LeaveTypeName</span></label>
+                            <label>วันที่ลา<span class="comparison-value">@selectedDocument.LeaveDate.ToString("dd/MM/yyyy")</span></label>
+                            <label>เวลาเริ่มต้น<span class="comparison-value">@selectedDocument.StartTime.ToString("HH:mm")</span></label>
+                            <label>จำนวนชั่วโมง<span class="comparison-value">@selectedDocument.LeaveHours.ToString("0.##")</span></label>
                             @if (IsSickType(selectedDocument.LeaveTypeId) || IsSickType(request.RequestedLeaveTypeId))
                             {
-                                <label>ใบรับรองแพทย์<input value="@MedicalCertificateText(selectedDocument.HasMedicalCertificate, IsSickType(selectedDocument.LeaveTypeId))" disabled /></label>
+                                <label>ใบรับรองแพทย์<span class="comparison-value">@MedicalCertificateText(selectedDocument.HasMedicalCertificate, IsSickType(selectedDocument.LeaveTypeId))</span></label>
                             }
                         </section>
                         <section class="comparison-card requested">
                             <h3>ข้อมูลที่ขอแก้ไข</h3>
                             <label class="@ChangedClass(selectedDocument.LeaveKind != request.RequestedLeaveKind)">
                                 <span>ชนิดการลา @ChangeBadge(selectedDocument.LeaveKind != request.RequestedLeaveKind)</span>
-                                <input value="@KindText(request.RequestedLeaveKind)" disabled />
+                                <span class="comparison-value">@KindText(request.RequestedLeaveKind)</span>
                             </label>
                             <label class="@ChangedClass(selectedDocument.LeaveTypeId != request.RequestedLeaveTypeId)">
                                 <span>ประเภทการลา @ChangeBadge(selectedDocument.LeaveTypeId != request.RequestedLeaveTypeId)</span>
-                                <input value="@request.RequestedLeaveTypeName" disabled />
+                                <span class="comparison-value">@request.RequestedLeaveTypeName</span>
                             </label>
                             <label class="@ChangedClass(selectedDocument.LeaveDate != request.RequestedLeaveDate)">
                                 <span>วันที่ลา @ChangeBadge(selectedDocument.LeaveDate != request.RequestedLeaveDate)</span>
-                                <input value="@request.RequestedLeaveDate.ToString("dd/MM/yyyy")" disabled />
+                                <span class="comparison-value">@request.RequestedLeaveDate.ToString("dd/MM/yyyy")</span>
                             </label>
                             <label class="@ChangedClass(selectedDocument.StartTime != request.RequestedStartTime)">
                                 <span>เวลาเริ่มต้น @ChangeBadge(selectedDocument.StartTime != request.RequestedStartTime)</span>
-                                <input value="@request.RequestedStartTime.ToString("HH:mm")" disabled />
+                                <span class="comparison-value">@request.RequestedStartTime.ToString("HH:mm")</span>
                             </label>
                             <label class="@ChangedClass(selectedDocument.LeaveHours != request.RequestedLeaveHours)">
                                 <span>จำนวนชั่วโมง @ChangeBadge(selectedDocument.LeaveHours != request.RequestedLeaveHours)</span>
-                                <input value="@request.RequestedLeaveHours.ToString("0.##")" disabled />
+                                <span class="comparison-value">@request.RequestedLeaveHours.ToString("0.##")</span>
                             </label>
                             @if (IsSickType(selectedDocument.LeaveTypeId) || IsSickType(request.RequestedLeaveTypeId))
                             {
                                 <label class="@ChangedClass(selectedDocument.HasMedicalCertificate != request.RequestedHasMedicalCertificate)">
                                     <span>ใบรับรองแพทย์ @ChangeBadge(selectedDocument.HasMedicalCertificate != request.RequestedHasMedicalCertificate)</span>
-                                    <input value="@MedicalCertificateText(request.RequestedHasMedicalCertificate, IsSickType(request.RequestedLeaveTypeId))" disabled />
+                                    <span class="comparison-value">@MedicalCertificateText(request.RequestedHasMedicalCertificate, IsSickType(request.RequestedLeaveTypeId))</span>
                                 </label>
                             }
                         </section>
@@ -362,6 +372,11 @@
                 document.PendingEditRequest?.RequestedAt ?? document.CreatedAt)
             .ToList();
         Search();
+    }
+
+    private void SearchOnEnter(KeyboardEventArgs args)
+    {
+        if (args.Key == "Enter") Search();
     }
 
     private void Search()

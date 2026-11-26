@@ -1,16 +1,17 @@
 @page "/employees/{Id:int}"
+@using HrProject.Client.Services
 @inject HttpClient Http
-@inject IHttpClientFactory HttpClientFactory
+@inject MasterDataLookupService MasterDataLookup
 @inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject LoadingState LoadingState
 
+@if (InlineRequest is null)
+{
 <PageTitle>@(employee is null ? "ข้อมูลพนักงาน" : employee.FullName) | HR Project</PageTitle>
 
 <section class="manage-page employee-details-page">
-    @if (isLoading)
-    {
-        <div class="detail-state">กำลังโหลดข้อมูลพนักงาน...</div>
-    }
-    else if (employee is null)
+    @if (!isLoading && employee is null)
     {
         <section class="content-card detail-state">
             <h1>ไม่พบข้อมูลพนักงาน</h1>
@@ -18,7 +19,7 @@
             <button class="back-button" type="button" @onclick="BackToList">กลับหน้ารายชื่อ</button>
         </section>
     }
-    else
+    else if (!isLoading && employee is not null)
     {
         <header class="employee-profile-header">
             <button class="back-link" type="button" @onclick="BackToList">‹ กลับหน้ารายชื่อพนักงาน</button>
@@ -29,9 +30,20 @@
                 }
                 else
                 {
-                    <img class="employee-avatar employee-photo"
-                         src="@employee.ProfileImageDataUrl"
-                         alt="รูปของ @employee.FullName" />
+                    <button type="button" class="employee-photo-trigger" aria-haspopup="dialog"
+                            aria-label="ดูรูปโปรไฟล์ของ @employee.FullName" title="ดูรูปโปรไฟล์"
+                            @onclick="OpenProfilePhotoPreview">
+                        <img class="employee-avatar employee-photo" src="@employee.ProfileImageDataUrl" alt="" />
+                    </button>
+                    <dialog @ref="profilePhotoDialog" class="employee-photo-dialog" aria-labelledby="employee-photo-caption">
+                        <div class="employee-photo-dialog-header">
+                            <h2 id="employee-photo-caption">@employee.FullName</h2>
+                            <form method="dialog">
+                                <button type="submit" class="employee-photo-close" aria-label="ปิดรูปโปรไฟล์" autofocus>×</button>
+                            </form>
+                        </div>
+                        <img class="employee-photo-preview" src="@employee.ProfileImageDataUrl" alt="รูปโปรไฟล์ของ @employee.FullName" />
+                    </dialog>
                 }
                 <div class="profile-name">
                     <span class="employee-code">@EmployeeCodeFormat.Display(employee.EmployeeCode)</span>
@@ -63,13 +75,13 @@
                 <div>
                     @if (CanRequestEdit(activeTab))
                     {
-                        <button class="request-edit-button" type="button" disabled="@isPreparingEditor" @onclick="OpenEditor">
+                        <button class="request-edit-button" type="button" @onclick="OpenEditor">
                             @(activeTab == "documents" ? "ขอเพิ่มเอกสาร" : "ขอแก้ไขข้อมูล")
                         </button>
                     }
                     else if (CanDirectEdit(activeTab))
                     {
-                        <button class="request-edit-button" type="button" disabled="@isPreparingEditor" @onclick="OpenEditor">แก้ไขข้อมูล</button>
+                        <button class="request-edit-button" type="button" @onclick="OpenEditor">แก้ไขข้อมูล</button>
                     }
                 </div>
             </div>
@@ -86,23 +98,26 @@
                                 <DetailField Label="ชื่อ-นามสกุล (ไทย)" Value="@DisplayValue(string.IsNullOrWhiteSpace(employee.ThaiFullName) ? employee.FullName : employee.ThaiFullName)" />
                                 <DetailField Label="ชื่อ-นามสกุล (อังกฤษ)" Value="@DisplayValue(employee.EnglishFullName)" />
                                 <DetailField Label="ชื่อเล่น" Value="@employee.Nickname" />
-                                <DetailField Label="Email" Value="@employee.Email" />
-                                <DetailField Label="เบอร์มือถือส่วนตัว" Value="@employee.PersonalMobile" />
+                                <DetailField Label="Email" Value="@DisplayValue(employee.Email2)" />
                                 <DetailField Label="เบอร์มือถือบริษัท" Value="@DisplayValue(employee.CompanyMobile)" />
+                                <DetailField Label="เบอร์มือถือส่วนตัว" Value="@employee.PersonalMobile" />
                                 <DetailField Label="Ext. ภายใน" Value="@DisplayValue(employee.InternalExtension)" />
+                                <DetailField Label="ตำแหน่ง" Value="@DisplayValue(employee.Position)" />
                                 <DetailField Label="Business Unit" Value="@DisplayValue(employee.BusinessUnit)" />
                                 <DetailField Label="แผนก" Value="@DisplayValue(employee.Department)" />
-                                <DetailField Label="ตำแหน่ง" Value="@DisplayValue(employee.Position)" />
                                 <DetailField Label="หัวหน้างาน" Value="@DisplayValue(employee.SupervisorName)" />
                                 <DetailField Label="Reporting To (Leave Approve)" Value="@DisplayValue(employee.LeaveApproverName)" />
-                                <DetailField Label="วันที่เริ่มงาน" Value="@FormatDate(employee.StartDate)" />
+                                <DetailField Label="Province of Responsibility (จังหวัดที่ให้ดูแล)" Value="@DisplayValue(employee.ResponsibilityProvince)" />
                                 <DetailField Label="Branch" Value="@DisplayValue(employee.BranchName)" />
                                 <DetailField Label="Province of Residence (จังหวัดที่อาศัยอยู่)" Value="@DisplayValue(employee.ResidenceProvince)" />
-                                <DetailField Label="ที่อยู่ปัจจุบัน" Value="@FormatCurrentAddress(employee)" />
-                                <DetailField Label="Province of Responsibility (จังหวัดที่ให้ดูแล)" Value="@DisplayValue(employee.ResponsibilityProvince)" />
+                                <DetailField Label="วันที่เริ่มงาน" Value="@FormatDate(employee.StartDate)" />
                                 <DetailField Label="Brand"><ValueTagList Values="@employee.Brands" Text="@employee.Brand" /></DetailField>
                                 <DetailField Label="Comm.Group"><ValueTagList Values="@employee.CommGroups" Text="@employee.CommGroup" /></DetailField>
                                 <DetailField Label="ประเภท Checklist" Value="@DisplayValue(employee.ChecklistType)" />
+                                @foreach (var reportingTo in employee.ReportingToAssignments.Where(item => item.ReportingTypeCode != "LEAVE_APPROVE"))
+                                {
+                                    <DetailField Label="@reportingTo.ReportingTypeName" Value="@DisplayValue(reportingTo.ApproverName)" />
+                                }
                             </div>
                         </section>
                         break;
@@ -111,9 +126,11 @@
                             <h2 id="personal-title">ข้อมูลส่วนบุคคล</h2>
                             <div class="detail-grid">
                                 <DetailField Label="คำนำหน้าชื่อ" Value="@employee.Title" />
-                                <DetailField Label="ชื่อ-นามสกุล (ไทย)" Value="@employee.ThaiFullName" />
+                                <DetailField Label="ชื่อ-นามสกุล (ไทย)" Value="@ThaiNameInput.Display(employee.ThaiFullName, employee.FirstName, employee.LastName)" />
                                 <DetailField Label="ชื่อ-นามสกุล (อังกฤษ)" Value="@employee.EnglishFullName" />
                                 <DetailField Label="ชื่อเล่น" Value="@employee.Nickname" />
+                                <DetailField Label="เลขบัตรประชาชน" Value="@DisplayValue(employee.NationalId)" />
+                                <DetailField Label="วันเกิด" Value="@FormatDate(employee.BirthDate)" />
                                 <DetailField Label="เบอร์มือถือส่วนตัว" Value="@employee.PersonalMobile" />
                                 <DetailField Label="โทรศัพท์บ้าน" Value="@employee.HomePhone" />
                                 <DetailField Label="MAC Address" Value="@DisplayValue(employee.MacAddress)" />
@@ -151,7 +168,16 @@
                                 </div>
                                 <DetailField Label="บุคคลติดต่อกรณีฉุกเฉิน" Value="@employee.EmergencyContactName" />
                                 <DetailField Label="เบอร์ติดต่อฉุกเฉิน" Value="@employee.EmergencyContactPhone" />
-                                <DetailField Label="ที่อยู่ผู้ติดต่อฉุกเฉิน" Value="@employee.EmergencyContactAddress" />
+                                <div class="address-detail-section">
+                                    <h3>ที่อยู่ผู้ติดต่อฉุกเฉิน</h3>
+                                    <div class="address-detail-grid">
+                                        <DetailField Label="ที่อยู่" Value="@employee.EmergencyContactAddress" />
+                                        <DetailField Label="ตำบล / แขวง" Value="@employee.EmergencyContactSubdistrict" />
+                                        <DetailField Label="อำเภอ / เขต" Value="@employee.EmergencyContactDistrict" />
+                                        <DetailField Label="จังหวัด" Value="@employee.EmergencyContactProvince" />
+                                        <DetailField Label="รหัสไปรษณีย์" Value="@employee.EmergencyContactPostalCode" />
+                                    </div>
+                                </div>
                             </div>
                         </section>
                         break;
@@ -161,13 +187,17 @@
                             <div class="detail-grid">
                                 <DetailField Label="รหัสพนักงาน" Value="@EmployeeCodeFormat.Display(employee.EmployeeCode)" />
                                 <DetailField Label="Email for Lotus Notes" Value="@DisplayValue(employee.LotusNotesEmail)" />
-                                <DetailField Label="Email" Value="@DisplayValue(employee.Email)" />
+                                <DetailField Label="Email" Value="@DisplayValue(employee.Email2)" />
                                 <DetailField Label="บริษัท" Value="@DisplayValue(employee.Company)" />
                                 <DetailField Label="Business Unit" Value="@DisplayValue(employee.BusinessUnit)" />
                                 <DetailField Label="แผนก" Value="@DisplayValue(employee.Department)" />
                                 <DetailField Label="ตำแหน่ง" Value="@DisplayValue(employee.Position)" />
                                 <DetailField Label="หัวหน้างาน" Value="@DisplayValue(employee.SupervisorName)" />
                                 <DetailField Label="Reporting To (Leave Approve)" Value="@DisplayValue(employee.LeaveApproverName)" />
+                                @foreach (var reportingTo in employee.ReportingToAssignments.Where(item => item.ReportingTypeCode != "LEAVE_APPROVE"))
+                                {
+                                    <DetailField Label="@reportingTo.ReportingTypeName" Value="@DisplayValue(reportingTo.ApproverName)" />
+                                }
                                 <DetailField Label="Branch" Value="@DisplayValue(employee.BranchName)" />
                                 <DetailField Label="เบอร์โทรสายตรง" Value="@DisplayValue(employee.DirectPhone)" />
                                 <DetailField Label="เบอร์มือถือบริษัท" Value="@DisplayValue(employee.CompanyMobile)" />
@@ -176,7 +206,8 @@
                                 <DetailField Label="Province of Residence (จังหวัดที่อาศัยอยู่)" Value="@DisplayValue(employee.ResidenceProvince)" />
                                 <DetailField Label="Province of Responsibility (จังหวัดที่ให้ดูแล)" Value="@DisplayValue(employee.ResponsibilityProvince)" />
                                 <DetailField Label="ประเภท Checklist" Value="@DisplayValue(employee.ChecklistType)" />
-                                <DetailField Label="ประเภทพนักงานและเวลาทำงานในโปรแกรมดึงเวลาทำงาน" Value="@DisplayValue(employee.WorkSchedule)" />
+                                <DetailField Label="ประเภทพนักงาน" Value="@DisplayValue(employee.EmploymentType)" />
+                                <DetailField Label="เวลาทำงานในโปรแกรมดึงเวลาทำงาน" Value="@DisplayValue(employee.WorkSchedule)" />
                                 <DetailField Label="สินค้าที่ให้ขาย" Value="@DisplayValue(employee.ProductsResponsible)" />
                                 <DetailField Label="วันที่เริ่มงาน" Value="@FormatDate(employee.StartDate)" />
                                 <DetailField Label="ประสบการณ์การทำงาน" Value="@DisplayValue(employee.WorkExperienceType)" />
@@ -201,7 +232,7 @@
                         <section aria-labelledby="work-title">
                             <h2 id="work-title">ประวัติการทำงาน</h2>
                             <div class="employee-history-scroll">
-                                <table class="employee-history-table">
+                                <table class="employee-history-table mobile-card-table">
                                     <thead><tr><th>ระยะเวลา</th><th>BU</th><th>แผนก</th><th>ตำแหน่ง</th><th>Brand</th><th>Comm.Group</th></tr></thead>
                                     <tbody>
                                         @if (employee.WorkHistory.Count == 0)
@@ -221,7 +252,7 @@
                         <section aria-labelledby="education-title">
                             <h2 id="education-title">ประวัติการศึกษา</h2>
                             <div class="employee-history-scroll">
-                                <table class="employee-history-table">
+                                <table class="employee-history-table mobile-card-table">
                                     <thead><tr><th>ระดับการศึกษา</th><th>สถานศึกษา</th><th>สาขาวิชา</th><th>ปีที่สำเร็จการศึกษา</th></tr></thead>
                                     <tbody>
                                         @if (employee.EducationHistory.Count == 0)
@@ -241,7 +272,7 @@
                         <section aria-labelledby="training-title">
                             <h2 id="training-title">ประวัติการอบรม & สัมมนา</h2>
                             <div class="employee-history-scroll">
-                                <table class="employee-history-table training-history-table">
+                                <table class="employee-history-table training-history-table mobile-card-table">
                                     <thead><tr><th>หลักสูตร</th><th>ช่วงที่อบรม</th><th>สถานที่อบรม</th><th>ค่าใช้จ่าย</th><th>Certificate</th><th>ค่าสอบ</th></tr></thead>
                                     <tbody>
                                         @if (employee.TrainingHistory.Count == 0)
@@ -298,33 +329,51 @@
         </section>
     }
 </section>
+}
+else if (!isEditRequestOpen && !isLoading)
+{
+    <div class="employee-edit-overlay" role="dialog" aria-modal="true" aria-labelledby="employee-edit-loading-title">
+        <section class="employee-edit-modal">
+            <header class="employee-edit-modal-header">
+                <h2 id="employee-edit-loading-title">คำขอ @InlineRequest.RequestNo</h2>
+                <button type="button" aria-label="ปิด" @onclick="CloseEditRequest">×</button>
+            </header>
+            <div class="employee-edit-modal-body">
+                <div class="edit-error" role="alert">@(actionMessage ?? "ไม่สามารถเปิดคำขอนี้ได้")</div>
+            </div>
+        </section>
+    </div>
+}
 
-@if (isEditRequestOpen && employee is not null)
+@if (isEditRequestOpen && !isLoading && employee is { } editedEmployee)
 {
     <div class="employee-edit-overlay" role="dialog" aria-modal="true"
          aria-labelledby="employee-edit-title">
         <section class="employee-edit-modal @(IsEditRequestReadOnly ? "request-readonly" : null)">
             <header class="employee-edit-modal-header">
                 <div>
-                    <h2 id="employee-edit-title">@(IsDirectEdit ? $"แก้ไข{TabLabel(editActiveTab)}" : editingRequest is null ? "ขอแก้ไขข้อมูลพนักงาน" : $"แก้ไขคำขอ {editingRequest.RequestNo}")</h2>
-                    <p>@EmployeeCodeFormat.Display(employee.EmployeeCode) · @employee.FullName</p>
+                    <h2 id="employee-edit-title">@(IsDirectEdit ? $"แก้ไข{TabLabel(editActiveTab)}" : editingRequest is null ? "ขอแก้ไขข้อมูลพนักงาน" : $"{(IsEditRequestReadOnly ? "รายละเอียดคำขอ" : "แก้ไขคำขอ")} {editingRequest.RequestNo}")</h2>
+                    <p>@EmployeeCodeFormat.Display(editedEmployee.EmployeeCode) · @editedEmployee.FullName</p>
                 </div>
                 <button type="button" aria-label="ปิด" @onclick="CloseEditRequest">×</button>
             </header>
             <div class="employee-edit-modal-body">
-                <p class="edit-hint">@(IsDirectEdit ? $"บันทึก{TabLabel(editActiveTab)}ได้โดยตรงตามสิทธิ์ที่ได้รับ" : $"คำขอนี้มีเฉพาะ {TabLabel(editActiveTab)} และข้อมูลหลักจะเปลี่ยนหลังได้รับอนุมัติ")</p>
-                <section class="edit-tab-panel">
-                    @switch (editActiveTab)
+                <p class="edit-hint">@EditorHint</p>
+                @foreach (var sectionTab in EditorTabs)
+                {
+                <fieldset class="edit-tab-panel" disabled="@IsEditRequestReadOnly">
+                    @if (editingRequest is not null) { <legend>@TabLabel(sectionTab)</legend> }
+                    @switch (sectionTab)
                     {
                         case "personal":
                             <div class="employee-edit-grid">
                                 @if (true)
                                 {
-                                    <div class="profile-image-request-editor wide-field">
+                                    <div class="profile-image-request-editor wide-field @RequestedFieldClass("profileImage")">
                                         <div class="profile-image-request-preview">
                                             @if (string.IsNullOrWhiteSpace(proposedProfileImageDataUrl))
                                             {
-                                                <span>@Initials(employee)</span>
+                                                <span>@Initials(editedEmployee)</span>
                                             }
                                             else
                                             {
@@ -334,78 +383,97 @@
                                         <div class="profile-image-request-actions">
                                             <strong>รูปโปรไฟล์</strong>
                                             <small>รองรับ JPG, PNG หรือ WEBP ขนาดไม่เกิน 2 MB</small>
-                                            <label class="select-profile-image-button">
-                                                เลือกรูปใหม่
-                                                <InputFile OnChange="UploadProposedProfileImage" accept="image/jpeg,image/png,image/webp" />
-                                            </label>
-                                            @if (!string.Equals(proposedProfileImageDataUrl, employee.ProfileImageDataUrl, StringComparison.Ordinal))
+                                            <InputFile class="file-picker-input compact-file-picker" aria-label="เลือกรูปโปรไฟล์ใหม่"
+                                                       OnChange="UploadProposedProfileImage" accept="image/jpeg,image/png,image/webp" />
+                                            @if (!string.Equals(proposedProfileImageDataUrl, editedEmployee.ProfileImageDataUrl, StringComparison.Ordinal))
                                             {
                                                 <button type="button" class="reset-profile-image-button" @onclick="ResetProposedProfileImage">ใช้รูปเดิม</button>
                                             }
                                         </div>
                                     </div>
-                                    <label>คำนำหน้าชื่อ<input @bind="proposedTitle" /></label>
-                                    <label>ชื่อ<input @bind="proposedFirstName" /></label>
-                                    <label>นามสกุล<input @bind="proposedLastName" /></label>
-                                    <label>ชื่อ-นามสกุล (ไทย)<input @bind="proposedThaiFullName" /></label>
-                                    <label>ชื่อ-นามสกุล (อังกฤษ)<input @bind="proposedEnglishFullName" /></label>
-                                    <label>เลขบัตรประชาชน<input @bind="personalNationalId" placeholder="ระบุข้อมูลที่ต้องการแก้ไข" /></label>
-                                    <label>วันเกิด<DateOnlyPicker @bind-Value="personalBirthDate" AriaLabel="วันเกิด" /></label>
-                                    <label>เพศ<SearchableSelect><select @bind="personalGender"><option value="">-- เลือก --</option><option value="ชาย">ชาย</option><option value="หญิง">หญิง</option><option value="ไม่ระบุ">ไม่ระบุ</option></select></SearchableSelect></label>
-                                    <label>ศาสนา<input @bind="personalReligion" /></label>
-                                    <label>หมู่เลือด<input @bind="personalBloodType" /></label>
+                                    <label class="@RequestedFieldClass("title")">คำนำหน้าชื่อ<input @bind="proposedTitle" /></label>
+                                    <label class="@RequestedFieldClass("thaiFullName", "firstName", "lastName")">ชื่อ-นามสกุล (ไทย)<input @bind="proposedThaiFullName" placeholder="ชื่อ นามสกุล" /></label>
+                                    <label class="@RequestedFieldClass("englishFullName")">ชื่อ-นามสกุล (อังกฤษ)<input @bind="proposedEnglishFullName" /></label>
+                                    <label class="@RequestedFieldClass("personal.nationalId")">เลขบัตรประชาชน<input @bind="personalNationalId" placeholder="ระบุข้อมูลที่ต้องการแก้ไข" /></label>
+                                    <label class="@RequestedFieldClass("personal.birthDate")">วันเกิด<DateOnlyPicker @bind-Value="personalBirthDate" AriaLabel="วันเกิด" /></label>
+                                    <label class="@RequestedFieldClass("personal.gender")">เพศ<SearchableSelect><select @bind="personalGender"><option value="">-- เลือก --</option><option value="ชาย">ชาย</option><option value="หญิง">หญิง</option><option value="ไม่ระบุ">ไม่ระบุ</option></select></SearchableSelect></label>
+                                    <label class="@RequestedFieldClass("personal.religion")">ศาสนา<input @bind="personalReligion" /></label>
+                                    <label class="@RequestedFieldClass("personal.bloodType")">หมู่เลือด
+                                        <MasterDataSearchSelect Items="@(MasterOptions("BLOOD_TYPE").ToList())"
+                                                                @bind-Value="personalBloodType"
+                                                                OnOpen='() => LoadMasterOptions("BLOOD_TYPE")'
+                                                                KeepSelectionWhileSearching="true"
+                                                                ShowDetails="false"
+                                                                Placeholder="-- เลือกหมู่เลือด --" />
+                                    </label>
                                     <div class="address-editor-section">
                                         <h3>ที่อยู่ปัจจุบัน</h3>
                                         <div class="address-editor-grid">
-                                            <label class="wide-field">ที่อยู่<textarea rows="3" @bind="personalCurrentAddress" @bind:event="oninput" @bind:after="SyncMatchingPersonalAddresses" placeholder="บ้านเลขที่ หมู่ ถนน ซอย"></textarea></label>
-                                            <label>จังหวัด<SearchableSelect><select @bind="personalResidenceProvince" @bind:after="PersonalResidenceProvinceChanged"><option value="">-- เลือก --</option>@foreach (var item in MasterOptions("PROVINCE")) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
-                                            <label>อำเภอ / เขต<SearchableSelect><select @bind="personalResidenceDistrict" @bind:after="PersonalResidenceDistrictChanged" disabled="@string.IsNullOrWhiteSpace(personalResidenceProvince)"><option value="">-- เลือก --</option>@foreach (var item in PersonalResidenceDistrictOptions) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
-                                            <label>ตำบล / แขวง<SearchableSelect><select @bind="personalResidenceSubdistrict" @bind:after="PersonalResidenceSubdistrictChanged" disabled="@string.IsNullOrWhiteSpace(personalResidenceDistrict)"><option value="">-- เลือก --</option>@foreach (var item in PersonalResidenceSubdistrictOptions) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
-                                            <label>รหัสไปรษณีย์<SearchableSelect><select @bind="personalResidencePostalCode" @bind:after="SyncMatchingPersonalAddresses" disabled="@string.IsNullOrWhiteSpace(personalResidenceSubdistrict)"><option value="">-- เลือก --</option>@foreach (var item in PersonalResidencePostalCodeOptions) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
+                                            <label class="@RequestedFieldClass("personal.currentAddress") wide-field">ที่อยู่<textarea rows="3" @bind="personalCurrentAddress" @bind:event="oninput" @bind:after="SyncMatchingPersonalAddresses" placeholder="บ้านเลขที่ หมู่ ถนน ซอย"></textarea></label>
+                                            <label class="@RequestedFieldClass("personal.residenceProvince")">Province of Residence (จังหวัดที่อาศัยอยู่)<MasterDataSearchSelect Items="@(MasterOptions("PROVINCE").ToList())" @bind-Value="personalResidenceProvince" @bind-Value:after="PersonalResidenceProvinceChanged" OnOpen='() => LoadMasterOptions("PROVINCE")' KeepSelectionWhileSearching="true" Placeholder="-- เลือกจังหวัด --" ShowDetails="false" /></label>
+                                            <label class="@RequestedFieldClass("personal.residenceDistrict")">อำเภอ / เขต<MasterDataSearchSelect Items="@(PersonalResidenceDistrictOptions.ToList())" @bind-Value="personalResidenceDistrict" @bind-Value:after="PersonalResidenceDistrictChanged" OnOpen='() => LoadAddressOptions(personalResidenceProvince)' Disabled="@(string.IsNullOrWhiteSpace(personalResidenceProvince))" KeepSelectionWhileSearching="true" Placeholder="-- เลือกอำเภอ / เขต --" ShowDetails="false" /></label>
+                                            <label class="@RequestedFieldClass("personal.residenceSubdistrict")">ตำบล / แขวง<MasterDataSearchSelect Items="@(PersonalResidenceSubdistrictOptions.ToList())" @bind-Value="personalResidenceSubdistrict" @bind-Value:after="PersonalResidenceSubdistrictChanged" OnOpen='() => LoadAddressOptions(personalResidenceProvince, personalResidenceDistrict)' Disabled="@(string.IsNullOrWhiteSpace(personalResidenceDistrict))" KeepSelectionWhileSearching="true" Placeholder="-- เลือกตำบล / แขวง --" ShowDetails="false" /></label>
+                                            <label class="@RequestedFieldClass("personal.residencePostalCode")">รหัสไปรษณีย์<MasterDataSearchSelect Items="@(PersonalResidencePostalCodeOptions.ToList())" @bind-Value="personalResidencePostalCode" @bind-Value:after="SyncMatchingPersonalAddresses" OnOpen='() => LoadAddressOptions(personalResidenceProvince, personalResidenceDistrict, personalResidenceSubdistrict)' Disabled="@(string.IsNullOrWhiteSpace(personalResidenceSubdistrict))" KeepSelectionWhileSearching="true" Placeholder="-- เลือกรหัสไปรษณีย์ --" ShowDetails="false" /></label>
                                         </div>
                                     </div>
                                     <div class="address-editor-section">
-                                        <div class="address-editor-heading"><h3>ที่อยู่ตามบัตรประชาชน</h3><label class="same-address-check"><input type="checkbox" @bind="personalIdCardSameAsCurrent" @bind:after="IdCardSameAsCurrentChanged" /> เหมือนที่อยู่ปัจจุบัน</label></div>
+                                        <div class="address-editor-heading"><h3>ที่อยู่ตามบัตรประชาชน</h3><label class="@RequestedFieldClass("personal.idCardSameAsCurrent") same-address-check"><input type="checkbox" @bind="personalIdCardSameAsCurrent" @bind:after="IdCardSameAsCurrentChanged" /> เหมือนที่อยู่ปัจจุบัน</label></div>
                                         <div class="address-editor-grid">
-                                            <label class="wide-field">ที่อยู่<textarea rows="3" @bind="personalIdCardAddress" disabled="@personalIdCardSameAsCurrent"></textarea></label>
-                                            <label>จังหวัด<SearchableSelect><select @bind="personalIdCardProvince" @bind:after="PersonalIdCardProvinceChanged" disabled="@(personalIdCardSameAsCurrent)"><option value="">-- เลือก --</option>@foreach (var item in MasterOptions("PROVINCE")) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
-                                            <label>อำเภอ / เขต<SearchableSelect><select @bind="personalIdCardDistrict" @bind:after="PersonalIdCardDistrictChanged" disabled="@(personalIdCardSameAsCurrent || string.IsNullOrWhiteSpace(personalIdCardProvince))"><option value="">-- เลือก --</option>@foreach (var item in PersonalIdCardDistrictOptions) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
-                                            <label>ตำบล / แขวง<SearchableSelect><select @bind="personalIdCardSubdistrict" @bind:after="PersonalIdCardSubdistrictChanged" disabled="@(personalIdCardSameAsCurrent || string.IsNullOrWhiteSpace(personalIdCardDistrict))"><option value="">-- เลือก --</option>@foreach (var item in PersonalIdCardSubdistrictOptions) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
-                                            <label>รหัสไปรษณีย์<SearchableSelect><select @bind="personalIdCardPostalCode" disabled="@(personalIdCardSameAsCurrent || string.IsNullOrWhiteSpace(personalIdCardSubdistrict))"><option value="">-- เลือก --</option>@foreach (var item in PersonalIdCardPostalCodeOptions) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
+                                            <label class="@RequestedFieldClass("personal.idCardAddress") wide-field">ที่อยู่<textarea rows="3" @bind="personalIdCardAddress" @bind:event="oninput" @bind:after="SyncHouseRegistration" disabled="@personalIdCardSameAsCurrent"></textarea></label>
+                                            <label class="@RequestedFieldClass("personal.idCardProvince")">จังหวัด<MasterDataSearchSelect Items="@(MasterOptions("PROVINCE").ToList())" @bind-Value="personalIdCardProvince" @bind-Value:after="PersonalIdCardProvinceChanged" OnOpen='() => LoadMasterOptions("PROVINCE")' Disabled="@(personalIdCardSameAsCurrent)" KeepSelectionWhileSearching="true" Placeholder="-- เลือกจังหวัด --" ShowDetails="false" /></label>
+                                            <label class="@RequestedFieldClass("personal.idCardDistrict")">อำเภอ / เขต<MasterDataSearchSelect Items="@(PersonalIdCardDistrictOptions.ToList())" @bind-Value="personalIdCardDistrict" @bind-Value:after="PersonalIdCardDistrictChanged" OnOpen='() => LoadAddressOptions(personalIdCardProvince)' Disabled="@(personalIdCardSameAsCurrent || string.IsNullOrWhiteSpace(personalIdCardProvince))" KeepSelectionWhileSearching="true" Placeholder="-- เลือกอำเภอ / เขต --" ShowDetails="false" /></label>
+                                            <label class="@RequestedFieldClass("personal.idCardSubdistrict")">ตำบล / แขวง<MasterDataSearchSelect Items="@(PersonalIdCardSubdistrictOptions.ToList())" @bind-Value="personalIdCardSubdistrict" @bind-Value:after="PersonalIdCardSubdistrictChanged" OnOpen='() => LoadAddressOptions(personalIdCardProvince, personalIdCardDistrict)' Disabled="@(personalIdCardSameAsCurrent || string.IsNullOrWhiteSpace(personalIdCardDistrict))" KeepSelectionWhileSearching="true" Placeholder="-- เลือกตำบล / แขวง --" ShowDetails="false" /></label>
+                                            <label class="@RequestedFieldClass("personal.idCardPostalCode")">รหัสไปรษณีย์<MasterDataSearchSelect Items="@(PersonalIdCardPostalCodeOptions.ToList())" @bind-Value="personalIdCardPostalCode" @bind-Value:after="SyncHouseRegistration" OnOpen='() => LoadAddressOptions(personalIdCardProvince, personalIdCardDistrict, personalIdCardSubdistrict)' Disabled="@(personalIdCardSameAsCurrent || string.IsNullOrWhiteSpace(personalIdCardSubdistrict))" KeepSelectionWhileSearching="true" Placeholder="-- เลือกรหัสไปรษณีย์ --" ShowDetails="false" /></label>
                                         </div>
                                     </div>
                                     <div class="address-editor-section">
-                                        <div class="address-editor-heading"><h3>ที่อยู่ตามทะเบียนบ้าน</h3><label class="same-address-check"><input type="checkbox" @bind="personalHouseRegistrationSameAsCurrent" @bind:after="HouseRegistrationSameAsCurrentChanged" /> เหมือนที่อยู่ปัจจุบัน</label></div>
+                                        <div class="address-editor-heading">
+                                            <h3>ที่อยู่ตามทะเบียนบ้าน</h3>
+                                            <div class="house-address-options">
+                                                <label class="@RequestedFieldClass("personal.houseRegistrationSameAsCurrent") same-address-check"><input type="checkbox" @bind="personalHouseRegistrationSameAsCurrent" @bind:after="HouseRegistrationSameAsCurrentChanged" /> เหมือนที่อยู่ปัจจุบัน</label>
+                                                <label class="@RequestedFieldClass("personal.houseRegistrationSameAsIdCard") same-address-check"><input type="checkbox" @bind="personalHouseRegistrationSameAsIdCard" @bind:after="HouseRegistrationSameAsIdCardChanged" /> เหมือนที่อยู่ตามบัตรประชาชน</label>
+                                            </div>
+                                        </div>
                                         <div class="address-editor-grid">
-                                            <label class="wide-field">ที่อยู่<textarea rows="3" @bind="personalHouseRegistrationAddress" disabled="@personalHouseRegistrationSameAsCurrent"></textarea></label>
-                                            <label>จังหวัด<SearchableSelect><select @bind="personalHouseRegistrationProvince" @bind:after="PersonalHouseProvinceChanged" disabled="@personalHouseRegistrationSameAsCurrent"><option value="">-- เลือก --</option>@foreach (var item in MasterOptions("PROVINCE")) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
-                                            <label>อำเภอ / เขต<SearchableSelect><select @bind="personalHouseRegistrationDistrict" @bind:after="PersonalHouseDistrictChanged" disabled="@(personalHouseRegistrationSameAsCurrent || string.IsNullOrWhiteSpace(personalHouseRegistrationProvince))"><option value="">-- เลือก --</option>@foreach (var item in PersonalHouseDistrictOptions) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
-                                            <label>ตำบล / แขวง<SearchableSelect><select @bind="personalHouseRegistrationSubdistrict" @bind:after="PersonalHouseSubdistrictChanged" disabled="@(personalHouseRegistrationSameAsCurrent || string.IsNullOrWhiteSpace(personalHouseRegistrationDistrict))"><option value="">-- เลือก --</option>@foreach (var item in PersonalHouseSubdistrictOptions) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
-                                            <label>รหัสไปรษณีย์<SearchableSelect><select @bind="personalHouseRegistrationPostalCode" disabled="@(personalHouseRegistrationSameAsCurrent || string.IsNullOrWhiteSpace(personalHouseRegistrationSubdistrict))"><option value="">-- เลือก --</option>@foreach (var item in PersonalHousePostalCodeOptions) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
+                                            <label class="@RequestedFieldClass("personal.houseRegistrationAddress") wide-field">ที่อยู่<textarea rows="3" @bind="personalHouseRegistrationAddress" disabled="@IsHouseRegistrationLinked"></textarea></label>
+                                            <label class="@RequestedFieldClass("personal.houseRegistrationProvince")">จังหวัด<MasterDataSearchSelect Items="@(MasterOptions("PROVINCE").ToList())" @bind-Value="personalHouseRegistrationProvince" @bind-Value:after="PersonalHouseProvinceChanged" OnOpen='() => LoadMasterOptions("PROVINCE")' Disabled="@(IsHouseRegistrationLinked)" KeepSelectionWhileSearching="true" Placeholder="-- เลือกจังหวัด --" ShowDetails="false" /></label>
+                                            <label class="@RequestedFieldClass("personal.houseRegistrationDistrict")">อำเภอ / เขต<MasterDataSearchSelect Items="@(PersonalHouseDistrictOptions.ToList())" @bind-Value="personalHouseRegistrationDistrict" @bind-Value:after="PersonalHouseDistrictChanged" OnOpen='() => LoadAddressOptions(personalHouseRegistrationProvince)' Disabled="@(IsHouseRegistrationLinked || string.IsNullOrWhiteSpace(personalHouseRegistrationProvince))" KeepSelectionWhileSearching="true" Placeholder="-- เลือกอำเภอ / เขต --" ShowDetails="false" /></label>
+                                            <label class="@RequestedFieldClass("personal.houseRegistrationSubdistrict")">ตำบล / แขวง<MasterDataSearchSelect Items="@(PersonalHouseSubdistrictOptions.ToList())" @bind-Value="personalHouseRegistrationSubdistrict" @bind-Value:after="PersonalHouseSubdistrictChanged" OnOpen='() => LoadAddressOptions(personalHouseRegistrationProvince, personalHouseRegistrationDistrict)' Disabled="@(IsHouseRegistrationLinked || string.IsNullOrWhiteSpace(personalHouseRegistrationDistrict))" KeepSelectionWhileSearching="true" Placeholder="-- เลือกตำบล / แขวง --" ShowDetails="false" /></label>
+                                            <label class="@RequestedFieldClass("personal.houseRegistrationPostalCode")">รหัสไปรษณีย์<MasterDataSearchSelect Items="@(PersonalHousePostalCodeOptions.ToList())" @bind-Value="personalHouseRegistrationPostalCode" OnOpen='() => LoadAddressOptions(personalHouseRegistrationProvince, personalHouseRegistrationDistrict, personalHouseRegistrationSubdistrict)' Disabled="@(IsHouseRegistrationLinked || string.IsNullOrWhiteSpace(personalHouseRegistrationSubdistrict))" KeepSelectionWhileSearching="true" Placeholder="-- เลือกรหัสไปรษณีย์ --" ShowDetails="false" /></label>
                                         </div>
                                     </div>
                                 }
                                 @if (true)
                                 {
-                                    <label>ชื่อเล่น<input @bind="proposedNickname" /></label>
-                                    <label>เบอร์มือถือส่วนตัว<input @bind="proposedPersonalMobile" /></label>
-                                    <label>โทรศัพท์บ้าน<input @bind="proposedHomePhone" /></label>
-                                    <label>MAC Address<input @bind="personalMacAddress" /></label>
-                                    <label>บุคคลติดต่อกรณีฉุกเฉิน<input @bind="personalEmergencyContactName" /></label>
-                                    <label>เบอร์ติดต่อฉุกเฉิน<input @bind="personalEmergencyContactPhone" /></label>
-                                    <label class="wide-field">ที่อยู่ผู้ติดต่อฉุกเฉิน<textarea rows="3" @bind="personalEmergencyContactAddress"></textarea></label>
+                                    <label class="@RequestedFieldClass("nickname")">ชื่อเล่น<input @bind="proposedNickname" /></label>
+                                    <label class="@RequestedFieldClass("personalMobile")">เบอร์มือถือส่วนตัว<input @bind="proposedPersonalMobile" /></label>
+                                    <label class="@RequestedFieldClass("homePhone")">โทรศัพท์บ้าน<input @bind="proposedHomePhone" /></label>
+                                    <label class="@RequestedFieldClass("internal.macAddress")">MAC Address<input @bind="personalMacAddress" /></label>
+                                    <label class="@RequestedFieldClass("personal.emergencyContactName")">บุคคลติดต่อกรณีฉุกเฉิน<input @bind="personalEmergencyContactName" /></label>
+                                    <label class="@RequestedFieldClass("personal.emergencyContactPhone")">เบอร์ติดต่อฉุกเฉิน<input @bind="personalEmergencyContactPhone" /></label>
+                                    <div class="address-editor-section">
+                                        <h3>ที่อยู่ผู้ติดต่อฉุกเฉิน</h3>
+                                        <div class="address-editor-grid">
+                                            <label class="@RequestedFieldClass("personal.emergencyContactAddress") wide-field">ที่อยู่<textarea rows="3" @bind="personalEmergencyContactAddress" placeholder="บ้านเลขที่ หมู่ ถนน ซอย"></textarea></label>
+                                            <label class="@RequestedFieldClass("personal.emergencyContactProvince")">จังหวัด<MasterDataSearchSelect Items="@(MasterOptions("PROVINCE").ToList())" @bind-Value="personalEmergencyContactProvince" @bind-Value:after="PersonalEmergencyProvinceChanged" OnOpen='() => LoadMasterOptions("PROVINCE")' KeepSelectionWhileSearching="true" Placeholder="-- เลือกจังหวัด --" ShowDetails="false" /></label>
+                                            <label class="@RequestedFieldClass("personal.emergencyContactDistrict")">อำเภอ / เขต<MasterDataSearchSelect Items="@(PersonalEmergencyDistrictOptions.ToList())" @bind-Value="personalEmergencyContactDistrict" @bind-Value:after="PersonalEmergencyDistrictChanged" OnOpen='() => LoadAddressOptions(personalEmergencyContactProvince)' Disabled="@(string.IsNullOrWhiteSpace(personalEmergencyContactProvince))" KeepSelectionWhileSearching="true" Placeholder="-- เลือกอำเภอ / เขต --" ShowDetails="false" /></label>
+                                            <label class="@RequestedFieldClass("personal.emergencyContactSubdistrict")">ตำบล / แขวง<MasterDataSearchSelect Items="@(PersonalEmergencySubdistrictOptions.ToList())" @bind-Value="personalEmergencyContactSubdistrict" @bind-Value:after="PersonalEmergencySubdistrictChanged" OnOpen='() => LoadAddressOptions(personalEmergencyContactProvince, personalEmergencyContactDistrict)' Disabled="@(string.IsNullOrWhiteSpace(personalEmergencyContactDistrict))" KeepSelectionWhileSearching="true" Placeholder="-- เลือกตำบล / แขวง --" ShowDetails="false" /></label>
+                                            <label class="@RequestedFieldClass("personal.emergencyContactPostalCode")">รหัสไปรษณีย์<MasterDataSearchSelect Items="@(PersonalEmergencyPostalCodeOptions.ToList())" @bind-Value="personalEmergencyContactPostalCode" OnOpen='() => LoadAddressOptions(personalEmergencyContactProvince, personalEmergencyContactDistrict, personalEmergencyContactSubdistrict)' Disabled="@(string.IsNullOrWhiteSpace(personalEmergencyContactSubdistrict))" KeepSelectionWhileSearching="true" Placeholder="-- เลือกรหัสไปรษณีย์ --" ShowDetails="false" /></label>
+                                        </div>
+                                    </div>
                                 }
                             </div>
                             break;
                         case "internal":
                             <div class="employee-edit-grid">
-                                <label>Email for Lotus Notes<input @bind="proposedLotusNotesEmail" /></label>
-                                <label>Email<input type="email" @bind="proposedEmail" /></label>
-                                <label>บริษัท<MasterDataSearchSelect Items="@(MasterOptions("COMPANY").ToList())" Value="@internalCompany" ValueChanged="value => internalCompany = value" Placeholder="-- เลือกหรือพิมพ์ค้นหาบริษัท --" /></label>
-                                <label>Business Unit<MasterDataSearchSelect Items="@(MasterOptions("BUSINESS_UNIT").ToList())" Value="@internalBusinessUnit" ValueChanged="InternalBusinessUnitSelected" Placeholder="-- เลือกหรือพิมพ์ค้นหา Business Unit --" /></label>
-                                <label>แผนก<MasterDataSearchSelect Items="@(InternalDepartmentOptions.ToList())" Value="@internalDepartment" ValueChanged="InternalDepartmentSelected" Disabled="@string.IsNullOrWhiteSpace(internalBusinessUnit)" Placeholder="-- เลือกหรือพิมพ์ค้นหาแผนก --" /></label>
-                                <label>ตำแหน่ง<MasterDataSearchSelect Items="@(InternalPositionOptions.ToList())" Value="@internalPosition" ValueChanged="value => internalPosition = value" Disabled="@string.IsNullOrWhiteSpace(internalDepartment)" Placeholder="-- เลือกหรือพิมพ์ค้นหาตำแหน่ง --" /></label>
-                                <label>หัวหน้างาน
+                                <label class="@RequestedFieldClass("lotusNotesEmail")">Email for Lotus Notes<input @bind="proposedLotusNotesEmail" /></label>
+                                <label class="@RequestedFieldClass("email")">Email 1 (ใช้ Login)<input type="email" @bind="proposedEmail" /></label>
+                                <label class="@RequestedFieldClass("internal.email2")">Email<input type="email" @bind="proposedEmail2" /></label>
+                                <label class="@RequestedFieldClass("internal.company")">บริษัท<MasterDataSearchSelect Items="@(MasterOptions("COMPANY").ToList())" Value="@internalCompany" ValueChanged="value => internalCompany = value" OnOpen='() => LoadMasterOptions("COMPANY")' KeepSelectionWhileSearching="true" Placeholder="-- เลือกหรือพิมพ์ค้นหาบริษัท --" /></label>
+                                <label class="@RequestedFieldClass("internal.businessUnit")">Business Unit<MasterDataSearchSelect Items="@(MasterOptions("BUSINESS_UNIT").ToList())" Value="@internalBusinessUnit" ValueChanged="InternalBusinessUnitSelected" OnOpen='() => LoadMasterOptions("BUSINESS_UNIT")' KeepSelectionWhileSearching="true" Placeholder="-- เลือกหรือพิมพ์ค้นหา Business Unit --" /></label>
+                                <label class="@RequestedFieldClass("internal.department")">แผนก<MasterDataSearchSelect Items="@(InternalDepartmentOptions.ToList())" Value="@internalDepartment" ValueChanged="InternalDepartmentSelected" Disabled="@string.IsNullOrWhiteSpace(internalBusinessUnit)" OnOpen='() => LoadMasterPath("BUSINESS_UNIT", ("DEPARTMENT", internalBusinessUnit))' KeepSelectionWhileSearching="true" Placeholder="-- เลือกหรือพิมพ์ค้นหาแผนก --" /></label>
+                                <label class="@RequestedFieldClass("internal.position")">ตำแหน่ง<MasterDataSearchSelect Items="@(InternalPositionOptions.ToList())" Value="@internalPosition" ValueChanged="value => internalPosition = value" Disabled="@string.IsNullOrWhiteSpace(internalDepartment)" OnOpen='() => LoadMasterPath("BUSINESS_UNIT", ("DEPARTMENT", internalBusinessUnit), ("POSITION", internalDepartment))' KeepSelectionWhileSearching="true" Placeholder="-- เลือกหรือพิมพ์ค้นหาตำแหน่ง --" /></label>
+                                <label class="@RequestedFieldClass("internal.supervisor", "internal.supervisorEmployeeId")">หัวหน้างาน
                                     <RemoteEmployeeSearchSelect Value="@internalSupervisorEmployeeId"
                                                                 ValueChanged="value => internalSupervisorEmployeeId = value"
                                                                 EmployeeChanged="SelectInternalSupervisor"
@@ -413,7 +481,7 @@
                                                                 ExcludeEmployeeCode="@(employee?.EmployeeCode ?? string.Empty)"
                                                                 Placeholder="-- เลือกหรือพิมพ์ค้นหาหัวหน้างาน --" />
                                 </label>
-                                <label>Reporting To (Leave Approve)
+                                <label class="@RequestedFieldClass("internal.leaveApprover", "internal.leaveApproverEmployeeId")">Reporting To (Leave Approve)
                                     <RemoteEmployeeSearchSelect Value="@internalLeaveApproverEmployeeId"
                                                                 ValueChanged="value => internalLeaveApproverEmployeeId = value"
                                                                 EmployeeChanged="SelectInternalLeaveApprover"
@@ -421,44 +489,57 @@
                                                                 ExcludeEmployeeCode="@(employee?.EmployeeCode ?? string.Empty)"
                                                                 Placeholder="-- เลือกหรือพิมพ์ค้นหาผู้อนุมัติลา --" />
                                 </label>
-                                <label>Buddy<input @bind="internalBuddyName" /></label>
-                                <label>ประเภทพนักงานและเวลาทำงาน<MasterDataSearchSelect Items="@(MasterOptions("WORK_SCHEDULE").ToList())" Value="@internalWorkSchedule" ValueChanged="value => internalWorkSchedule = value" Placeholder="-- เลือกหรือพิมพ์ค้นหาเวลาทำงาน --" /></label>
-                                <label>Ext. ภายใน<input @bind="internalExtension" /></label>
-                                <label>เบอร์โทรสายตรง<input @bind="internalDirectPhone" /></label>
-                                <label>เบอร์มือถือบริษัท<input @bind="internalCompanyMobile" /></label>
-                                <label>ชื่อสาขา<input @bind="internalBranchName" /></label>
-                                <label>Province of Responsibility (จังหวัดที่ให้ดูแล)<MasterDataMultiSelect Items="@(MasterOptions("PROVINCE").ToList())" Values="@internalResponsibilityProvinces" ValuesChanged="SetInternalResponsibilityProvinces" Placeholder="-- เลือกหรือพิมพ์ค้นหาจังหวัด --" /></label>
-                                <label>ประเภท Checklist<input @bind="internalChecklistType" /></label>
-                                <label>สินค้าที่ให้ขาย<input @bind="internalProductsResponsible" /></label>
-                                <label>วันที่เริ่มงาน<DateOnlyPicker Value="@proposedStartDate" ValueChanged="value => proposedStartDate = value ?? proposedStartDate" AriaLabel="วันที่เริ่มงาน" /></label>
-                                <label>ประสบการณ์การทำงาน
+                                @foreach (var reportingTo in editableReportingTo.Where(item => item.ReportingTypeCode != "LEAVE_APPROVE"))
+                                {
+                                    <label class="@RequestedFieldClass($"internal.reportingTo.{reportingTo.ReportingTypeId}")">@reportingTo.ReportingTypeName
+                                        <RemoteEmployeeSearchSelect Value="@reportingTo.ApproverEmployeeCode"
+                                                                    ValueChanged="value => reportingTo.ApproverEmployeeCode = value"
+                                                                    EmployeeChanged="selected => SelectReportingTo(reportingTo, selected)"
+                                                                    SelectedDisplayText="@ManagerDisplayText(reportingTo.ApproverName, reportingTo.ApproverEmployeeCode)"
+                                                                    ExcludeEmployeeCode="@(employee?.EmployeeCode ?? string.Empty)"
+                                                                    Placeholder="-- เลือกหรือพิมพ์ค้นหาพนักงาน --" />
+                                    </label>
+                                }
+                                <label class="@RequestedFieldClass("internal.buddy")">Buddy<input @bind="internalBuddyName" /></label>
+                                <label class="@RequestedFieldClass("internal.extension")">Ext. ภายใน<input @bind="internalExtension" /></label>
+                                <label class="@RequestedFieldClass("internal.directPhone")">เบอร์โทรสายตรง<input @bind="internalDirectPhone" /></label>
+                                <label class="@RequestedFieldClass("internal.companyMobile")">เบอร์มือถือบริษัท<input @bind="internalCompanyMobile" /></label>
+                                <label class="@RequestedFieldClass("internal.branchName")">ชื่อสาขา<input @bind="internalBranchName" /></label>
+                                <label class="@RequestedFieldClass("internal.residenceProvince")">Province of Residence (จังหวัดที่อาศัยอยู่)<MasterDataSearchSelect Items="@(MasterOptions("PROVINCE").ToList())" Value="@internalResidenceProvince" ValueChanged="value => internalResidenceProvince = value" OnOpen='() => LoadMasterOptions("PROVINCE")' KeepSelectionWhileSearching="true" Placeholder="-- เลือกหรือพิมพ์ค้นหาจังหวัด --" /></label>
+                                <label class="@RequestedFieldClass("internal.responsibilityProvince")">Province of Responsibility (จังหวัดที่ให้ดูแล)<MasterDataMultiSelect Items="@(MasterOptions("PROVINCE").ToList())" Values="@internalResponsibilityProvinces" ValuesChanged="SetInternalResponsibilityProvinces" OnOpen='() => LoadMasterOptions("PROVINCE")' Placeholder="-- เลือกหรือพิมพ์ค้นหาจังหวัด --" /></label>
+                                <label class="@RequestedFieldClass("internal.checklistType")">ประเภท Checklist<input @bind="internalChecklistType" /></label>
+                                <label class="@RequestedFieldClass("internal.productsResponsible")">สินค้าที่ให้ขาย<input @bind="internalProductsResponsible" /></label>
+                                <label class="@RequestedFieldClass("internal.employmentType")">ประเภทพนักงาน<MasterDataSearchSelect Items="@(MasterOptions("EMPLOYMENT_TYPE").ToList())" Value="@internalEmploymentType" ValueChanged="value => internalEmploymentType = value" OnOpen='() => LoadMasterOptions("EMPLOYMENT_TYPE")' KeepSelectionWhileSearching="true" Placeholder="-- เลือกหรือพิมพ์ค้นหาประเภทพนักงาน --" /></label>
+                                <label class="@RequestedFieldClass("internal.workSchedule")">เวลาทำงานในโปรแกรมดึงเวลาทำงาน<MasterDataSearchSelect Items="@(MasterOptions("WORK_SCHEDULE").ToList())" Value="@internalWorkSchedule" ValueChanged="value => internalWorkSchedule = value" OnOpen='() => LoadMasterOptions("WORK_SCHEDULE")' KeepSelectionWhileSearching="true" Placeholder="-- เลือกหรือพิมพ์ค้นหาเวลาทำงาน --" /></label>
+                                <label class="@RequestedFieldClass("internal.startDate")">วันที่เริ่มงาน<DateOnlyPicker Value="@proposedStartDate" ValueChanged="value => proposedStartDate = value ?? proposedStartDate" AriaLabel="วันที่เริ่มงาน" /></label>
+                                <label class="@RequestedFieldClass("internal.workExperienceType")">ประสบการณ์การทำงาน
                                     <SearchableSelect><select @bind="internalWorkExperienceType">
                                         <option value="">-- เลือก --</option>
                                         <option value="เพิ่งจบการศึกษา">เพิ่งจบการศึกษา</option>
                                         <option value="มีประสบการณ์การทำงาน">มีประสบการณ์การทำงาน</option>
                                     </select></SearchableSelect>
                                 </label>
-                                <label>บริษัทมีที่จอดรถให้
+                                <label class="@RequestedFieldClass("internal.hasCompanyParking")">บริษัทมีที่จอดรถให้
                                     <SearchableSelect><select @bind="internalHasCompanyParking">
                                         <option value="">-- เลือก --</option>
                                         <option value="มี">มี</option>
                                         <option value="ไม่มี">ไม่มี</option>
                                     </select></SearchableSelect>
                                 </label>
-                                <label>สามารถเดินทางไปต่างจังหวัดได้
+                                <label class="@RequestedFieldClass("internal.canTravelUpcountry")">สามารถเดินทางไปต่างจังหวัดได้
                                     <SearchableSelect><select @bind="internalCanTravelUpcountry">
                                         <option value="">-- เลือก --</option>
                                         <option value="True">ได้</option>
                                         <option value="False">ไม่ได้</option>
                                     </select></SearchableSelect>
                                 </label>
-                                <label>สถานะพนักงาน
+                                <label class="@RequestedFieldClass("internal.employeeStatus")">สถานะพนักงาน
                                     <SearchableSelect><select @bind="internalEmployeeStatus">
                                         <option value="พนักงาน">พนักงาน</option>
                                         <option value="ลาออก">ลาออก</option>
                                     </select></SearchableSelect>
                                 </label>
-                                <label class="attendance-exclusion-option">
+                                <label class="@RequestedFieldClass("internal.excludeAttendance") attendance-exclusion-option">
                                     <input type="checkbox" @bind="internalExcludeAttendanceCalculation" />
                                     <span>ไม่ต้องคำนวณการมาทำงาน</span>
                                 </label>
@@ -466,8 +547,8 @@
                             break;
                         case "work":
                             <div class="modal-table-toolbar"><strong>รายการประวัติการทำงาน</strong><button type="button" @onclick="AddEditableWork">+ เพิ่มรายการ</button></div>
-                            <div class="employee-history-scroll">
-                                <table class="editable-modal-table"><thead><tr><th>ระยะเวลา</th><th>BU</th><th>แผนก</th><th>ตำแหน่ง</th><th>Brand</th><th>Comm.Group</th><th></th></tr></thead><tbody>
+                            <div class="employee-history-scroll @RequestedFieldClass("work.history")">
+                                <table class="editable-modal-table mobile-form-table"><thead><tr><th>ระยะเวลา</th><th>BU</th><th>แผนก</th><th>ตำแหน่ง</th><th>Brand</th><th>Comm.Group</th><th></th></tr></thead><tbody>
                                     @foreach (var item in editableWorkHistory)
                                     {
                                         <tr><td><input @bind="item.Period" /></td><td><input @bind="item.BusinessUnit" /></td><td><input @bind="item.Department" /></td><td><input @bind="item.Position" /></td><td><input @bind="item.Brand" /></td><td><input @bind="item.CommGroup" /></td><td><button type="button" class="remove-table-row" @onclick="() => editableWorkHistory.Remove(item)">×</button></td></tr>
@@ -477,15 +558,15 @@
                             break;
                         case "accounting":
                             <div class="employee-edit-grid">
-                                <label>เลขที่บัตรประกันสังคม<input @bind="accountingSocialSecurityNumber" maxlength="50" inputmode="numeric" /></label>
-                                <label>เลขที่บัตรประจำตัวผู้เสียภาษี<input @bind="accountingTaxpayerIdentificationNumber" maxlength="50" inputmode="numeric" /></label>
-                                <label>เลขที่บัญชีรับเงินเดือน<input @bind="accountingSalaryAccountNumber" maxlength="50" inputmode="numeric" /></label>
+                                <label class="@RequestedFieldClass("accounting.socialSecurityNumber")">เลขที่บัตรประกันสังคม<input @bind="accountingSocialSecurityNumber" maxlength="50" inputmode="numeric" /></label>
+                                <label class="@RequestedFieldClass("accounting.taxpayerIdentificationNumber")">เลขที่บัตรประจำตัวผู้เสียภาษี<input @bind="accountingTaxpayerIdentificationNumber" maxlength="50" inputmode="numeric" /></label>
+                                <label class="@RequestedFieldClass("accounting.salaryAccountNumber")">เลขที่บัญชีรับเงินเดือน<input @bind="accountingSalaryAccountNumber" maxlength="50" inputmode="numeric" /></label>
                             </div>
                             break;
                         case "education":
                             <div class="modal-table-toolbar"><strong>รายการประวัติการศึกษา</strong><button type="button" @onclick="AddEditableEducation">+ เพิ่มรายการ</button></div>
-                            <div class="employee-history-scroll">
-                                <table class="editable-modal-table"><thead><tr><th>ระดับ</th><th>สถานศึกษา</th><th>สาขา</th><th>ปีที่จบ</th><th></th></tr></thead><tbody>
+                            <div class="employee-history-scroll @RequestedFieldClass("education.history")">
+                                <table class="editable-modal-table mobile-form-table"><thead><tr><th>ระดับ</th><th>สถานศึกษา</th><th>สาขา</th><th>ปีที่จบ</th><th></th></tr></thead><tbody>
                                     @foreach (var item in editableEducationHistory)
                                     {
                                         <tr><td><input @bind="item.Level" /></td><td><input @bind="item.Institution" /></td><td><input @bind="item.Major" /></td><td><input @bind="item.GraduationYear" /></td><td><button type="button" class="remove-table-row" @onclick="() => editableEducationHistory.Remove(item)">×</button></td></tr>
@@ -495,8 +576,8 @@
                             break;
                         case "training":
                             <div class="modal-table-toolbar"><strong>รายการอบรมและสัมมนา</strong><button type="button" @onclick="AddEditableTraining">+ เพิ่มรายการ</button></div>
-                            <div class="employee-history-scroll">
-                                <table class="editable-modal-table training-modal-table"><thead><tr><th>หลักสูตร</th><th>ช่วงอบรม</th><th>สถานที่</th><th>ค่าใช้จ่าย</th><th>Certificate</th><th>ค่าสอบ</th><th></th></tr></thead><tbody>
+                            <div class="employee-history-scroll @RequestedFieldClass("training.history")">
+                                <table class="editable-modal-table training-modal-table mobile-form-table"><thead><tr><th>หลักสูตร</th><th>ช่วงอบรม</th><th>สถานที่</th><th>ค่าใช้จ่าย</th><th>Certificate</th><th>ค่าสอบ</th><th></th></tr></thead><tbody>
                                     @foreach (var item in editableTrainingHistory)
                                     {
                                         <tr><td><input @bind="item.CourseName" /></td><td><input @bind="item.TrainingPeriod" /></td><td><input @bind="item.Location" /></td><td><input type="number" @bind="item.Expense" /></td><td><input @bind="item.Certificate" /></td><td><input type="number" @bind="item.ExamFee" /></td><td><button type="button" class="remove-table-row" @onclick="() => editableTrainingHistory.Remove(item)">×</button></td></tr>
@@ -511,31 +592,31 @@
                             <div class="employee-edit-grid">
                                 @if (true)
                                 {
-                                    <label>สถานภาพการสมรส<SearchableSelect><select @bind="familyMaritalStatus"><option value="โสด">โสด</option><option value="สมรส">สมรส</option><option value="หย่า">หย่า</option><option value="หม้าย">หม้าย</option></select></SearchableSelect></label>
-                                    <label>ชื่อ-นามสกุลคู่สมรส<input @bind="familySpouseName" /></label>
-                                    <label>เลขบัตรประชาชนคู่สมรส<input @bind="familySpouseNationalId" /></label>
+                                    <label class="@RequestedFieldClass("family.maritalStatus")">สถานภาพการสมรส<SearchableSelect><select @bind="familyMaritalStatus"><option value="โสด">โสด</option><option value="สมรส">สมรส</option><option value="หย่า">หย่า</option><option value="หม้าย">หม้าย</option></select></SearchableSelect></label>
+                                    <label class="@RequestedFieldClass("family.spouseName")">ชื่อ-นามสกุลคู่สมรส<input @bind="familySpouseName" /></label>
+                                    <label class="@RequestedFieldClass("family.spouseNationalId")">เลขบัตรประชาชนคู่สมรส<input @bind="familySpouseNationalId" /></label>
                                 }
                                 @if (true)
                                 {
-                                    <label>เบอร์โทรศัพท์ครอบครัว<input @bind="familyPhone" /></label>
-                                    <label class="wide-field">URL แผนที่อยู่ปัจจุบัน<input type="url" @bind="familyCurrentAddressMapUrl" /></label>
+                                    <label class="@RequestedFieldClass("family.phone")">เบอร์โทรศัพท์ครอบครัว<input @bind="familyPhone" /></label>
+                                    <label class="@RequestedFieldClass("family.currentAddressMapUrl") wide-field">URL แผนที่อยู่ปัจจุบัน<input type="url" @bind="familyCurrentAddressMapUrl" /></label>
                                 }
                             </div>
                             break;
                     }
-                </section>
+                </fieldset>
+                }
                 @if (!IsDirectEdit)
                 {
                 <label class="edit-reason">เหตุผลที่ขอแก้ไข
-                    <textarea rows="3" @bind="editReason" placeholder="ระบุเหตุผลในการขอแก้ไขข้อมูล"></textarea>
+                    <textarea rows="3" @bind="editReason" readonly="@IsEditRequestReadOnly" placeholder="ระบุเหตุผลในการขอแก้ไขข้อมูล"></textarea>
                 </label>
-                <section class="edit-request-attachments">
+                <section class="edit-request-attachments @RequestedFieldClass("documents.add")">
                     <div class="edit-request-attachment-heading">
                         <div><strong>เอกสารแนบ</strong><small>PDF, JPG, PNG หรือ WEBP · สูงสุด 5 ไฟล์ · ไฟล์ละไม่เกิน 3 MB</small></div>
-                        <label class="edit-request-file-button">+ เลือกไฟล์
-                            <InputFile @key="editAttachmentInputVersion" OnChange="SelectEditRequestAttachments"
-                                       multiple accept=".pdf,.jpg,.jpeg,.png,.webp" />
-                        </label>
+                        <InputFile class="file-picker-input compact-file-picker" aria-label="เอกสารแนบคำขอแก้ไขข้อมูล"
+                                   @key="editAttachmentInputVersion" OnChange="SelectEditRequestAttachments"
+                                   multiple accept=".pdf,.jpg,.jpeg,.png,.webp" disabled="@IsEditRequestReadOnly" />
                     </div>
                     @if (editingRequest is not null && ExistingAttachments.Count > 0)
                     {
@@ -543,8 +624,12 @@
                             @foreach (var attachment in ExistingAttachments)
                             {
                                 <div>
-                                    <a href="@($"/api/employee-edit-requests/{editingRequest.Id}/attachments/{attachment.Id}")"
-                                       target="_blank" title="@attachment.FileName">@attachment.FileName</a>
+                                    <button type="button" class="edit-request-attachment-download"
+                                            title="@attachment.FileName"
+                                            disabled="@(downloadingExistingAttachmentId.HasValue)"
+                                            @onclick="() => DownloadExistingAttachment(editingRequest.Id, attachment)">
+                                        @(downloadingExistingAttachmentId == attachment.Id ? "กำลังดาวน์โหลด..." : attachment.FileName)
+                                    </button>
                                     <small>@FormatFileSize(attachment.FileSizeBytes)</small>
                                     @if (!IsEditRequestReadOnly)
                                     {
@@ -576,21 +661,11 @@
                 @if (!IsEditRequestReadOnly)
                 {
                     <button class="submit-edit-button" type="button" disabled="@isSubmittingEdit" @onclick="SubmitEditor">
-                        @(isSubmittingEdit ? "กำลังบันทึก..." : IsDirectEdit ? "บันทึกข้อมูล" : editingRequest is null ? "ส่งคำขอแก้ไข" : "บันทึกการแก้ไข")
+                        @(isSubmittingEdit ? "กำลังบันทึก..." : IsDirectEdit ? "บันทึกข้อมูล" : editingRequest is null ? "ส่งคำขอแก้ไข" : "บันทึกคำขอเดิม")
                     </button>
                 }
             </footer>
         </section>
-    </div>
-}
-
-@if (isLoading)
-{
-    <div class="loading-overlay" role="status" aria-live="polite">
-        <div class="loading-dialog">
-            <span class="loading-dialog-title">Loading...</span>
-            <p class="loading-dialog-message">กำลังโหลดข้อมูลพนักงาน...</p>
-        </div>
     </div>
 }
 
@@ -602,9 +677,32 @@
     public long? EditRequestId { get; set; }
 
     [Parameter] public int Id { get; set; }
+    [Parameter] public EmployeeEditRequestDto? InlineRequest { get; set; }
+    [Parameter] public CurrentMicrosoftUserDto? InlineUser { get; set; }
+    [Parameter] public EventCallback OnInlineClose { get; set; }
+    [Parameter] public EventCallback<EmployeeEditRequestDto> OnInlineSaved { get; set; }
+
+    private IEnumerable<string> EditorTabs => editingRequest is null
+        ? [editActiveTab]
+        : editingRequest.Changes.Select(change => RequestTab(change.FieldKey)).DefaultIfEmpty("personal").Distinct();
+
+    private string EditorHint => editingRequest switch
+    {
+        null when IsDirectEdit => $"บันทึก{TabLabel(editActiveTab)}ได้โดยตรงตามสิทธิ์ที่ได้รับ",
+        null => $"คำขอนี้มีเฉพาะ {TabLabel(editActiveTab)} และข้อมูลหลักจะเปลี่ยนหลังได้รับอนุมัติ",
+        _ when IsEditRequestReadOnly => "กรอบสีส้มแสดงฟิลด์ที่ระบุไว้ในคำขอนี้",
+        _ => $"กรอบสีส้มแสดงฟิลด์ที่ระบุไว้ในคำขอนี้ เมื่อบันทึก ระบบจะอัปเดตคำขอ {editingRequest.RequestNo}"
+    };
 
     private bool isLoading = true;
-    private bool isPreparingEditor;
+    private ElementReference profilePhotoDialog;
+
+    private async Task OpenProfilePhotoPreview()
+    {
+        await using var preview = await JS.InvokeAsync<IJSObjectReference>("import", "./js/employee-photo-preview.js");
+        await preview.InvokeVoidAsync("showPhotoPreview", profilePhotoDialog);
+    }
+
     private bool isEditRequestOpen;
     private bool isSubmittingEdit;
     private Employee? employee;
@@ -622,6 +720,7 @@
     private string proposedNickname = string.Empty;
     private string proposedLotusNotesEmail = string.Empty;
     private string proposedEmail = string.Empty;
+    private string proposedEmail2 = string.Empty;
     private string proposedPersonalMobile = string.Empty;
     private string proposedHomePhone = string.Empty;
     private string personalMacAddress = string.Empty;
@@ -646,6 +745,8 @@
     private string personalIdCardPostalCode = string.Empty;
     private string personalHouseRegistrationAddress = string.Empty;
     private bool personalHouseRegistrationSameAsCurrent;
+    private bool personalHouseRegistrationSameAsIdCard;
+    private bool IsHouseRegistrationLinked => personalHouseRegistrationSameAsCurrent || personalHouseRegistrationSameAsIdCard;
     private string personalHouseRegistrationProvince = string.Empty;
     private string personalHouseRegistrationDistrict = string.Empty;
     private string personalHouseRegistrationSubdistrict = string.Empty;
@@ -653,6 +754,10 @@
     private string personalEmergencyContactName = string.Empty;
     private string personalEmergencyContactPhone = string.Empty;
     private string personalEmergencyContactAddress = string.Empty;
+    private string personalEmergencyContactProvince = string.Empty;
+    private string personalEmergencyContactDistrict = string.Empty;
+    private string personalEmergencyContactSubdistrict = string.Empty;
+    private string personalEmergencyContactPostalCode = string.Empty;
     private string internalCompany = string.Empty;
     private string internalBusinessUnit = string.Empty;
     private string internalDivision = string.Empty;
@@ -664,16 +769,17 @@
     private string internalSupervisorEmployeeId = string.Empty;
     private string internalLeaveApproverName = string.Empty;
     private string internalLeaveApproverEmployeeId = string.Empty;
+    private List<EmployeeReportingTo> editableReportingTo = [];
     private string internalFunctionalSupervisorName = string.Empty;
     private string internalBuddyName = string.Empty;
     private string internalEmploymentType = string.Empty;
     private string internalWorkSchedule = string.Empty;
-    private string internalWorkLocation = string.Empty;
     private string internalExtension = string.Empty;
     private string internalDirectPhone = string.Empty;
     private string internalCompanyMobile = string.Empty;
     private string internalBranchCode = string.Empty;
     private string internalBranchName = string.Empty;
+    private string internalResidenceProvince = string.Empty;
     private List<string> internalResponsibilityProvinces = [];
     private string internalChecklistType = string.Empty;
     private string internalProductsResponsible = string.Empty;
@@ -715,7 +821,8 @@
     private readonly HashSet<long> removedEditRequestAttachmentIds = [];
     private long? openedEditRequestId;
     private int editAttachmentInputVersion;
-    private List<MasterDataItemDto> masterItems = [];
+    private long? downloadingExistingAttachmentId;
+    private readonly Dictionary<long, MasterDataItemDto> masterItems = [];
 
     private static readonly (string Key, string Label)[] Tabs =
     [
@@ -749,7 +856,14 @@
 
     protected override async Task OnParametersSetAsync()
     {
+        if (InlineRequest is { } inline)
+        {
+            if (openedEditRequestId != inline.Id)
+                await OpenInlineRequest(inline);
+            return;
+        }
         isLoading = true;
+        using var loading = LoadingState.BeginRequest();
         employee = null;
         currentUser = null;
         allowedActions = new(StringComparer.OrdinalIgnoreCase);
@@ -782,47 +896,65 @@
         finally
         {
             isLoading = false;
+            StateHasChanged();
         }
     }
 
-    private void BackToList() => Navigation.NavigateTo(SourcePage?.ToLowerInvariant() switch
+    private async Task OpenInlineRequest(EmployeeEditRequestDto inline)
     {
-        "resigned" => "/employees/resigned",
-        "my-edit-requests" => "/employees/my-edit-requests",
-        _ => "/"
+        isLoading = true;
+        using var loading = LoadingState.BeginRequest();
+        actionMessage = null;
+        currentUser = InlineUser;
+        try
+        {
+            var requestTask = Http.GetFromJsonAsync<EmployeeEditRequestDto>($"api/employee-edit-requests/{inline.Id}");
+            var employeeTask = Http.GetFromJsonAsync<List<Employee>>(
+                $"api/employees/lookup?search={Uri.EscapeDataString(inline.EmployeeId)}");
+            var permissionsTask = Http.GetFromJsonAsync<CurrentPageActionPermissionsDto>(
+                $"api/page-permissions/current-actions?employeeId={Uri.EscapeDataString(currentUser?.EmployeeId ?? string.Empty)}&pageKey=EMPLOYEES");
+            await Task.WhenAll(requestTask, employeeTask, permissionsTask);
+
+            var match = employeeTask.Result?.FirstOrDefault(item =>
+                string.Equals(item.EmployeeCode, inline.EmployeeId, StringComparison.OrdinalIgnoreCase));
+            if (match is null)
+            {
+                actionMessage = "ไม่พบข้อมูลพนักงานของคำขอนี้";
+                return;
+            }
+
+            allowedActions = permissionsTask.Result?.AllowedActions.ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
+            employee = await Http.GetFromJsonAsync<Employee>($"api/employees/{match.Id}");
+            await OpenExistingEditRequest(inline.Id, requestTask.Result);
+        }
+        catch (Exception exception)
+        {
+            actionMessage = $"เปิดคำขอไม่สำเร็จ: {exception.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void BackToList() => Navigation.NavigateToApp(SourcePage?.ToLowerInvariant() switch
+    {
+        "resigned" => "employees/resigned",
+        "my-edit-requests" => "employees/my-edit-requests",
+        _ => string.Empty
     });
 
-    private async Task OpenEditor()
+    private void OpenEditor()
     {
-        if (employee is null || isPreparingEditor)
+        if (employee is null)
             return;
 
         if (!CanRequestEdit(activeTab) && !CanDirectEdit(activeTab))
             return;
 
-        isPreparingEditor = true;
-        actionMessage = null;
-        try
-        {
-            PrepareEditorForActiveTab();
-            isEditRequestOpen = true;
-            await InvokeAsync(StateHasChanged);
-
-            if ((activeTab is "personal" or "internal") && masterItems.Count == 0)
-            {
-                var backgroundHttp = HttpClientFactory.CreateClient("HrApiBackground");
-                masterItems = await backgroundHttp.GetFromJsonAsync<List<MasterDataItemDto>>(
-                    "api/system-master-data/items/all") ?? [];
-            }
-        }
-        catch (Exception exception)
-        {
-            actionMessage = $"ไม่สามารถเตรียมข้อมูลสำหรับแก้ไขได้: {exception.Message}";
-        }
-        finally
-        {
-            isPreparingEditor = false;
-        }
+        PrepareEditorForActiveTab();
+        isEditRequestOpen = true;
     }
 
     private void PrepareEditorForActiveTab()
@@ -838,7 +970,13 @@
         editError = null;
         actionMessage = null;
 
-        switch (activeTab)
+        PrepareEditorFields(activeTab);
+    }
+
+    private void PrepareEditorFields(string tab)
+    {
+        if (employee is null) return;
+        switch (tab)
         {
             case "personal":
                 PreparePersonalEditor();
@@ -860,6 +998,13 @@
                 accountingTaxpayerIdentificationNumber = employee.TaxpayerIdentificationNumber;
                 accountingSalaryAccountNumber = employee.SalaryAccountNumber;
                 break;
+            case "family":
+                familyMaritalStatus = employee.MaritalStatus;
+                familySpouseName = employee.SpouseName;
+                familySpouseNationalId = employee.SpouseNationalId;
+                familyPhone = employee.FamilyPhone;
+                familyCurrentAddressMapUrl = employee.CurrentAddressMapUrl;
+                break;
         }
     }
 
@@ -870,7 +1015,7 @@
         proposedTitle = employee.Title;
         proposedFirstName = employee.FirstName;
         proposedLastName = employee.LastName;
-        proposedThaiFullName = employee.ThaiFullName;
+        proposedThaiFullName = ThaiNameInput.Display(employee.ThaiFullName, employee.FirstName, employee.LastName);
         proposedEnglishFullName = employee.EnglishFullName;
         proposedNickname = employee.Nickname;
         proposedPersonalMobile = employee.PersonalMobile;
@@ -895,6 +1040,7 @@
         personalIdCardPostalCode = employee.IdCardPostalCode;
         personalHouseRegistrationAddress = employee.HouseRegistrationAddress;
         personalHouseRegistrationSameAsCurrent = employee.HouseRegistrationSameAsCurrent;
+        personalHouseRegistrationSameAsIdCard = employee.HouseRegistrationSameAsIdCard;
         personalHouseRegistrationProvince = employee.HouseRegistrationProvince;
         personalHouseRegistrationDistrict = employee.HouseRegistrationDistrict;
         personalHouseRegistrationSubdistrict = employee.HouseRegistrationSubdistrict;
@@ -902,6 +1048,10 @@
         personalEmergencyContactName = employee.EmergencyContactName;
         personalEmergencyContactPhone = employee.EmergencyContactPhone;
         personalEmergencyContactAddress = employee.EmergencyContactAddress;
+        personalEmergencyContactProvince = employee.EmergencyContactProvince;
+        personalEmergencyContactDistrict = employee.EmergencyContactDistrict;
+        personalEmergencyContactSubdistrict = employee.EmergencyContactSubdistrict;
+        personalEmergencyContactPostalCode = employee.EmergencyContactPostalCode;
     }
 
     private void PrepareInternalEditor()
@@ -910,6 +1060,7 @@
 
         proposedLotusNotesEmail = employee.LotusNotesEmail;
         proposedEmail = employee.Email;
+        proposedEmail2 = employee.Email2;
         proposedStartDate = employee.StartDate;
         internalCompany = employee.Company;
         internalBusinessUnit = employee.BusinessUnit;
@@ -919,12 +1070,22 @@
         internalSupervisorEmployeeId = employee.SupervisorEmployeeId;
         internalLeaveApproverName = employee.LeaveApproverName;
         internalLeaveApproverEmployeeId = employee.LeaveApproverEmployeeId;
+        editableReportingTo = employee.ReportingToAssignments.Select(item => new EmployeeReportingTo
+        {
+            ReportingTypeId = item.ReportingTypeId,
+            ReportingTypeCode = item.ReportingTypeCode,
+            ReportingTypeName = item.ReportingTypeName,
+            ApproverEmployeeCode = item.ApproverEmployeeCode,
+            ApproverName = item.ApproverName
+        }).ToList();
         internalBuddyName = employee.BuddyName;
         internalWorkSchedule = employee.WorkSchedule;
         internalExtension = employee.InternalExtension;
         internalDirectPhone = employee.DirectPhone;
         internalCompanyMobile = employee.CompanyMobile;
         internalBranchName = employee.BranchName;
+        internalResidenceProvince = employee.ResidenceProvince;
+        internalEmploymentType = employee.EmploymentType;
         internalResponsibilityProvinces = employee.ResponsibilityProvinces.Count > 0
             ? [.. employee.ResponsibilityProvinces]
             : SplitProvinceValues(employee.ResponsibilityProvince);
@@ -937,19 +1098,24 @@
         internalExcludeAttendanceCalculation = employee.ExcludeAttendanceCalculation;
     }
 
-    private void CloseEditRequest()
+    private async Task CloseEditRequest()
     {
         if (!isSubmittingEdit)
         {
             isEditRequestOpen = false;
+            if (InlineRequest is not null)
+            {
+                await OnInlineClose.InvokeAsync();
+                return;
+            }
             if (editingRequest is not null && string.Equals(SourcePage, "my-edit-requests", StringComparison.OrdinalIgnoreCase))
-                Navigation.NavigateTo($"/employees/my-edit-requests?requestId={editingRequest.Id}");
+                Navigation.NavigateToApp($"employees/my-edit-requests?requestId={editingRequest.Id}");
         }
     }
 
-    private async Task OpenExistingEditRequest(long requestId)
+    private async Task OpenExistingEditRequest(long requestId, EmployeeEditRequestDto? loadedRequest = null)
     {
-        var request = await Http.GetFromJsonAsync<EmployeeEditRequestDto>($"api/employee-edit-requests/{requestId}");
+        var request = loadedRequest ?? await Http.GetFromJsonAsync<EmployeeEditRequestDto>($"api/employee-edit-requests/{requestId}");
         if (request is null || employee is null ||
             !string.Equals(request.EmployeeId, employee.EmployeeCode, StringComparison.OrdinalIgnoreCase))
         {
@@ -957,21 +1123,34 @@
             return;
         }
 
-        activeTab = RequestTab(request.Changes.FirstOrDefault()?.FieldKey);
-        await OpenEditor();
-        if (!isEditRequestOpen)
+        var tabs = request.Changes.Select(change => RequestTab(change.FieldKey)).DefaultIfEmpty("personal").Distinct().ToArray();
+        var visibleTabs = VisibleTabs.Select(tab => tab.Key).ToHashSet();
+        if (tabs.Any(tab => !CanRequestEdit(tab) && !CanDirectEdit(tab) &&
+                            (request.Status == "PENDING" || !visibleTabs.Contains(tab))))
         {
             actionMessage = "คุณไม่มีสิทธิ์เปิดแบบฟอร์มคำขอนี้";
             return;
         }
 
+        activeTab = tabs[0];
+        PrepareEditorForActiveTab();
+        foreach (var tab in tabs.Skip(1)) PrepareEditorFields(tab);
         editingRequest = request;
         openedEditRequestId = requestId;
         editReason = request.RequestReason;
         removedEditRequestAttachmentIds.Clear();
         foreach (var change in request.Changes)
             ApplyExistingChange(change);
+        if (tabs.Contains("personal")) SyncMatchingPersonalAddresses();
+        if (!request.Changes.Any(change => change.FieldKey == "thaiFullName") &&
+            request.Changes.Any(change => change.FieldKey is "firstName" or "lastName"))
+            proposedThaiFullName = ThaiNameInput.Display(null, proposedFirstName, proposedLastName);
+
+        isEditRequestOpen = true;
     }
+
+    private string? RequestedFieldClass(params string[] keys) => editingRequest?.Changes.Any(change =>
+        keys.Contains(change.FieldKey, StringComparer.OrdinalIgnoreCase)) == true ? "requested-field" : null;
 
     private static string RequestTab(string? fieldKey)
     {
@@ -991,6 +1170,18 @@
     private void ApplyExistingChange(EmployeeFieldChangeDto change)
     {
         var value = change.NewValue ?? string.Empty;
+        const string reportingToPrefix = "internal.reportingTo.";
+        if (change.FieldKey.StartsWith(reportingToPrefix, StringComparison.Ordinal) &&
+            long.TryParse(change.FieldKey.AsSpan(reportingToPrefix.Length), out var reportingTypeId))
+        {
+            var assignment = editableReportingTo.FirstOrDefault(item => item.ReportingTypeId == reportingTypeId);
+            if (assignment is not null && assignment.ApproverEmployeeCode != value)
+            {
+                assignment.ApproverEmployeeCode = value;
+                assignment.ApproverName = string.Empty;
+            }
+            return;
+        }
         switch (change.FieldKey)
         {
             case "profileImage": proposedProfileImageDataUrl = value; break;
@@ -1004,6 +1195,7 @@
             case "homePhone": proposedHomePhone = value; break;
             case "lotusNotesEmail": proposedLotusNotesEmail = value; break;
             case "email": proposedEmail = value; break;
+            case "internal.email2": proposedEmail2 = value; break;
             case "personal.nationalId": personalNationalId = value; break;
             case "personal.birthDate": personalBirthDate = ParseDate(value); break;
             case "personal.gender": personalGender = value; break;
@@ -1022,6 +1214,7 @@
             case "personal.idCardPostalCode": personalIdCardPostalCode = value; break;
             case "personal.houseRegistrationAddress": personalHouseRegistrationAddress = value; break;
             case "personal.houseRegistrationSameAsCurrent": personalHouseRegistrationSameAsCurrent = ParseBool(value); break;
+            case "personal.houseRegistrationSameAsIdCard": personalHouseRegistrationSameAsIdCard = ParseBool(value); break;
             case "personal.houseRegistrationProvince": personalHouseRegistrationProvince = value; break;
             case "personal.houseRegistrationDistrict": personalHouseRegistrationDistrict = value; break;
             case "personal.houseRegistrationSubdistrict": personalHouseRegistrationSubdistrict = value; break;
@@ -1029,6 +1222,10 @@
             case "personal.emergencyContactName": personalEmergencyContactName = value; break;
             case "personal.emergencyContactPhone": personalEmergencyContactPhone = value; break;
             case "personal.emergencyContactAddress": personalEmergencyContactAddress = value; break;
+            case "personal.emergencyContactProvince": personalEmergencyContactProvince = value; break;
+            case "personal.emergencyContactDistrict": personalEmergencyContactDistrict = value; break;
+            case "personal.emergencyContactSubdistrict": personalEmergencyContactSubdistrict = value; break;
+            case "personal.emergencyContactPostalCode": personalEmergencyContactPostalCode = value; break;
             case "internal.company": internalCompany = value; break;
             case "internal.businessUnit": internalBusinessUnit = value; break;
             case "internal.division": internalDivision = value; break;
@@ -1044,7 +1241,6 @@
             case "internal.buddy": internalBuddyName = value; break;
             case "internal.employmentType": internalEmploymentType = value; break;
             case "internal.workSchedule": internalWorkSchedule = value; break;
-            case "internal.workLocation": internalWorkLocation = value; break;
             case "internal.extension": internalExtension = value; break;
             case "internal.directPhone": internalDirectPhone = value; break;
             case "internal.companyMobile": internalCompanyMobile = value; break;
@@ -1052,6 +1248,7 @@
             case "internal.branchCode": internalBranchCode = value; break;
             case "internal.branchName": internalBranchName = value; break;
             case "internal.responsibilityProvince": internalResponsibilityProvinces = SplitProvinceValues(value); break;
+            case "internal.residenceProvince": internalResidenceProvince = value; break;
             case "internal.checklistType": internalChecklistType = value; break;
             case "internal.productsResponsible": internalProductsResponsible = value; break;
             case "internal.startDate": proposedStartDate = ParseDate(value) ?? proposedStartDate; break;
@@ -1059,6 +1256,7 @@
             case "internal.providentFundStartDate": internalProvidentFundStartDate = ParseDate(value); break;
             case "internal.workExperienceType": internalWorkExperienceType = value; break;
             case "internal.hasCompanyParking": internalHasCompanyParking = ParkingEditValue(ParseOptionalBoolean(value)); break;
+            case "internal.canTravelUpcountry": internalCanTravelUpcountry = BooleanEditValue(ParseOptionalBoolean(value)); break;
             case "internal.employeeStatus": internalEmployeeStatus = value; break;
             case "internal.excludeAttendance": internalExcludeAttendanceCalculation = ParseBool(value); break;
             case "accounting.socialSecurityNumber": accountingSocialSecurityNumber = value; break;
@@ -1086,7 +1284,46 @@
 
     private IReadOnlyList<EmployeeEditRequestAttachmentDto> ExistingAttachments =>
         editingRequest?.Attachments.Where(item => !removedEditRequestAttachmentIds.Contains(item.Id)).ToList() ?? [];
-    private bool IsEditRequestReadOnly => editingRequest is not null && editingRequest.Status != "PENDING";
+    private bool IsEditRequestReadOnly => editingRequest is not null &&
+        (editingRequest.Status != "PENDING" ||
+         !string.Equals(editingRequest.RequestedBy, currentUser?.EmployeeId, StringComparison.OrdinalIgnoreCase));
+
+    private async Task DownloadExistingAttachment(
+        long requestId,
+        EmployeeEditRequestAttachmentDto attachment)
+    {
+        if (downloadingExistingAttachmentId.HasValue) return;
+        downloadingExistingAttachmentId = attachment.Id;
+        actionMessage = null;
+        try
+        {
+            var response = await Http.GetAsync(
+                $"api/employee-edit-requests/{requestId}/attachments/{attachment.Id}");
+            if (!response.IsSuccessStatusCode)
+            {
+                var details = (await response.Content.ReadAsStringAsync()).Trim().Trim('"');
+                actionMessage = string.IsNullOrWhiteSpace(details)
+                    ? $"ดาวน์โหลดไฟล์ไม่สำเร็จ (HTTP {(int)response.StatusCode})"
+                    : details;
+                return;
+            }
+
+            await JS.InvokeVoidAsync(
+                "hrDownload.downloadBytes",
+                attachment.FileName,
+                attachment.ContentType,
+                await response.Content.ReadAsByteArrayAsync());
+        }
+        catch (Exception exception)
+        {
+            actionMessage = $"ดาวน์โหลดไฟล์ไม่สำเร็จ: {exception.Message}";
+        }
+        finally
+        {
+            downloadingExistingAttachmentId = null;
+        }
+    }
+
     private void RemoveExistingAttachment(long id) => removedEditRequestAttachmentIds.Add(id);
 
     private async Task SaveDirectChanges()
@@ -1106,10 +1343,15 @@
                 employee.EmergencyContactName = personalEmergencyContactName.Trim();
                 employee.EmergencyContactPhone = personalEmergencyContactPhone.Trim();
                 employee.EmergencyContactAddress = personalEmergencyContactAddress.Trim();
+                employee.EmergencyContactProvince = personalEmergencyContactProvince.Trim();
+                employee.EmergencyContactDistrict = personalEmergencyContactDistrict.Trim();
+                employee.EmergencyContactSubdistrict = personalEmergencyContactSubdistrict.Trim();
+                employee.EmergencyContactPostalCode = personalEmergencyContactPostalCode.Trim();
                 break;
             case "internal":
                 employee.LotusNotesEmail = proposedLotusNotesEmail.Trim();
                 employee.Email = proposedEmail.Trim();
+                employee.Email2 = proposedEmail2.Trim();
                 employee.Company = internalCompany.Trim();
                 employee.BusinessUnit = internalBusinessUnit.Trim();
                 employee.Department = internalDepartment.Trim();
@@ -1118,12 +1360,15 @@
                 employee.SupervisorEmployeeId = internalSupervisorEmployeeId.Trim();
                 employee.LeaveApproverName = internalLeaveApproverName.Trim();
                 employee.LeaveApproverEmployeeId = internalLeaveApproverEmployeeId.Trim();
+                employee.ReportingToAssignments = editableReportingTo;
                 employee.BuddyName = internalBuddyName.Trim();
                 employee.WorkSchedule = internalWorkSchedule.Trim();
                 employee.InternalExtension = internalExtension.Trim();
                 employee.DirectPhone = internalDirectPhone.Trim();
                 employee.CompanyMobile = internalCompanyMobile.Trim();
                 employee.BranchName = internalBranchName.Trim();
+                employee.ResidenceProvince = internalResidenceProvince.Trim();
+                employee.EmploymentType = internalEmploymentType.Trim();
                 employee.ResponsibilityProvinces = [.. internalResponsibilityProvinces];
                 employee.ResponsibilityProvince = JoinProvinceValues(internalResponsibilityProvinces);
                 employee.ChecklistType = internalChecklistType.Trim();
@@ -1185,15 +1430,35 @@
             return;
 
         editError = null;
+        var thaiNameChanged = EditorTabs.Contains("personal") &&
+            !string.Equals(ThaiNameInput.Normalize(proposedThaiFullName),
+                ThaiNameInput.Display(employee.ThaiFullName, employee.FirstName, employee.LastName),
+                StringComparison.Ordinal);
+        if (thaiNameChanged)
+        {
+            if (!ThaiNameInput.TrySplit(proposedThaiFullName, out var firstName, out var lastName))
+            {
+                editError = "กรุณากรอกชื่อและนามสกุลภาษาไทย โดยเว้นวรรคระหว่างชื่อกับนามสกุล";
+                return;
+            }
+            proposedThaiFullName = ThaiNameInput.Normalize(proposedThaiFullName);
+            proposedFirstName = firstName;
+            proposedLastName = lastName;
+        }
         var changes = new List<EmployeeFieldChangeDto>();
-        switch (editActiveTab)
+        foreach (var tab in EditorTabs)
+        {
+        switch (tab)
         {
             case "personal":
                 AddChange(changes, "profileImage", "รูปโปรไฟล์", employee.ProfileImageDataUrl, proposedProfileImageDataUrl);
                 AddChange(changes, "title", "คำนำหน้าชื่อ", employee.Title, proposedTitle);
-                AddChange(changes, "firstName", "ชื่อ", employee.FirstName, proposedFirstName);
-                AddChange(changes, "lastName", "นามสกุล", employee.LastName, proposedLastName);
-                AddChange(changes, "thaiFullName", "ชื่อ-นามสกุล (ไทย)", employee.ThaiFullName, proposedThaiFullName);
+                if (thaiNameChanged)
+                {
+                    AddChange(changes, "firstName", "ชื่อ", employee.FirstName, proposedFirstName);
+                    AddChange(changes, "lastName", "นามสกุล", employee.LastName, proposedLastName);
+                    AddChange(changes, "thaiFullName", "ชื่อ-นามสกุล (ไทย)", employee.ThaiFullName, proposedThaiFullName);
+                }
                 AddChange(changes, "englishFullName", "ชื่อ-นามสกุล (อังกฤษ)", employee.EnglishFullName, proposedEnglishFullName);
                 AddChange(changes, "personal.nationalId", "เลขบัตรประชาชน", employee.NationalId, personalNationalId);
                 AddChange(changes, "personal.birthDate", "วันเกิด", DateText(employee.BirthDate), DateText(personalBirthDate));
@@ -1202,7 +1467,8 @@
                 AddChange(changes, "personal.bloodType", "หมู่เลือด", employee.BloodType, personalBloodType);
                 AddChange(changes, "personal.idCardSameAsCurrent", "ที่อยู่ตามบัตรเหมือนที่อยู่ปัจจุบัน", employee.IdCardSameAsCurrent.ToString(), personalIdCardSameAsCurrent.ToString());
                 AddChange(changes, "personal.houseRegistrationSameAsCurrent", "ทะเบียนบ้านเหมือนที่อยู่ปัจจุบัน", employee.HouseRegistrationSameAsCurrent.ToString(), personalHouseRegistrationSameAsCurrent.ToString());
-                AddChange(changes, "personal.residenceProvince", "จังหวัด", employee.ResidenceProvince, personalResidenceProvince);
+                AddChange(changes, "personal.houseRegistrationSameAsIdCard", "ทะเบียนบ้านเหมือนที่อยู่ตามบัตรประชาชน", employee.HouseRegistrationSameAsIdCard.ToString(), personalHouseRegistrationSameAsIdCard.ToString());
+                AddChange(changes, "personal.residenceProvince", "Province of Residence (จังหวัดที่อาศัยอยู่)", employee.ResidenceProvince, personalResidenceProvince);
                 AddChange(changes, "personal.residenceDistrict", "อำเภอ / เขต", employee.ResidenceDistrict, personalResidenceDistrict);
                 AddChange(changes, "personal.residenceSubdistrict", "ตำบล / แขวง", employee.ResidenceSubdistrict, personalResidenceSubdistrict);
                 AddChange(changes, "personal.residencePostalCode", "รหัสไปรษณีย์", employee.ResidencePostalCode, personalResidencePostalCode);
@@ -1224,10 +1490,15 @@
                 AddChange(changes, "personal.emergencyContactName", "บุคคลติดต่อกรณีฉุกเฉิน", employee.EmergencyContactName, personalEmergencyContactName);
                 AddChange(changes, "personal.emergencyContactPhone", "เบอร์ติดต่อฉุกเฉิน", employee.EmergencyContactPhone, personalEmergencyContactPhone);
                 AddChange(changes, "personal.emergencyContactAddress", "ที่อยู่ผู้ติดต่อฉุกเฉิน", employee.EmergencyContactAddress, personalEmergencyContactAddress);
+                AddChange(changes, "personal.emergencyContactProvince", "จังหวัดของผู้ติดต่อฉุกเฉิน", employee.EmergencyContactProvince, personalEmergencyContactProvince);
+                AddChange(changes, "personal.emergencyContactDistrict", "อำเภอ / เขตของผู้ติดต่อฉุกเฉิน", employee.EmergencyContactDistrict, personalEmergencyContactDistrict);
+                AddChange(changes, "personal.emergencyContactSubdistrict", "ตำบล / แขวงของผู้ติดต่อฉุกเฉิน", employee.EmergencyContactSubdistrict, personalEmergencyContactSubdistrict);
+                AddChange(changes, "personal.emergencyContactPostalCode", "รหัสไปรษณีย์ของผู้ติดต่อฉุกเฉิน", employee.EmergencyContactPostalCode, personalEmergencyContactPostalCode);
                 break;
             case "internal":
                 AddChange(changes, "lotusNotesEmail", "Email for Lotus Notes", employee.LotusNotesEmail, proposedLotusNotesEmail);
                 AddChange(changes, "email", "Email", employee.Email, proposedEmail);
+                AddChange(changes, "internal.email2", "Email", employee.Email2, proposedEmail2);
                 AddChange(changes, "internal.company", "บริษัท", employee.Company, internalCompany);
                 AddChange(changes, "internal.businessUnit", "Business Unit", employee.BusinessUnit, internalBusinessUnit);
                 AddChange(changes, "internal.department", "แผนก", employee.Department, internalDepartment);
@@ -1236,20 +1507,32 @@
                 AddChange(changes, "internal.supervisorEmployeeId", "รหัสหัวหน้างาน", employee.SupervisorEmployeeId, internalSupervisorEmployeeId);
                 AddChange(changes, "internal.leaveApprover", "Reporting To (Leave Approve)", employee.LeaveApproverName, internalLeaveApproverName);
                 AddChange(changes, "internal.leaveApproverEmployeeId", "รหัสผู้อนุมัติลา", employee.LeaveApproverEmployeeId, internalLeaveApproverEmployeeId);
+                foreach (var assignment in editableReportingTo.Where(item => item.ReportingTypeCode != "LEAVE_APPROVE"))
+                {
+                    var original = employee.ReportingToAssignments.FirstOrDefault(item => item.ReportingTypeId == assignment.ReportingTypeId);
+                    AddChange(changes, $"internal.reportingTo.{assignment.ReportingTypeId}", assignment.ReportingTypeName,
+                        original?.ApproverEmployeeCode ?? string.Empty, assignment.ApproverEmployeeCode);
+                }
                 AddChange(changes, "internal.buddy", "Buddy", employee.BuddyName, internalBuddyName);
-                AddChange(changes, "internal.workSchedule", "ประเภทพนักงานและเวลาทำงาน", employee.WorkSchedule, internalWorkSchedule);
+                AddChange(changes, "internal.workSchedule", "เวลาทำงานในโปรแกรมดึงเวลาทำงาน", employee.WorkSchedule, internalWorkSchedule);
                 AddChange(changes, "internal.extension", "Ext. ภายใน", employee.InternalExtension, internalExtension);
                 AddChange(changes, "internal.directPhone", "เบอร์โทรสายตรง", employee.DirectPhone, internalDirectPhone);
                 AddChange(changes, "internal.companyMobile", "เบอร์มือถือบริษัท", employee.CompanyMobile, internalCompanyMobile);
                 AddChange(changes, "internal.branchName", "ชื่อสาขา", employee.BranchName, internalBranchName);
-                AddChange(changes, "internal.responsibilityProvince", "Province of Responsibility (จังหวัดที่ให้ดูแล)", employee.ResponsibilityProvince, JoinProvinceValues(internalResponsibilityProvinces));
+                AddChange(changes, "internal.residenceProvince", "Province of Residence (จังหวัดที่อาศัยอยู่)", employee.ResidenceProvince, internalResidenceProvince);
+                var originalResponsibilityProvinces = employee.ResponsibilityProvinces.Count > 0
+                    ? employee.ResponsibilityProvinces
+                    : SplitProvinceValues(employee.ResponsibilityProvince);
+                AddChange(changes, "internal.responsibilityProvince", "Province of Responsibility (จังหวัดที่ให้ดูแล)",
+                    JoinProvinceValues(originalResponsibilityProvinces), JoinProvinceValues(internalResponsibilityProvinces));
                 AddChange(changes, "internal.checklistType", "ประเภท Checklist", employee.ChecklistType, internalChecklistType);
                 AddChange(changes, "internal.productsResponsible", "สินค้าที่ให้ขาย", employee.ProductsResponsible, internalProductsResponsible);
+                AddChange(changes, "internal.employmentType", "ประเภทพนักงาน", employee.EmploymentType, internalEmploymentType);
                 AddChange(changes, "internal.startDate", "วันที่เริ่มงาน", DateText(employee.StartDate), DateText(proposedStartDate));
                 AddChange(changes, "internal.workExperienceType", "ประสบการณ์การทำงาน", employee.WorkExperienceType, internalWorkExperienceType);
                 AddChange(changes, "internal.hasCompanyParking", "บริษัทมีที่จอดรถให้", BooleanText(employee.HasCompanyParking), BooleanText(ParseOptionalBoolean(internalHasCompanyParking)));
                 AddChange(changes, "internal.canTravelUpcountry", "สามารถเดินทางไปต่างจังหวัดได้", BooleanText(employee.CanTravelUpcountry), BooleanText(ParseOptionalBoolean(internalCanTravelUpcountry)));
-                AddChange(changes, "internal.employeeStatus", "สถานะพนักงาน", employee.EmployeeStatus, internalEmployeeStatus);
+                AddChange(changes, "internal.employeeStatus", "สถานะพนักงาน", EmployeeStatusValues.Normalize(employee.EmployeeStatus), internalEmployeeStatus);
                 AddChange(changes, "internal.excludeAttendance", "การคำนวณการมาทำงาน", employee.ExcludeAttendanceCalculation.ToString(), internalExcludeAttendanceCalculation.ToString());
                 break;
             case "accounting":
@@ -1264,11 +1547,13 @@
                 AddTableChange(changes, "education.history", "รายการประวัติการศึกษา", employee.EducationHistory, editableEducationHistory);
                 break;
             case "documents":
-                if (editRequestAttachments.Count > 0)
+                var documentNames = ExistingAttachments.Select(item => item.FileName)
+                    .Concat(editRequestAttachments.Select(item => item.FileName)).ToArray();
+                if (documentNames.Length > 0)
                 {
                     changes.Add(new EmployeeFieldChangeDto(
                         "documents.add", "เพิ่มเอกสารส่วนตัว", string.Empty,
-                        string.Join(", ", editRequestAttachments.Select(item => item.FileName))));
+                        string.Join(", ", documentNames)));
                 }
                 break;
             case "training":
@@ -1281,6 +1566,7 @@
                 AddChange(changes, "family.phone", "เบอร์โทรศัพท์ครอบครัว", employee.FamilyPhone, familyPhone);
                 AddChange(changes, "family.currentAddressMapUrl", "URL แผนที่อยู่ปัจจุบัน", employee.CurrentAddressMapUrl, familyCurrentAddressMapUrl);
                 break;
+        }
         }
 
         if (changes.Count == 0 || string.IsNullOrWhiteSpace(editReason))
@@ -1312,7 +1598,13 @@
 
                 var updated = await updateResponse.Content.ReadFromJsonAsync<EmployeeEditRequestDto>();
                 isEditRequestOpen = false;
-                Navigation.NavigateTo($"/employees/my-edit-requests?requestId={updated?.Id ?? editingRequest.Id}");
+                if (InlineRequest is not null)
+                {
+                    if (updated is { } saved) await OnInlineSaved.InvokeAsync(saved);
+                    else await OnInlineClose.InvokeAsync();
+                    return;
+                }
+                Navigation.NavigateToApp($"employees/my-edit-requests?requestId={updated?.Id ?? editingRequest.Id}");
                 return;
             }
 
@@ -1403,6 +1695,12 @@
         internalLeaveApproverName = selectedEmployee?.FullName ?? string.Empty;
     }
 
+    private static void SelectReportingTo(EmployeeReportingTo assignment, Employee? selectedEmployee)
+    {
+        assignment.ApproverEmployeeCode = selectedEmployee?.EmployeeCode ?? string.Empty;
+        assignment.ApproverName = selectedEmployee?.FullName ?? string.Empty;
+    }
+
     private static string ManagerDisplayText(string employeeName, string employeeCode) =>
         string.IsNullOrWhiteSpace(employeeName)
             ? EmployeeCodeFormat.Display(employeeCode)
@@ -1410,7 +1708,7 @@
                 ? employeeName
                 : $"{employeeName} ({EmployeeCodeFormat.Display(employeeCode)})";
 
-    private IEnumerable<MasterDataItemDto> MasterOptions(string categoryCode) => masterItems
+    private IEnumerable<MasterDataItemDto> MasterOptions(string categoryCode) => masterItems.Values
         .Where(item => item.IsActive && string.Equals(item.CategoryCode, categoryCode, StringComparison.OrdinalIgnoreCase))
         .OrderBy(item => item.DisplayOrder)
         .ThenBy(item => item.NameTh);
@@ -1421,6 +1719,12 @@
         "SUBDISTRICT", "DISTRICT", personalResidenceDistrict, PersonalResidenceDistrictOptions);
     private IEnumerable<MasterDataItemDto> PersonalResidencePostalCodeOptions => ChildAddressOptions(
         "POSTAL_CODE", "SUBDISTRICT", personalResidenceSubdistrict, PersonalResidenceSubdistrictOptions);
+    private IEnumerable<MasterDataItemDto> PersonalEmergencyDistrictOptions => ChildAddressOptions(
+        "DISTRICT", "PROVINCE", personalEmergencyContactProvince);
+    private IEnumerable<MasterDataItemDto> PersonalEmergencySubdistrictOptions => ChildAddressOptions(
+        "SUBDISTRICT", "DISTRICT", personalEmergencyContactDistrict, PersonalEmergencyDistrictOptions);
+    private IEnumerable<MasterDataItemDto> PersonalEmergencyPostalCodeOptions => ChildAddressOptions(
+        "POSTAL_CODE", "SUBDISTRICT", personalEmergencyContactSubdistrict, PersonalEmergencySubdistrictOptions);
     private IEnumerable<MasterDataItemDto> PersonalIdCardDistrictOptions => ChildAddressOptions(
         "DISTRICT", "PROVINCE", personalIdCardProvince);
     private IEnumerable<MasterDataItemDto> PersonalIdCardSubdistrictOptions => ChildAddressOptions(
@@ -1442,26 +1746,65 @@
         string childCategory, string parentCategory, string parentName,
         IEnumerable<MasterDataItemDto>? parents = null)
     {
-        var parent = (parents ?? MasterOptions(parentCategory)).FirstOrDefault(item =>
-            string.Equals(item.NameTh, parentName, StringComparison.OrdinalIgnoreCase));
+        var parent = FindMasterOption(parents ?? MasterOptions(parentCategory), parentName);
         return parent is null ? [] : MasterOptions(childCategory).Where(item => item.ParentItemId == parent.Id);
+    }
+
+    private static MasterDataItemDto? FindMasterOption(IEnumerable<MasterDataItemDto> options, string name) =>
+        string.IsNullOrWhiteSpace(name) ? null : options.FirstOrDefault(item =>
+            string.Equals(item.NameTh, name.Trim(), StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(item.NameEn, name.Trim(), StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(item.ItemCode, name.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    private Task LoadMasterOptions(string category) => LoadMasterPath(category);
+
+    private async Task LoadMasterPath(string rootCategory, params (string Category, string ParentName)[] levels)
+    {
+        if (levels.Any(level => string.IsNullOrWhiteSpace(level.ParentName))) return;
+        var options = await MasterDataLookup.GetCategoriesAsync([rootCategory], showPageLoading: false);
+        foreach (var item in options) masterItems[item.Id] = item;
+
+        foreach (var level in levels)
+        {
+            var parent = FindMasterOption(options, level.ParentName);
+            if (parent is null) return;
+            options = await MasterDataLookup.GetChildrenAsync(level.Category, parent.Id);
+            foreach (var item in options) masterItems[item.Id] = item;
+        }
+    }
+
+    private Task LoadAddressOptions(string province, string? district = null, string? subdistrict = null) =>
+        subdistrict is not null
+            ? LoadMasterPath("PROVINCE", ("DISTRICT", province), ("SUBDISTRICT", district ?? string.Empty), ("POSTAL_CODE", subdistrict))
+            : district is not null
+                ? LoadMasterPath("PROVINCE", ("DISTRICT", province), ("SUBDISTRICT", district))
+                : LoadMasterPath("PROVINCE", ("DISTRICT", province));
+
+    private async Task LoadPostalOptionsForSelection((string Province, string District, string Subdistrict) address)
+    {
+        try { await LoadAddressOptions(address.Province, address.District, address.Subdistrict); }
+        catch (HttpRequestException) { /* The postal field can retry on open. */ }
+    }
+
+    private static string SinglePostalCode(IEnumerable<MasterDataItemDto> options)
+    {
+        var codes = options.Select(item => item.NameTh).Distinct().Take(2).ToList();
+        return codes.Count == 1 ? codes[0] : string.Empty;
     }
 
     private void InternalBusinessUnitSelected(string value)
     {
+        if (string.Equals(internalBusinessUnit, value, StringComparison.OrdinalIgnoreCase)) return;
         internalBusinessUnit = value;
-        if (!InternalDepartmentOptions.Any(item => string.Equals(item.NameTh, internalDepartment, StringComparison.OrdinalIgnoreCase)))
-        {
-            internalDepartment = string.Empty;
-            internalPosition = string.Empty;
-        }
+        internalDepartment = string.Empty;
+        internalPosition = string.Empty;
     }
 
     private void InternalDepartmentSelected(string value)
     {
+        if (string.Equals(internalDepartment, value, StringComparison.OrdinalIgnoreCase)) return;
         internalDepartment = value;
-        if (!InternalPositionOptions.Any(item => string.Equals(item.NameTh, internalPosition, StringComparison.OrdinalIgnoreCase)))
-            internalPosition = string.Empty;
+        internalPosition = string.Empty;
     }
 
     private void PersonalResidenceProvinceChanged()
@@ -1472,6 +1815,29 @@
         SyncMatchingPersonalAddresses();
     }
 
+    private void PersonalEmergencyProvinceChanged()
+    {
+        personalEmergencyContactDistrict = string.Empty;
+        personalEmergencyContactSubdistrict = string.Empty;
+        personalEmergencyContactPostalCode = string.Empty;
+    }
+
+    private void PersonalEmergencyDistrictChanged()
+    {
+        personalEmergencyContactSubdistrict = string.Empty;
+        personalEmergencyContactPostalCode = string.Empty;
+    }
+
+    private async Task PersonalEmergencySubdistrictChanged()
+    {
+        var address = (personalEmergencyContactProvince, personalEmergencyContactDistrict, personalEmergencyContactSubdistrict);
+        personalEmergencyContactPostalCode = string.Empty;
+        await LoadPostalOptionsForSelection(address);
+        if (address != (personalEmergencyContactProvince, personalEmergencyContactDistrict, personalEmergencyContactSubdistrict) ||
+            !string.IsNullOrWhiteSpace(personalEmergencyContactPostalCode)) return;
+        personalEmergencyContactPostalCode = SinglePostalCode(PersonalEmergencyPostalCodeOptions);
+    }
+
     private void PersonalResidenceDistrictChanged()
     {
         personalResidenceSubdistrict = string.Empty;
@@ -1479,10 +1845,15 @@
         SyncMatchingPersonalAddresses();
     }
 
-    private void PersonalResidenceSubdistrictChanged()
+    private async Task PersonalResidenceSubdistrictChanged()
     {
-        var postalCodes = PersonalResidencePostalCodeOptions.ToList();
-        personalResidencePostalCode = postalCodes.Count == 1 ? postalCodes[0].NameTh : string.Empty;
+        var address = (personalResidenceProvince, personalResidenceDistrict, personalResidenceSubdistrict);
+        personalResidencePostalCode = string.Empty;
+        SyncMatchingPersonalAddresses();
+        await LoadPostalOptionsForSelection(address);
+        if (address != (personalResidenceProvince, personalResidenceDistrict, personalResidenceSubdistrict) ||
+            !string.IsNullOrWhiteSpace(personalResidencePostalCode)) return;
+        personalResidencePostalCode = SinglePostalCode(PersonalResidencePostalCodeOptions);
         SyncMatchingPersonalAddresses();
     }
 
@@ -1491,18 +1862,26 @@
         personalIdCardDistrict = string.Empty;
         personalIdCardSubdistrict = string.Empty;
         personalIdCardPostalCode = string.Empty;
+        SyncHouseRegistration();
     }
 
     private void PersonalIdCardDistrictChanged()
     {
         personalIdCardSubdistrict = string.Empty;
         personalIdCardPostalCode = string.Empty;
+        SyncHouseRegistration();
     }
 
-    private void PersonalIdCardSubdistrictChanged()
+    private async Task PersonalIdCardSubdistrictChanged()
     {
-        var postalCodes = PersonalIdCardPostalCodeOptions.ToList();
-        personalIdCardPostalCode = postalCodes.Count == 1 ? postalCodes[0].NameTh : string.Empty;
+        var address = (personalIdCardProvince, personalIdCardDistrict, personalIdCardSubdistrict);
+        personalIdCardPostalCode = string.Empty;
+        SyncHouseRegistration();
+        await LoadPostalOptionsForSelection(address);
+        if (personalIdCardSameAsCurrent || address != (personalIdCardProvince, personalIdCardDistrict, personalIdCardSubdistrict) ||
+            !string.IsNullOrWhiteSpace(personalIdCardPostalCode)) return;
+        personalIdCardPostalCode = SinglePostalCode(PersonalIdCardPostalCodeOptions);
+        SyncHouseRegistration();
     }
 
     private void PersonalHouseProvinceChanged()
@@ -1518,26 +1897,37 @@
         personalHouseRegistrationPostalCode = string.Empty;
     }
 
-    private void PersonalHouseSubdistrictChanged()
+    private async Task PersonalHouseSubdistrictChanged()
     {
-        var postalCodes = PersonalHousePostalCodeOptions.ToList();
-        personalHouseRegistrationPostalCode = postalCodes.Count == 1 ? postalCodes[0].NameTh : string.Empty;
+        var address = (personalHouseRegistrationProvince, personalHouseRegistrationDistrict, personalHouseRegistrationSubdistrict);
+        personalHouseRegistrationPostalCode = string.Empty;
+        await LoadPostalOptionsForSelection(address);
+        if (IsHouseRegistrationLinked || address != (personalHouseRegistrationProvince, personalHouseRegistrationDistrict, personalHouseRegistrationSubdistrict) ||
+            !string.IsNullOrWhiteSpace(personalHouseRegistrationPostalCode)) return;
+        personalHouseRegistrationPostalCode = SinglePostalCode(PersonalHousePostalCodeOptions);
     }
 
     private void IdCardSameAsCurrentChanged()
     {
-        if (personalIdCardSameAsCurrent) CopyCurrentToIdCard();
+        SyncMatchingPersonalAddresses();
     }
 
     private void HouseRegistrationSameAsCurrentChanged()
     {
-        if (personalHouseRegistrationSameAsCurrent) CopyCurrentToHouseRegistration();
+        if (personalHouseRegistrationSameAsCurrent) personalHouseRegistrationSameAsIdCard = false;
+        SyncHouseRegistration();
+    }
+
+    private void HouseRegistrationSameAsIdCardChanged()
+    {
+        if (personalHouseRegistrationSameAsIdCard) personalHouseRegistrationSameAsCurrent = false;
+        SyncHouseRegistration();
     }
 
     private void SyncMatchingPersonalAddresses()
     {
         if (personalIdCardSameAsCurrent) CopyCurrentToIdCard();
-        if (personalHouseRegistrationSameAsCurrent) CopyCurrentToHouseRegistration();
+        SyncHouseRegistration();
     }
 
     private void CopyCurrentToIdCard()
@@ -1549,13 +1939,14 @@
         personalIdCardPostalCode = personalResidencePostalCode;
     }
 
-    private void CopyCurrentToHouseRegistration()
+    private void SyncHouseRegistration()
     {
-        personalHouseRegistrationAddress = personalCurrentAddress;
-        personalHouseRegistrationProvince = personalResidenceProvince;
-        personalHouseRegistrationDistrict = personalResidenceDistrict;
-        personalHouseRegistrationSubdistrict = personalResidenceSubdistrict;
-        personalHouseRegistrationPostalCode = personalResidencePostalCode;
+        if (!IsHouseRegistrationLinked) return;
+        personalHouseRegistrationAddress = personalHouseRegistrationSameAsCurrent ? personalCurrentAddress : personalIdCardAddress;
+        personalHouseRegistrationProvince = personalHouseRegistrationSameAsCurrent ? personalResidenceProvince : personalIdCardProvince;
+        personalHouseRegistrationDistrict = personalHouseRegistrationSameAsCurrent ? personalResidenceDistrict : personalIdCardDistrict;
+        personalHouseRegistrationSubdistrict = personalHouseRegistrationSameAsCurrent ? personalResidenceSubdistrict : personalIdCardSubdistrict;
+        personalHouseRegistrationPostalCode = personalHouseRegistrationSameAsCurrent ? personalResidencePostalCode : personalIdCardPostalCode;
     }
 
     private static void AddChange(
@@ -1652,9 +2043,12 @@
     private static string BooleanText(bool? value) =>
         value?.ToString() ?? string.Empty;
 
-    private bool CanRequestEdit(string tab) =>
-        (tab is "personal" or "education" or "documents") &&
-        (IsOwnEmployee || allowedActions.Contains("REQUEST_EDIT"));
+    private bool CanRequestEdit(string tab) => tab switch
+    {
+        "internal" => IsOwnEmployee && !CanDirectEdit(tab),
+        "personal" or "education" or "documents" => IsOwnEmployee || allowedActions.Contains("REQUEST_EDIT"),
+        _ => false
+    };
 
     private bool CanDirectEdit(string tab) => tab switch
     {
@@ -1674,7 +2068,9 @@
     {
         "basic" => "หน้าสรุปข้อมูลจากข้อมูลส่วนบุคคลและข้อมูลภายในบริษัท",
         "personal" => "การแก้ไขรูป ข้อมูลระบุตัวตน และข้อมูลติดต่อ ต้องส่งคำขออนุมัติ",
-        "internal" => "ผู้ที่ได้รับสิทธิ์แก้ไขข้อมูลภายในบริษัทสามารถบันทึกข้อมูลได้โดยตรง",
+        "internal" when CanDirectEdit(tab) => "คุณสามารถบันทึกข้อมูลภายในบริษัทได้โดยตรงตามสิทธิ์ที่ได้รับ",
+        "internal" when IsOwnEmployee => "ส่งคำขอแก้ไขข้อมูลภายในบริษัท ข้อมูลจะเปลี่ยนหลังได้รับอนุมัติ",
+        "internal" => "แสดงข้อมูลภายในบริษัทตามสิทธิ์ที่ได้รับ",
         "accounting" => "ข้อมูลทางบัญชีจะแสดงและแก้ไขได้เฉพาะผู้ที่ได้รับสิทธิ์",
         "work" => "เจ้าของข้อมูลดูได้ และผู้ที่ได้รับสิทธิ์แก้ไขสามารถบันทึกได้โดยตรง",
         "education" => "การเพิ่ม แก้ไข หรือลบประวัติการศึกษาต้องขออนุมัติ",
@@ -1710,20 +2106,6 @@
 
     private static string DisplayValue(string? value) =>
         string.IsNullOrWhiteSpace(value) ? "-" : value;
-
-    private static string FormatCurrentAddress(Employee value)
-    {
-        var parts = new[]
-        {
-            value.CurrentAddress?.Trim(),
-            string.IsNullOrWhiteSpace(value.ResidenceSubdistrict) ? null : $"ตำบล/แขวง {value.ResidenceSubdistrict.Trim()}",
-            string.IsNullOrWhiteSpace(value.ResidenceDistrict) ? null : $"อำเภอ/เขต {value.ResidenceDistrict.Trim()}",
-            string.IsNullOrWhiteSpace(value.ResidenceProvince) ? null : $"จังหวัด {value.ResidenceProvince.Trim()}",
-            value.ResidencePostalCode?.Trim()
-        };
-        var address = string.Join(" ", parts.Where(part => !string.IsNullOrWhiteSpace(part)));
-        return DisplayValue(address);
-    }
 
     private static string FormatDate(DateOnly date) => date.ToString("dd/MM/yyyy");
 

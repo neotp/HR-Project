@@ -30,7 +30,7 @@
                     <h1>หน้านี้ปิดปรับปรุงชั่วคราว</h1>
                     <p><strong>@closedPage.PageName</strong> ยังไม่เปิดให้ใช้งานในขณะนี้</p>
                     <p>กรุณาลองใหม่ภายหลัง หรือติดต่อผู้ดูแลระบบ</p>
-                    <a class="maintenance-home-link" href="/">กลับหน้าหลัก</a>
+                    <a class="maintenance-home-link" href="@Navigation.ToAppUrl()">กลับหน้าหลัก</a>
                 </section>
             }
             else if (deniedPage is not null)
@@ -40,7 +40,7 @@
                     <h1>ไม่มีสิทธิ์เข้าถึงหน้านี้</h1>
                     <p>บัญชีของคุณไม่มีสิทธิ์เปิดหน้า <strong>@deniedPage.PageName</strong></p>
                     <p>กรุณาติดต่อผู้ดูแลระบบ หากต้องการขอสิทธิ์เข้าถึงหน้านี้เพิ่มเติม</p>
-                    <a class="maintenance-home-link" href="/">กลับหน้าหลัก</a>
+                    <a class="maintenance-home-link" href="@Navigation.ToAppUrl()">กลับหน้าหลัก</a>
                 </section>
             }
             else
@@ -117,7 +117,7 @@
         if (!mustChangeLocalPassword) return false;
         var path = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].Trim('/');
         if (string.Equals(path, "account/security", StringComparison.OrdinalIgnoreCase)) return false;
-        Navigation.NavigateTo("/account/security?required=true", replace: true);
+        Navigation.NavigateToApp("account/security?required=true", replace: true);
         return true;
     }
 

@@ -1,9 +1,30 @@
 @page "/authentication/{Action}"
 @layout EmptyLayout
 @attribute [AllowAnonymous]
+@inject NavigationManager Navigation
 
-<RemoteAuthenticatorView Action="@Action" />
+@if (!IsLoggedOut)
+{
+    <RemoteAuthenticatorView Action="@Action" OnLogOutSucceeded="HandleLogOutSucceeded" />
+}
 
 @code {
     [Parameter] public string? Action { get; set; }
+
+    private bool IsLoggedOut =>
+        string.Equals(Action, "logged-out", StringComparison.OrdinalIgnoreCase);
+
+    protected override void OnParametersSet()
+    {
+        if (IsLoggedOut)
+            NavigateToLogin();
+    }
+
+    private void HandleLogOutSucceeded(RemoteAuthenticationState _)
+    {
+        NavigateToLogin();
+    }
+
+    private void NavigateToLogin() =>
+        Navigation.NavigateToApp("login", replace: true);
 }

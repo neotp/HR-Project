@@ -43,6 +43,20 @@ public sealed class AppRolesController(
         return CreatedAtAction(nameof(GetAll), role);
     }
 
+    [HttpDelete("{roleId:long}")]
+    public async Task<IActionResult> Delete(long roleId, CancellationToken cancellationToken)
+    {
+        if (!await CanManagePermissions("MANAGE_PAGE_ACCESS", cancellationToken)) return Forbid();
+
+        // The role's memberships and permission grants are deleted by their foreign keys.
+        const string sql = "DELETE FROM public.app_roles WHERE id = @id AND is_active = TRUE";
+        await using var command = dataSource.CreateCommand(sql);
+        command.Parameters.AddWithValue("id", roleId);
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 0
+            ? NotFound("ไม่พบ Role")
+            : NoContent();
+    }
+
     [HttpPut("{roleId:long}/members")]
     public async Task<ActionResult<AppRoleDto>> SaveMembers(
         long roleId,
@@ -58,14 +72,8 @@ public sealed class AppRolesController(
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        await using (var existsCommand = new NpgsqlCommand(
-            "SELECT EXISTS(SELECT 1 FROM public.app_roles WHERE id = @id AND is_active = TRUE)",
-            connection, transaction))
-        {
-            existsCommand.Parameters.AddWithValue("id", roleId);
-            if (!((bool?)await existsCommand.ExecuteScalarAsync(cancellationToken) ?? false))
-                return NotFound("ไม่พบ Role");
-        }
+        if (!await LockActiveRole(connection, transaction, roleId, cancellationToken))
+            return NotFound("ไม่พบ Role");
 
         await using (var deleteCommand = new NpgsqlCommand(
             "DELETE FROM public.app_role_members WHERE app_role_id = @role_id", connection, transaction))
@@ -85,7 +93,8 @@ public sealed class AppRolesController(
         }
 
         await transaction.CommitAsync(cancellationToken);
-        return Ok((await LoadRoles(cancellationToken)).First(item => item.Id == roleId));
+        var updatedRole = (await LoadRoles(cancellationToken)).FirstOrDefault(item => item.Id == roleId);
+        return updatedRole is null ? NotFound("ไม่พบ Role") : Ok(updatedRole);
     }
 
     [HttpGet("{roleId:long}/permissions")]
@@ -119,7 +128,8 @@ public sealed class AppRolesController(
                           updated_by = EXCLUDED.updated_by,
                           updated_by_name = EXCLUDED.updated_by_name
             """;
-        await SavePermissionRows(roleId, permissions, request.UpdatedBy, request.UpdatedByName, sql, cancellationToken);
+        if (!await SavePermissionRows(roleId, permissions, request.UpdatedBy, request.UpdatedByName, sql, cancellationToken))
+            return NotFound("ไม่พบ Role");
         return Ok(await LoadPermissions(roleId, cancellationToken));
     }
 
@@ -155,7 +165,8 @@ public sealed class AppRolesController(
                           updated_by = EXCLUDED.updated_by,
                           updated_by_name = EXCLUDED.updated_by_name
             """;
-        await SaveActionRows(roleId, permissions, request.UpdatedBy, request.UpdatedByName, sql, cancellationToken);
+        if (!await SaveActionRows(roleId, permissions, request.UpdatedBy, request.UpdatedByName, sql, cancellationToken))
+            return NotFound("ไม่พบ Role");
         return Ok(await LoadActions(roleId, cancellationToken));
     }
 
@@ -227,11 +238,13 @@ public sealed class AppRolesController(
         return result;
     }
 
-    private async Task SavePermissionRows(long roleId, IReadOnlyList<SavePagePermissionItem> permissions,
+    private async Task<bool> SavePermissionRows(long roleId, IReadOnlyList<SavePagePermissionItem> permissions,
         string updatedBy, string updatedByName, string sql, CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        if (!await LockActiveRole(connection, transaction, roleId, cancellationToken))
+            return false;
         foreach (var permission in permissions)
         {
             await using var command = new NpgsqlCommand(sql, connection, transaction);
@@ -243,13 +256,16 @@ public sealed class AppRolesController(
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
+        return true;
     }
 
-    private async Task SaveActionRows(long roleId, IReadOnlyList<SavePageActionPermissionItem> permissions,
+    private async Task<bool> SaveActionRows(long roleId, IReadOnlyList<SavePageActionPermissionItem> permissions,
         string updatedBy, string updatedByName, string sql, CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        if (!await LockActiveRole(connection, transaction, roleId, cancellationToken))
+            return false;
         foreach (var permission in permissions)
         {
             await using var command = new NpgsqlCommand(sql, connection, transaction);
@@ -261,6 +277,16 @@ public sealed class AppRolesController(
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
+        return true;
+    }
+
+    private static async Task<bool> LockActiveRole(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        long roleId, CancellationToken cancellationToken)
+    {
+        const string sql = "SELECT id FROM public.app_roles WHERE id = @id AND is_active = TRUE FOR NO KEY UPDATE";
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("id", roleId);
+        return await command.ExecuteScalarAsync(cancellationToken) is not null;
     }
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

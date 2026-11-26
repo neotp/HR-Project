@@ -56,16 +56,13 @@ public sealed class AttendanceCalendarEventsController(
         if (!await IsEventTypeAllowed(request.EventType, null, cancellationToken))
             return BadRequest("ประเภท Event ไม่ถูกต้องหรือปิดใช้งานแล้ว");
 
-        var status = await RequiresPastEventReview(request, cancellationToken)
-            ? "PENDING_REVIEW"
-            : "APPROVED";
         const string sql = """
             INSERT INTO public.attendance_calendar_events
                 (employee_id, event_date, event_type, start_time, end_time, title, details,
                  status, created_by, created_by_name)
             VALUES
                 (@employee_id, @event_date, @event_type, @start_time, @end_time, @title, @details,
-                 @status, @created_by, @created_by_name)
+                 'APPROVED', @created_by, @created_by_name)
             RETURNING id, employee_id, event_date, event_type, start_time, end_time,
                       title, details, status, created_by, created_by_name, created_at, updated_at,
                       reviewed_by, reviewed_by_name, reviewed_at, review_note
@@ -74,7 +71,6 @@ public sealed class AttendanceCalendarEventsController(
         await using (var command = dataSource.CreateCommand(sql))
         {
             AddParameters(command, actor.Value.EmployeeId, request);
-            command.Parameters.AddWithValue("status", status);
             command.Parameters.AddWithValue("created_by", actor.Value.EmployeeId);
             command.Parameters.AddWithValue("created_by_name", actor.Value.Name);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -98,14 +94,11 @@ public sealed class AttendanceCalendarEventsController(
         if (!await IsEventTypeAllowed(request.EventType, currentEventType, cancellationToken))
             return BadRequest("ประเภท Event ไม่ถูกต้องหรือปิดใช้งานแล้ว");
 
-        var status = await RequiresPastEventReview(request, cancellationToken)
-            ? "PENDING_REVIEW"
-            : "APPROVED";
         const string sql = """
             UPDATE public.attendance_calendar_events
             SET event_date = @event_date, event_type = @event_type,
                 start_time = @start_time, end_time = @end_time,
-                title = @title, details = @details, status = @status,
+                title = @title, details = @details, status = 'APPROVED',
                 reviewed_by = NULL, reviewed_by_name = NULL, reviewed_at = NULL, review_note = NULL,
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = @id AND employee_id = @employee_id
@@ -118,7 +111,6 @@ public sealed class AttendanceCalendarEventsController(
         {
             command.Parameters.AddWithValue("id", id);
             AddParameters(command, actor.Value.EmployeeId, request);
-            command.Parameters.AddWithValue("status", status);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             if (await reader.ReadAsync(cancellationToken)) result = ReadEvent(reader);
         }
@@ -288,16 +280,6 @@ public sealed class AttendanceCalendarEventsController(
         command.Parameters.AddWithValue("code", eventType.Trim().ToUpperInvariant());
         command.Parameters.Add(new NpgsqlParameter<string?>("current_code", currentEventType));
         return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
-    }
-
-    private async Task<bool> RequiresPastEventReview(
-        SaveAttendanceCalendarEventRequest request, CancellationToken cancellationToken)
-    {
-        if (request.EventDate >= DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7))) return false;
-        const string sql = "SELECT counts_as_work_time FROM public.attendance_event_types WHERE code = @code";
-        await using var command = dataSource.CreateCommand(sql);
-        command.Parameters.AddWithValue("code", request.EventType.Trim().ToUpperInvariant());
-        return (bool?)await command.ExecuteScalarAsync(cancellationToken) ?? false;
     }
 
     private async Task<string?> GetOwnedEventType(

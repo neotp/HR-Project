@@ -8,7 +8,7 @@ namespace HrProject.Api.Controllers;
 
 [ApiController]
 [Route("api/leave-documents")]
-public sealed class LeaveDocumentsController(
+public sealed partial class LeaveDocumentsController(
     NpgsqlDataSource dataSource,
     PageActionPermissionService actionPermissionService,
     PageAccessService pageAccessService,
@@ -20,6 +20,9 @@ public sealed class LeaveDocumentsController(
     WorkflowEmailNotificationService workflowNotificationService,
     ILogger<LeaveDocumentsController> logger) : ControllerBase
 {
+    // The JSON body encodes up to ten 10 MiB attachments as base64.
+    private const long AttachmentRequestLimit = 144L * 1024 * 1024;
+
     [HttpGet("maternity-eligibility")]
     public async Task<ActionResult<MaternityLeaveEligibilityDto>> GetMaternityEligibility(
         CancellationToken cancellationToken)
@@ -209,9 +212,12 @@ public sealed class LeaveDocumentsController(
     [HttpGet("{id:long}/attachments")]
     public async Task<ActionResult<IReadOnlyList<LeaveDocumentAttachmentDto>>> GetAttachments(
         long id,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [FromQuery] bool forVerification = false)
     {
-        if (!await CanAccessAttachments(id, cancellationToken))
+        if (!(forVerification
+            ? await CanAccessVerificationAttachments(id, cancellationToken)
+            : await CanAccessAttachments(id, cancellationToken)))
             return StatusCode(StatusCodes.Status403Forbidden, "ไม่มีสิทธิ์ดูไฟล์แนบของเอกสารนี้");
 
         const string sql = """
@@ -267,26 +273,26 @@ public sealed class LeaveDocumentsController(
         if (!await actionPermissionService.HasPermission(
                 request.ActionBy, "LEAVE_ALL_DOCUMENTS", "EDIT_BONUS_DEDUCTION", cancellationToken))
             return StatusCode(StatusCodes.Status403Forbidden, "ไม่มีสิทธิ์แก้ไขข้อมูลการหักโบนัส");
-        if (request.DeductionPercent is < 0 or > 100)
-            return BadRequest("เปอร์เซ็นต์การหักโบนัสต้องอยู่ระหว่าง 0 ถึง 100");
-        if (request.IsDeducted && request.IsWaived)
-            return BadRequest("ไม่สามารถเลือกหักโบนัสและ Waive พร้อมกันได้");
-        if (string.IsNullOrWhiteSpace(request.AdjustmentReason))
-            return BadRequest("กรุณาระบุเหตุผลในการปรับข้อมูลการหักโบนัส");
+        if (request.IsWaived != request.WaiveReasonId.HasValue)
+            return BadRequest("กรุณาเลือกเหตุผล Waive");
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         const string currentSql = """
-            SELECT bonus_deduction_enabled, bonus_deduction_percent,
-                   bonus_deduction_waived, bonus_deduction_reason
-            FROM public.leave_documents
-            WHERE id = @id
+            SELECT document.bonus_deduction_enabled, document.bonus_deduction_percent,
+                   document.bonus_deduction_waived, document.bonus_deduction_reason,
+                   leave_type.code, document.bonus_waive_percent
+            FROM public.leave_documents document
+            JOIN public.leave_types leave_type ON leave_type.id = document.leave_type_id
+            WHERE document.id = @id
             FOR UPDATE
             """;
         bool oldEnabled;
         decimal oldPercent;
         bool oldWaived;
         string? oldReason;
+        string leaveTypeCode;
+        decimal oldWaivePercent;
         await using (var command = new NpgsqlCommand(currentSql, connection, transaction))
         {
             command.Parameters.AddWithValue("id", id);
@@ -296,16 +302,39 @@ public sealed class LeaveDocumentsController(
             oldPercent = reader.GetDecimal(1);
             oldWaived = reader.GetBoolean(2);
             oldReason = reader.IsDBNull(3) ? null : reader.GetString(3);
+            leaveTypeCode = reader.GetString(4);
+            oldWaivePercent = reader.GetDecimal(5);
         }
 
-        var newPercent = request.IsDeducted ? request.DeductionPercent : 0;
+        decimal waivePercent = 0;
+        string? waiveName = null;
+        if (request.IsWaived)
+        {
+            if (leaveTypeCode != "PERSONAL" || !oldEnabled)
+                return BadRequest("Waive นี้ใช้ได้เฉพาะลากิจไม่รับเงินเดือนที่มีอัตราหักเท่านั้น");
+            await using var reasonCommand = new NpgsqlCommand("""
+                SELECT name_th, waive_percent_per_day
+                FROM public.q_bonus_waive_reasons
+                WHERE id=@id AND applicable_leave_type_code=@leave_type AND is_active=TRUE
+                """, connection, transaction);
+            reasonCommand.Parameters.AddWithValue("id", request.WaiveReasonId!.Value);
+            reasonCommand.Parameters.AddWithValue("leave_type", leaveTypeCode);
+            await using var reasonReader = await reasonCommand.ExecuteReaderAsync(cancellationToken);
+            if (!await reasonReader.ReadAsync(cancellationToken))
+                return BadRequest("ไม่พบเหตุผล Waive ที่เปิดใช้งาน");
+            waiveName = reasonReader.GetString(0);
+            waivePercent = reasonReader.GetDecimal(1);
+            if (waivePercent > oldPercent)
+                return BadRequest("% Waive ต้องไม่เกิน % หักตามประเภทการลา");
+        }
         const string updateSql = """
             UPDATE public.leave_documents SET
-                bonus_deduction_enabled = @enabled,
-                bonus_deduction_percent = @percent,
                 bonus_deduction_waived = @waived,
                 bonus_deduction_reason = @reason,
-                bonus_deduction_overridden = TRUE,
+                bonus_waive_reason_id = @waive_reason_id,
+                bonus_waive_reason_name = @waive_reason_name,
+                bonus_waive_percent = @waive_percent,
+                bonus_deduction_overridden = @waived,
                 bonus_deduction_updated_by = @action_by,
                 bonus_deduction_updated_by_name = @action_by_name,
                 bonus_deduction_updated_at = CURRENT_TIMESTAMP
@@ -313,10 +342,12 @@ public sealed class LeaveDocumentsController(
             """;
         await using (var command = new NpgsqlCommand(updateSql, connection, transaction))
         {
-            command.Parameters.AddWithValue("enabled", request.IsDeducted);
-            command.Parameters.AddWithValue("percent", newPercent);
             command.Parameters.AddWithValue("waived", request.IsWaived);
-            command.Parameters.AddWithValue("reason", request.AdjustmentReason.Trim());
+            command.Parameters.Add(new NpgsqlParameter<long?>("waive_reason_id", request.WaiveReasonId));
+            command.Parameters.AddWithValue("waive_reason_name", (object?)waiveName ?? DBNull.Value);
+            command.Parameters.AddWithValue("waive_percent", waivePercent);
+            command.Parameters.AddWithValue("reason", (object?)
+                (string.IsNullOrWhiteSpace(request.AdjustmentReason) ? null : request.AdjustmentReason.Trim()) ?? DBNull.Value);
             command.Parameters.AddWithValue("action_by", request.ActionBy.Trim());
             command.Parameters.AddWithValue("action_by_name", request.ActionByName.Trim());
             command.Parameters.AddWithValue("id", id);
@@ -324,10 +355,9 @@ public sealed class LeaveDocumentsController(
         }
 
         var details =
-            $"ปรับข้อมูลการหักโบนัส: หักโบนัส {YesNo(oldEnabled)} → {YesNo(request.IsDeducted)}, " +
-            $"เปอร์เซ็นต์ {oldPercent:0.##}% → {newPercent:0.##}%, " +
-            $"ยกเว้น {YesNo(oldWaived)} → {YesNo(request.IsWaived)}, " +
-            $"เหตุผลเดิม: {oldReason ?? "-"}, เหตุผลใหม่: {request.AdjustmentReason.Trim()}";
+            $"ปรับ Waive: อัตราหักตามประเภท {oldPercent:0.##}%, " +
+            $"Waive {oldWaivePercent:0.##}% → {waivePercent:0.##}%, " +
+            $"เหตุผล {oldReason ?? "-"} → {waiveName ?? "-"}";
         await InsertHistory(connection, transaction, id, "BONUS_DEDUCTION_UPDATE", details,
             request.ActionBy.Trim(), request.ActionByName.Trim(), cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -339,9 +369,12 @@ public sealed class LeaveDocumentsController(
     public async Task<IActionResult> PreviewAttachment(
         long id,
         long attachmentId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [FromQuery] bool forVerification = false)
     {
-        if (!await CanAccessAttachments(id, cancellationToken))
+        if (!(forVerification
+            ? await CanAccessVerificationAttachments(id, cancellationToken)
+            : await CanAccessAttachments(id, cancellationToken)))
             return StatusCode(StatusCodes.Status403Forbidden, "ไม่มีสิทธิ์ดูไฟล์แนบของเอกสารนี้");
 
         const string sql = """
@@ -350,10 +383,12 @@ public sealed class LeaveDocumentsController(
                    file_content, storage_path
             FROM public.leave_document_attachments
             WHERE id = @attachment_id AND leave_document_id = @document_id
+              AND (NOT @for_verification OR leave_edit_request_id IS NULL)
             """;
         await using var command = dataSource.CreateCommand(sql);
         command.Parameters.AddWithValue("attachment_id", attachmentId);
         command.Parameters.AddWithValue("document_id", id);
+        command.Parameters.AddWithValue("for_verification", forVerification);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
             return NotFound("ไม่พบไฟล์แนบ");
@@ -461,6 +496,7 @@ public sealed class LeaveDocumentsController(
     }
 
     [HttpPost]
+    [RequestSizeLimit(AttachmentRequestLimit)]
     public async Task<ActionResult<LeaveDocumentDto>> Create(
         CreateLeaveDocumentRequest request,
         CancellationToken cancellationToken)
@@ -470,9 +506,6 @@ public sealed class LeaveDocumentsController(
         var timingError = ValidateLeaveKindDate(request.LeaveKind, request.LeaveDate);
         if (timingError is not null)
             return BadRequest(timingError);
-        if (IsRetroactiveBeyondLimit(request.LeaveKind, request.LeaveDate))
-            return BadRequest("ลาย้อนหลังได้ไม่เกิน 3 วันปฏิทินนับจากวันที่สร้างเอกสาร");
-
         if (!await IsAuthenticatedActor(request.CreatorEmployeeId, cancellationToken))
             return StatusCode(StatusCodes.Status403Forbidden, "บัญชีผู้ใช้งานไม่ตรงกับผู้สร้างเอกสาร");
 
@@ -494,16 +527,16 @@ public sealed class LeaveDocumentsController(
             return BadRequest(certificateError);
 
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        var quotaError = await ValidateQuotaAvailability(
-            connection, transaction, request.CreatorEmployeeId, request.LeaveTypeId,
-            request.LeaveDate.Year, request.LeaveHours, null, cancellationToken);
-        if (quotaError is not null)
-            return Conflict(quotaError);
-
         var documentYear = CurrentBuddhistYear();
         var documentGroupNumber = await ReserveNextDocumentGroupNumber(
             connection, transaction, documentYear, cancellationToken);
         var documentNo = FormatDocumentNumber(documentYear, documentGroupNumber, 1);
+
+        var quotaError = await ValidateQuotaAvailability(
+            connection, transaction, request.CreatorEmployeeId, request.LeaveTypeId,
+            request.LeaveDate, request.LeaveHours, null, cancellationToken);
+        if (quotaError is not null)
+            return Conflict(quotaError);
 
         const string insertSql = """
             INSERT INTO public.leave_documents
@@ -567,6 +600,7 @@ public sealed class LeaveDocumentsController(
 
         await SendApprovalEmailSafely(
             request.CreatorEmployeeId,
+            approver.EmployeeId,
             request.CreatorName,
             leaveType.Name,
             [new LeaveApprovalEmailItem(
@@ -579,6 +613,7 @@ public sealed class LeaveDocumentsController(
     }
 
     [HttpPost("batch")]
+    [RequestSizeLimit(AttachmentRequestLimit)]
     public async Task<ActionResult<IReadOnlyList<LeaveDocumentDto>>> CreateBatch(
         CreateMultiDayLeaveDocumentsRequest request,
         CancellationToken cancellationToken)
@@ -605,9 +640,6 @@ public sealed class LeaveDocumentsController(
             item => ValidateLeaveKindDate(request.LeaveKind, item.LeaveDate) is not null);
         if (invalidTimingItem is not null)
             return BadRequest(ValidateLeaveKindDate(request.LeaveKind, invalidTimingItem.LeaveDate));
-        if (request.Items.Any(item => IsRetroactiveBeyondLimit(request.LeaveKind, item.LeaveDate)))
-            return BadRequest("ลาย้อนหลังได้ไม่เกิน 3 วันปฏิทินนับจากวันที่สร้างเอกสาร กรุณาตรวจสอบวันที่ในรายการ");
-
         if (!await IsAuthenticatedActor(request.CreatorEmployeeId, cancellationToken))
             return StatusCode(StatusCodes.Status403Forbidden, "บัญชีผู้ใช้งานไม่ตรงกับผู้สร้างเอกสาร");
 
@@ -632,15 +664,6 @@ public sealed class LeaveDocumentsController(
             return BadRequest(certificateError);
 
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        foreach (var yearGroup in request.Items.GroupBy(item => item.LeaveDate.Year).OrderBy(group => group.Key))
-        {
-            var quotaError = await ValidateQuotaAvailability(
-                connection, transaction, request.CreatorEmployeeId, request.LeaveTypeId,
-                yearGroup.Key, yearGroup.Sum(item => item.LeaveHours), null, cancellationToken);
-            if (quotaError is not null)
-                return Conflict(quotaError);
-        }
-
         var createdIds = new List<long>(request.Items.Count);
         var documentYear = CurrentBuddhistYear();
         var documentGroupNumber = await ReserveNextDocumentGroupNumber(
@@ -665,6 +688,12 @@ public sealed class LeaveDocumentsController(
         {
             var item = orderedItems[itemIndex];
             var leaveDate = item.LeaveDate;
+            var quotaError = await ValidateQuotaAvailability(
+                connection, transaction, request.CreatorEmployeeId, request.LeaveTypeId,
+                leaveDate, item.LeaveHours, null, cancellationToken);
+            if (quotaError is not null)
+                return Conflict(quotaError);
+
             long id;
             await using (var command = new NpgsqlCommand(insertSql, connection, transaction))
             {
@@ -741,6 +770,7 @@ public sealed class LeaveDocumentsController(
                 item.LeaveHours)).ToList();
         await SendApprovalEmailSafely(
             request.CreatorEmployeeId,
+            approver.EmployeeId,
             request.CreatorName,
             leaveType.Name,
             emailItems,
@@ -763,10 +793,6 @@ public sealed class LeaveDocumentsController(
     {
         if (!IsValid(request.LeaveTypeId, request.LeaveKind, request.LeaveHours, request.LeaveReason))
             return BadRequest("ข้อมูลไม่ครบถ้วน");
-        var timingError = ValidateLeaveKindDate(request.LeaveKind, request.LeaveDate);
-        if (timingError is not null)
-            return BadRequest(timingError);
-
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         const string currentSql = """
@@ -824,11 +850,25 @@ public sealed class LeaveDocumentsController(
         if (maternityError is not null)
             return BadRequest(maternityError);
 
-        var quotaError = await ValidateQuotaAvailability(
-            connection, transaction, creatorEmployeeId, request.LeaveTypeId,
-            request.LeaveDate.Year, request.LeaveHours, id, cancellationToken);
-        if (quotaError is not null)
-            return Conflict(quotaError);
+        if (request.LeaveDate != currentDate || request.LeaveKind != currentKind)
+        {
+            var timingError = ValidateLeaveKindDate(request.LeaveKind, request.LeaveDate);
+            if (timingError is not null)
+                return BadRequest(timingError);
+        }
+
+        if (request.LeaveTypeId != currentTypeId || request.LeaveDate != currentDate || request.LeaveHours != currentHours)
+        {
+            var timingError = ValidateRetroactiveLimit(request.LeaveDate, LeaveDateRules.BangkokToday);
+            if (timingError is not null)
+                return BadRequest(timingError);
+
+            var quotaError = await ValidateQuotaAvailability(
+                connection, transaction, creatorEmployeeId, request.LeaveTypeId,
+                request.LeaveDate, request.LeaveHours, id, cancellationToken);
+            if (quotaError is not null)
+                return Conflict(quotaError);
+        }
 
         const string sql = """
             UPDATE public.leave_documents
@@ -850,7 +890,7 @@ public sealed class LeaveDocumentsController(
         if (currentTypeId != request.LeaveTypeId)
         {
             await ApplyDefaultBonusDeduction(
-                connection, transaction, id, force: false, cancellationToken);
+                connection, transaction, id, force: true, cancellationToken);
         }
 
         var changedFields = DescribeChangedFields(
@@ -1119,6 +1159,7 @@ public sealed class LeaveDocumentsController(
     }
 
     [HttpPost("{id:long}/edit-requests")]
+    [RequestSizeLimit(AttachmentRequestLimit)]
     public async Task<IActionResult> SaveEditRequest(long id, SaveLeaveEditRequest request, CancellationToken cancellationToken)
     {
         if (!IsValid(request.LeaveTypeId, request.LeaveKind, request.LeaveHours, request.RequestReason))
@@ -1198,11 +1239,19 @@ public sealed class LeaveDocumentsController(
         if (maternityError is not null)
             return BadRequest(maternityError);
 
-        var quotaError = await ValidateQuotaAvailability(
-            connection, transaction, creatorEmployeeId, request.LeaveTypeId,
-            request.LeaveDate.Year, request.LeaveHours, id, cancellationToken);
-        if (quotaError is not null)
-            return Conflict(quotaError);
+        if (request.LeaveTypeId != currentTypeId || request.LeaveDate != currentDate || request.LeaveHours != currentHours)
+        {
+            // An approved document keeps its original leave kind when its dates are amended.
+            var timingError = ValidateRetroactiveLimit(request.LeaveDate, LeaveDateRules.BangkokToday);
+            if (timingError is not null)
+                return BadRequest(timingError);
+
+            var quotaError = await ValidateQuotaAvailability(
+                connection, transaction, creatorEmployeeId, request.LeaveTypeId,
+                request.LeaveDate, request.LeaveHours, id, cancellationToken);
+            if (quotaError is not null)
+                return Conflict(quotaError);
+        }
 
         if (string.Equals(requestedTypeCode, "SICK", StringComparison.OrdinalIgnoreCase))
         {
@@ -1807,11 +1856,11 @@ public sealed class LeaveDocumentsController(
             creatorEmployeeId = reader.GetString(16);
         }
 
-        if (approve)
+        if (approve && (requestedTypeId != currentTypeId || requestedDate != currentDate || requestedHours != currentHours))
         {
             var quotaError = await ValidateQuotaAvailability(
                 connection, transaction, creatorEmployeeId, requestedTypeId,
-                requestedDate.Year, requestedHours, documentId, cancellationToken);
+                requestedDate, requestedHours, documentId, cancellationToken);
             if (quotaError is not null)
                 return Conflict(quotaError);
         }
@@ -1874,7 +1923,8 @@ public sealed class LeaveDocumentsController(
              currentHasMedicalCertificate != requestedHasMedicalCertificate))
         {
             await ApplyDefaultBonusDeduction(
-                connection, transaction, documentId, force: false, cancellationToken);
+                connection, transaction, documentId,
+                force: currentTypeId != requestedTypeId, cancellationToken);
         }
 
         var approvedAttachmentCount = 0;
@@ -2105,6 +2155,7 @@ public sealed class LeaveDocumentsController(
 
     private async Task SendApprovalEmailSafely(
         string creatorEmployeeId,
+        string? approverEmployeeId,
         string creatorName,
         string leaveTypeName,
         IReadOnlyCollection<LeaveApprovalEmailItem> items,
@@ -2115,6 +2166,7 @@ public sealed class LeaveDocumentsController(
         {
             await approvalEmailService.SendAsync(
                 creatorEmployeeId,
+                approverEmployeeId,
                 creatorName,
                 leaveTypeName,
                 items,
@@ -2225,14 +2277,24 @@ public sealed class LeaveDocumentsController(
         NpgsqlTransaction transaction,
         string employeeId,
         long leaveTypeId,
-        int quotaYear,
+        DateOnly leaveDate,
         decimal requestedHours,
         long? excludedDocumentId,
         CancellationToken cancellationToken)
     {
-        var currentYear = BangkokNow().Year;
+        var currentYear = LeaveDateRules.BangkokToday.Year;
+        var quotaYear = leaveDate.Year;
         if (quotaYear > currentYear + 1)
             return $"สามารถทำรายการลาล่วงหน้าได้ไม่เกินปี {currentYear + 1}";
+
+        if (excludedDocumentId is long documentId)
+        {
+            await using var exemption = new NpgsqlCommand(
+                "SELECT quota_exempt FROM public.leave_documents WHERE id = @id", connection, transaction);
+            exemption.Parameters.AddWithValue("id", documentId);
+            if (await exemption.ExecuteScalarAsync(cancellationToken) is true)
+                return null;
+        }
 
         const string typeSql = "SELECT code FROM public.leave_types WHERE id = @leave_type_id";
         string? leaveTypeCode;
@@ -2243,89 +2305,20 @@ public sealed class LeaveDocumentsController(
         }
 
         decimal remainingHours;
-        if (string.Equals(leaveTypeCode, "VACATION", StringComparison.OrdinalIgnoreCase) &&
-            quotaYear == currentYear + 1)
+        if (string.Equals(leaveTypeCode, "VACATION", StringComparison.OrdinalIgnoreCase))
         {
-            await using (var ensureCommand = new NpgsqlCommand(
-                "SELECT public.ensure_projected_vacation_quota(@employee_id, @leave_type_id, @quota_year)",
-                connection, transaction))
-            {
-                ensureCommand.Parameters.AddWithValue("employee_id", employeeId.Trim());
-                ensureCommand.Parameters.AddWithValue("leave_type_id", leaveTypeId);
-                ensureCommand.Parameters.AddWithValue("quota_year", quotaYear);
-                await ensureCommand.ExecuteNonQueryAsync(cancellationToken);
-            }
-            await using (var lockCommand = new NpgsqlCommand("""
-                SELECT id FROM public.leave_quotas
-                WHERE employee_id=@employee_id AND leave_type_id=@leave_type_id
-                  AND quota_year IN (@current_year,@quota_year)
-                ORDER BY quota_year
-                FOR UPDATE
-                """, connection, transaction))
-            {
-                lockCommand.Parameters.AddWithValue("employee_id", employeeId.Trim());
-                lockCommand.Parameters.AddWithValue("leave_type_id", leaveTypeId);
-                lockCommand.Parameters.AddWithValue("current_year", currentYear);
-                lockCommand.Parameters.AddWithValue("quota_year", quotaYear);
-                await lockCommand.ExecuteNonQueryAsync(cancellationToken);
-            }
-
-            const string futureSql = """
-                WITH values_for_booking AS
-                (
-                    SELECT future_quota.new_entitlement_hours,
-                           COALESCE(current_quota.quota_hours, 0) AS current_quota_hours,
-                           COALESCE((
-                               SELECT SUM(a.allocated_hours)
-                               FROM public.leave_document_quota_allocations a
-                               WHERE a.employee_id = @employee_id
-                                 AND a.leave_type_id = @leave_type_id
-                                 AND a.source_quota_year = @current_year
-                                 AND a.released_at IS NULL
-                                 AND (@excluded_document_id IS NULL OR a.leave_document_id <> @excluded_document_id)
-                           ), 0) AS current_source_used,
-                           COALESCE((
-                               SELECT SUM(a.allocated_hours)
-                               FROM public.leave_document_quota_allocations a
-                               WHERE a.employee_id = @employee_id
-                                 AND a.leave_type_id = @leave_type_id
-                                 AND a.leave_year = @quota_year
-                                 AND a.source_quota_year = @current_year
-                                 AND a.released_at IS NULL
-                                 AND (@excluded_document_id IS NULL OR a.leave_document_id <> @excluded_document_id)
-                           ), 0) AS existing_carry_allocations,
-                           COALESCE((
-                               SELECT SUM(d.leave_hours)
-                               FROM public.leave_documents d
-                               WHERE d.creator_employee_id = @employee_id
-                                 AND d.leave_type_id = @leave_type_id
-                                 AND EXTRACT(YEAR FROM d.leave_date)::INT = @quota_year
-                                 AND d.status IN ('PENDING_APPROVAL', 'APPROVED', 'EDIT_REQUESTED')
-                                 AND (@excluded_document_id IS NULL OR d.id <> @excluded_document_id)
-                           ), 0) AS existing_future_usage
-                    FROM public.leave_quotas future_quota
-                    LEFT JOIN public.leave_quotas current_quota
-                      ON current_quota.employee_id = future_quota.employee_id
-                     AND current_quota.leave_type_id = future_quota.leave_type_id
-                     AND current_quota.quota_year = @current_year
-                    WHERE future_quota.employee_id = @employee_id
-                      AND future_quota.leave_type_id = @leave_type_id
-                      AND future_quota.quota_year = @quota_year
-                )
-                SELECT GREATEST(
-                    LEAST(96,
-                        new_entitlement_hours
-                        + GREATEST(current_quota_hours - current_source_used, 0)
-                        + existing_carry_allocations)
-                    - existing_future_usage,
-                    0)
-                FROM values_for_booking
+            const string availabilitySql = """
+                SELECT target_hours + prior_hours
+                FROM public.get_vacation_quota_availability(
+                    @employee_id, @leave_type_id, @leave_date, @excluded_document_id)
                 """;
-            await using var command = new NpgsqlCommand(futureSql, connection, transaction);
+            await using var command = new NpgsqlCommand(availabilitySql, connection, transaction);
             AddQuotaValidationParameters(command, employeeId, leaveTypeId, quotaYear, excludedDocumentId);
-            command.Parameters.AddWithValue("current_year", currentYear);
+            command.Parameters.AddWithValue("leave_date", leaveDate);
             var value = await command.ExecuteScalarAsync(cancellationToken);
-            remainingHours = value is null or DBNull ? 0 : Convert.ToDecimal(value);
+            if (value is null or DBNull)
+                return $"ยังไม่ได้กำหนดโควต้าประเภทนี้สำหรับปี {quotaYear}";
+            remainingHours = Convert.ToDecimal(value);
         }
         else
         {
@@ -2345,7 +2338,7 @@ public sealed class LeaveDocumentsController(
             const string remainingSql = """
                 SELECT q.quota_hours - COALESCE(SUM(a.allocated_hours), 0)
                 FROM public.leave_quotas q
-                LEFT JOIN public.leave_document_quota_allocations a
+                LEFT JOIN public.leave_quota_effective_allocations a
                   ON a.employee_id = q.employee_id AND a.leave_type_id = q.leave_type_id
                  AND (a.source_quota_year = q.quota_year OR a.leave_year = q.quota_year)
                  AND a.released_at IS NULL
@@ -2365,7 +2358,7 @@ public sealed class LeaveDocumentsController(
 
         if (requestedHours > remainingHours)
         {
-            return $"โควต้าวันลาไม่พอ คงเหลือ {Math.Max(remainingHours, 0):0.##} ชั่วโมง " +
+            return $"โควต้าที่ใช้ได้สำหรับวันที่ {leaveDate:dd/MM/yyyy} ไม่พอ เหลือ {Math.Max(remainingHours, 0):0.##} ชั่วโมง " +
                    $"แต่ต้องการ {requestedHours:0.##} ชั่วโมง";
         }
 
@@ -2458,12 +2451,13 @@ public sealed class LeaveDocumentsController(
         CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT id, bonus_deduction_enabled, bonus_deduction_percent,
-                   bonus_deduction_waived, bonus_deduction_reason,
-                   bonus_deduction_overridden, bonus_deduction_updated_by,
-                   bonus_deduction_updated_by_name, bonus_deduction_updated_at
-            FROM public.leave_documents
-            WHERE id = @id
+            SELECT document.id, document.bonus_deduction_enabled, document.bonus_deduction_percent,
+                   document.bonus_deduction_waived, document.bonus_deduction_reason,
+                   document.bonus_deduction_overridden, document.bonus_deduction_updated_by,
+                   document.bonus_deduction_updated_by_name, document.bonus_deduction_updated_at,
+                   document.bonus_waive_reason_id, document.bonus_waive_reason_name, document.bonus_waive_percent
+            FROM public.leave_documents document
+            WHERE document.id = @id
             """;
         await using var command = dataSource.CreateCommand(sql);
         command.Parameters.AddWithValue("id", documentId);
@@ -2474,10 +2468,15 @@ public sealed class LeaveDocumentsController(
             reader.GetBoolean(3), reader.IsDBNull(4) ? null : reader.GetString(4),
             reader.GetBoolean(5), reader.IsDBNull(6) ? null : reader.GetString(6),
             reader.IsDBNull(7) ? null : reader.GetString(7),
-            reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8));
+            reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8))
+        {
+            WaiveReasonId = reader.IsDBNull(9) ? null : reader.GetInt64(9),
+            WaiveReasonName = reader.IsDBNull(10) ? null : reader.GetString(10),
+            WaivePercentPerDay = reader.GetDecimal(11)
+        };
     }
 
-    private static async Task ApplyDefaultBonusDeduction(
+    internal static async Task ApplyDefaultBonusDeduction(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         long documentId,
@@ -2489,12 +2488,18 @@ public sealed class LeaveDocumentsController(
                 bonus_deduction_enabled = leave_type.default_bonus_deduction_enabled,
                 bonus_deduction_percent = CASE
                     WHEN leave_type.code = 'SICK'
-                         AND document.has_medical_certificate IS TRUE THEN 5
-                    WHEN leave_type.code = 'SICK' THEN 10
+                         AND document.has_medical_certificate IS TRUE
+                    THEN COALESCE((SELECT sick_with_certificate_percent FROM public.q_bonus_policies
+                                   WHERE effective_from <= document.leave_date
+                                   ORDER BY effective_from DESC LIMIT 1), 5)
                     ELSE leave_type.default_bonus_deduction_percent
                 END,
                 bonus_deduction_waived = FALSE,
-                bonus_deduction_reason = NULL
+                bonus_deduction_reason = NULL,
+                bonus_waive_reason_id = NULL,
+                bonus_waive_reason_name = NULL,
+                bonus_waive_percent = 0,
+                bonus_deduction_overridden = FALSE
             FROM public.leave_types leave_type
             WHERE document.id = @id
               AND leave_type.id = document.leave_type_id
@@ -2518,10 +2523,10 @@ public sealed class LeaveDocumentsController(
 
     private static int CurrentBuddhistYear() => BangkokNow().Year + 543;
 
-    private static string FormatDocumentNumber(int buddhistYear, int groupNumber, int itemNumber) =>
+    internal static string FormatDocumentNumber(int buddhistYear, int groupNumber, int itemNumber) =>
         $"LV-{buddhistYear:0000}-{groupNumber:000000}-{itemNumber:00}";
 
-    private static async Task<int> ReserveNextDocumentGroupNumber(
+    internal static async Task<int> ReserveNextDocumentGroupNumber(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         int buddhistYear,
@@ -2561,18 +2566,26 @@ public sealed class LeaveDocumentsController(
         hours <= 24 &&
         !string.IsNullOrWhiteSpace(reason);
 
-    private static bool IsRetroactiveBeyondLimit(string leaveKind, DateOnly leaveDate) =>
-        string.Equals(leaveKind, "RETROACTIVE", StringComparison.OrdinalIgnoreCase) &&
-        leaveDate < DateOnly.FromDateTime(BangkokNow()).AddDays(-3);
-
     private static string? ValidateLeaveKindDate(string leaveKind, DateOnly leaveDate)
     {
-        var today = DateOnly.FromDateTime(BangkokNow());
+        var today = LeaveDateRules.BangkokToday;
         if (string.Equals(leaveKind, "ADVANCE", StringComparison.OrdinalIgnoreCase) && leaveDate < today)
             return "วันที่ลาเป็นวันที่ย้อนหลัง กรุณาเลือกชนิดการลาเป็นลาย้อนหลัง";
-        if (string.Equals(leaveKind, "RETROACTIVE", StringComparison.OrdinalIgnoreCase) && leaveDate > today)
-            return "วันที่ลาเป็นวันที่ในอนาคต กรุณาเลือกชนิดการลาเป็นลาล่วงหน้า";
+        if (string.Equals(leaveKind, "RETROACTIVE", StringComparison.OrdinalIgnoreCase))
+        {
+            if (leaveDate > today)
+                return "วันที่ลาเป็นวันที่ในอนาคต กรุณาเลือกชนิดการลาเป็นลาล่วงหน้า";
+            return ValidateRetroactiveLimit(leaveDate, today);
+        }
         return null;
+    }
+
+    private static string? ValidateRetroactiveLimit(DateOnly leaveDate, DateOnly today)
+    {
+        var earliestDate = LeaveDateRules.EarliestRetroactiveDate(today);
+        return leaveDate < earliestDate
+            ? $"ลาย้อนหลังได้ไม่เกิน 2 ไตรมาสรวมไตรมาสปัจจุบัน วันที่เก่าสุดที่เลือกได้คือ {earliestDate:dd/MM/yyyy}"
+            : null;
     }
 
     private static DateTime BangkokNow() => DateTime.UtcNow.AddHours(7);

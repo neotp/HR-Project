@@ -2,7 +2,6 @@
 @layout EmptyLayout
 @attribute [AllowAnonymous]
 @inject LocalAuthSession LocalSession
-@inject AuthenticationStateProvider AuthenticationStateProvider
 @inject NavigationManager Navigation
 
 <PageTitle>เข้าสู่ระบบภายใน | HR Project</PageTitle>
@@ -12,6 +11,10 @@
         <img src="images/image.png" alt="SiS logo" />
         <h1>HR Project</h1>
         <p>เข้าสู่ระบบด้วยบัญชีภายใน</p>
+        @if (Expired)
+        {
+            <div class="login-error" role="alert">เซสชันหมดอายุ กรุณาเข้าสู่ระบบอีกครั้ง</div>
+        }
 
         <EditForm class="local-auth-form" Model="form" OnValidSubmit="Login">
             <div class="form-field">
@@ -52,23 +55,22 @@
 
 @code {
     [SupplyParameterFromQuery] public string? ReturnUrl { get; set; }
+    [SupplyParameterFromQuery] public bool Expired { get; set; }
 
     private readonly LoginForm form = new();
     private bool isLoading;
     private string? errorMessage;
-    private string MicrosoftLoginUrl => "/login" + ReturnUrlQuery;
+    private string MicrosoftLoginUrl => Navigation.ToAbsoluteUri("login" + ReturnUrlQuery).ToString();
     private string ReturnUrlQuery => IsSafeLocalUrl(ReturnUrl)
         ? $"?returnUrl={Uri.EscapeDataString(ReturnUrl!)}"
         : string.Empty;
 
     protected override async Task OnInitializedAsync()
     {
-        var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
-        if (state.User.Identity?.IsAuthenticated == true)
-            Navigation.NavigateTo(state.User.HasClaim("auth_source", "LOCAL") &&
-                                  state.User.HasClaim("must_change_password", "true")
-                ? "/account/security?required=true"
-                : IsSafeLocalUrl(ReturnUrl) ? ReturnUrl! : "/", replace: true);
+        if (await LocalSession.TryRestoreAsync())
+            Navigation.NavigateToApp(LocalSession.MustChangePassword
+                ? "account/security?required=true"
+                : IsSafeLocalUrl(ReturnUrl) ? ReturnUrl : string.Empty, replace: true);
     }
 
     private async Task Login()
@@ -78,9 +80,9 @@
         try
         {
             await LocalSession.LoginAsync(form.Username.Trim(), form.Password);
-            Navigation.NavigateTo(LocalSession.MustChangePassword
-                ? "/account/security?required=true"
-                : IsSafeLocalUrl(ReturnUrl) ? ReturnUrl! : "/", replace: true);
+            Navigation.NavigateToApp(LocalSession.MustChangePassword
+                ? "account/security?required=true"
+                : IsSafeLocalUrl(ReturnUrl) ? ReturnUrl : string.Empty, replace: true);
         }
         catch (Exception exception)
         {

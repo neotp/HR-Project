@@ -15,7 +15,7 @@
                 @(isSaving ? "กำลังบันทึก..." : "+ เพิ่มลิงก์")
             </button>
         </div>
-        <small>ระบุลิงก์แบบเต็มที่ขึ้นต้นด้วย http:// หรือ https://</small>
+        <small>ระบุลิงก์แบบเต็มที่ขึ้นต้นด้วย @RecruitDocumentUrl.SupportedFormats</small>
     </div>
     }
 
@@ -122,10 +122,9 @@
     {
         if (isSaving) return;
         var url = newUrl.Trim();
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var parsedUrl) ||
-            (parsedUrl.Scheme != Uri.UriSchemeHttp && parsedUrl.Scheme != Uri.UriSchemeHttps))
+        if (!RecruitDocumentUrl.IsValid(url))
         {
-            SetMessage("กรุณาระบุลิงก์แบบเต็มที่ขึ้นต้นด้วย http:// หรือ https://", true);
+            SetMessage($"กรุณาระบุลิงก์แบบเต็มที่ขึ้นต้นด้วย {RecruitDocumentUrl.SupportedFormats}", true);
             return;
         }
 

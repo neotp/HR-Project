@@ -10,7 +10,11 @@
     <div class="container-fluid">
         <img class="brand-logo" src="images/image.png" alt="SiS logo" />
         <a class="navbar-brand" href="">SiS Distribution<br />(Thailand) PCL.</a>
-        <button title="Navigation menu" class="navbar-toggler" @onclick="ToggleNavMenu">
+        <button title="ย่อหรือขยายเมนู desktop" class="navbar-toggler desktop-toggler" type="button" @onclick="ToggleDesktopSidebar">
+            <span class="navbar-toggler-icon"></span>
+        </button>
+        <button title="เปิดหรือปิดเมนู" class="navbar-toggler mobile-toggler" type="button"
+                aria-expanded="@(!collapseNavMenu)" @onclick="ToggleMobileNavMenu">
             <span class="navbar-toggler-icon"></span>
         </button>
     </div>
@@ -18,7 +22,7 @@
 
 @if (!collapseNavMenu)
 {
-    <button class="nav-backdrop" type="button" aria-label="ปิดเมนู" @onclick="ToggleNavMenu"></button>
+    <button class="nav-backdrop" type="button" aria-label="ปิดเมนู" @onclick="CloseNavMenu"></button>
 }
 
 <div class="@NavMenuCssClass nav-scrollable" @onclick="CloseNavMenu">
@@ -49,11 +53,11 @@
         {
             <NavLink class="@MenuClass("EMPLOYEES_RESIGNED")" href="employees/resigned"><svg class="menu-icon" viewBox="0 0 24 24"><circle cx="9" cy="7" r="4"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M17 9h5M19.5 6.5v5"/></svg>พนักงานที่ลาออก @MaintenanceLabel("EMPLOYEES_RESIGNED")</NavLink>
         }
+        <NavLink class="menu-link" href="employees/my-edit-requests"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>ขอแก้ไขเอกสาร</NavLink>
         @if (PageAvailability.HasAccess("EMPLOYEE_EDIT_REQUESTS"))
         {
             <NavLink class="@MenuClass("EMPLOYEE_EDIT_REQUESTS")" href="employees/edit-requests"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>รออนุมัติขอแก้ไขเอกสาร @MaintenanceLabel("EMPLOYEE_EDIT_REQUESTS") @PendingBadge("EMPLOYEE_EDIT_REQUESTS")</NavLink>
         }
-        <NavLink class="menu-link" href="employees/my-edit-requests"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>ขอแก้ไขเอกสาร</NavLink>
         @if (PageAvailability.HasAccess("EMPLOYEE_TAX_DEDUCTION_REPORT"))
         {
             <NavLink class="@MenuClass("EMPLOYEE_TAX_DEDUCTION_REPORT")" href="employees/tax-deductions"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M4 3h16v18H4z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>รายงานค่าลดหย่อนภาษี @MaintenanceLabel("EMPLOYEE_TAX_DEDUCTION_REPORT")</NavLink>
@@ -74,13 +78,17 @@
         {
             <NavLink class="@MenuClass("LEAVE_PENDING")" href="leave/pending"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m7 13 3 3 7-8"/></svg>เอกสารรออนุมัติ @MaintenanceLabel("LEAVE_PENDING") @PendingBadge("LEAVE_PENDING")</NavLink>
         }
+        @if (PageAvailability.HasAccess("LEAVE_TEAM"))
+        {
+            <NavLink class="@MenuClass("LEAVE_TEAM")" href="leave/team"><svg class="menu-icon" viewBox="0 0 24 24"><circle cx="9" cy="7" r="4"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M16 3.1a4 4 0 0 1 0 7.8M21 21v-2a6 6 0 0 0-3-5.2"/></svg>หัวหน้าแจ้งลาลูกน้อง @MaintenanceLabel("LEAVE_TEAM")</NavLink>
+        }
         @if (PageAvailability.HasAccess("LEAVE_REVISIONS"))
         {
             <NavLink class="@MenuClass("LEAVE_REVISIONS")" href="leave/revisions"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>ขอแก้ไข/ยกเลิกเอกสาร @MaintenanceLabel("LEAVE_REVISIONS") @PendingBadge("LEAVE_REVISIONS")</NavLink>
         }
-        @if (PageAvailability.HasAccess("LEAVE_TEAM"))
+        @if (PageAvailability.HasAccess("LEAVE_VERIFY"))
         {
-            <NavLink class="@MenuClass("LEAVE_TEAM")" href="leave/team"><svg class="menu-icon" viewBox="0 0 24 24"><circle cx="9" cy="7" r="4"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M16 3.1a4 4 0 0 1 0 7.8M21 21v-2a6 6 0 0 0-3-5.2"/></svg>หัวหน้าแจ้งลาลูกน้อง @MaintenanceLabel("LEAVE_TEAM")</NavLink>
+            <NavLink class="@MenuClass("LEAVE_VERIFY")" href="leave/verify" Match="NavLinkMatch.All"><svg class="menu-icon" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m14.5 14.5 5 5M7.5 10l1.5 1.5 3-3"/></svg>การลารอVerify @MaintenanceLabel("LEAVE_VERIFY") @PendingBadge("LEAVE_VERIFY")</NavLink>
         }
         @if (PageAvailability.HasAccess("LEAVE_REQUEST_QUOTA"))
         {
@@ -114,6 +122,11 @@
         {
             <NavLink class="@MenuClass("ATTENDANCE_REVIEWS")" href="attendance/reviews"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>ตรวจสอบข้อโต้แย้ง @MaintenanceLabel("ATTENDANCE_REVIEWS") @PendingBadge("ATTENDANCE_REVIEWS")</NavLink>
         }
+        <NavLink class="menu-link" href="attendance/q-bonus/my"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>Q Bonus ของฉัน</NavLink>
+        @if (PageAvailability.HasAccess("Q_BONUS_MANAGE"))
+        {
+            <NavLink class="@MenuClass("Q_BONUS_MANAGE")" href="attendance/q-bonus/manage"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>จัดการ Q Bonus @MaintenanceLabel("Q_BONUS_MANAGE")</NavLink>
+        }
         @if (PageAvailability.HasAccess("WORK_CALENDAR"))
         {
             <NavLink class="@MenuClass("WORK_CALENDAR")" href="attendance/calendar-settings"><svg class="menu-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v4M16 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/></svg>กำหนดปฏิทินการทำงาน @MaintenanceLabel("WORK_CALENDAR")</NavLink>
@@ -122,6 +135,7 @@
         }
 
         @if (PageAvailability.HasAccess("PERMISSIONS") || PageAvailability.HasAccess("LOCAL_ACCOUNTS") ||
+             PageAvailability.HasAccess("API_CLIENTS") || PageAvailability.HasAccess("DATA_IMPORT") ||
              PageAvailability.HasAccess("SYSTEM_MASTER_DATA") || PageAvailability.HasAccess("LOTUS_NOTES_EMPLOYEE_SYNC"))
         {
             <button class="menu-section-toggle" type="button" aria-expanded='@IsGroupExpanded("system")'
@@ -135,13 +149,18 @@
             {
                 <NavLink class="@MenuClass("PERMISSIONS")" href="permissions"><svg class="menu-icon" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>จัดการสิทธิ์การเข้าถึง</NavLink>
             }
-            @if (PageAvailability.HasAccess("LOCAL_ACCOUNTS"))
-            {
-                <NavLink class="@MenuClass("LOCAL_ACCOUNTS")" href="local-accounts"><svg class="menu-icon" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M17 11h4M19 9v4M16 18h6"/></svg>จัดการบัญชี Local @MaintenanceLabel("LOCAL_ACCOUNTS") @PendingBadge("LOCAL_ACCOUNTS")</NavLink>
-            }
             @if (PageAvailability.HasAccess("SYSTEM_MASTER_DATA"))
             {
                 <NavLink class="@MenuClass("SYSTEM_MASTER_DATA")" href="system/master-data"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg>จัดการข้อมูลพื้นฐานระบบ @MaintenanceLabel("SYSTEM_MASTER_DATA")</NavLink>
+            }
+            @if (PageAvailability.HasAccess("LOCAL_ACCOUNTS") || PageAvailability.HasAccess("API_CLIENTS"))
+            {
+                <NavLink class="@(MenuClass(PageAvailability.HasAccess("LOCAL_ACCOUNTS") ? "LOCAL_ACCOUNTS" : "API_CLIENTS") + (Navigation.Uri.Contains("/system/api-clients", StringComparison.OrdinalIgnoreCase) ? " active" : string.Empty))"
+                         href="@(PageAvailability.HasAccess("LOCAL_ACCOUNTS") ? "local-accounts" : "system/api-clients")" Match="NavLinkMatch.All"><svg class="menu-icon" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M17 11h4M19 9v4M16 18h6"/></svg>จัดการบัญชี @MaintenanceLabel(PageAvailability.HasAccess("LOCAL_ACCOUNTS") ? "LOCAL_ACCOUNTS" : "API_CLIENTS") @PendingBadge("LOCAL_ACCOUNTS")</NavLink>
+            }
+            @if (PageAvailability.HasAccess("DATA_IMPORT"))
+            {
+                <NavLink class="@MenuClass("DATA_IMPORT")" href="system/data-import"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5"/></svg>นำเข้าข้อมูล @MaintenanceLabel("DATA_IMPORT")</NavLink>
             }
             @if (PageAvailability.HasAccess("LOTUS_NOTES_EMPLOYEE_SYNC"))
             {
@@ -150,6 +169,9 @@
             </div>
             }
         }
+        <div class="menu-section-items">
+            <NavLink class="menu-link" href="user-guide"><svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5c-3-2-6-2-10-1v15c4-1 7-1 10 1 3-2 6-2 10-1V4c-4-1-7-1-10 1Z"/><path d="M12 5v15"/></svg>คู่มือการใช้งาน</NavLink>
+        </div>
     </nav>
     <LoginDisplay />
 </div>
@@ -164,14 +186,7 @@
 
     private bool collapseNavMenu = true;
     private string NavMenuCssClass => collapseNavMenu ? "is-collapsed" : "is-open";
-    private readonly HashSet<string> expandedGroups = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "leave",
-        "attendance",
-        "recruitment",
-        "employees",
-        "system"
-    };
+    private readonly HashSet<string> expandedGroups = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> pendingCounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim pendingLoadLock = new(1, 1);
     private readonly CancellationTokenSource disposeToken = new();
@@ -229,8 +244,10 @@
                     "api/navigation/pending-counts", disposeToken.Token);
                 if (counts is not null)
                 {
+                    var leaveVerify = counts.LeaveVerify ?? await GetLeaveVerifyCountAsync();
                     pendingCounts.Clear();
                     pendingCounts["LEAVE_PENDING"] = counts.LeavePending;
+                    pendingCounts["LEAVE_VERIFY"] = leaveVerify;
                     pendingCounts["LEAVE_REVISIONS"] = counts.LeaveRevisions;
                     pendingCounts["LEAVE_REQUEST_QUOTA"] = counts.LeaveQuotaRequests;
                     pendingCounts["ATTENDANCE_REVIEWS"] = counts.AttendanceReviews;
@@ -262,6 +279,7 @@
                 ? GetListAsync<LeaveDocumentDto>(
                     $"api/leave-documents?status=PENDING_APPROVAL&actingEmployeeId={employeeId}")
                 : Task.FromResult(new List<LeaveDocumentDto>());
+            var leaveVerifyTask = GetLeaveVerifyCountAsync();
             var editTask = PageAvailability.HasAccess("LEAVE_REVISIONS")
                 ? GetListAsync<LeaveDocumentDto>(
                     $"api/leave-documents?status=EDIT_REQUESTED&actingEmployeeId={employeeId}")
@@ -287,12 +305,13 @@
                     $"api/attendance-calendar-events/reviews?startDate={from:yyyy-MM-dd}&endDate={to:yyyy-MM-dd}")
                 : Task.FromResult(new List<AttendanceCalendarEventReviewDto>());
 
-            await Task.WhenAll(pendingTask, editTask, cancelTask, quotaActionsTask,
+            await Task.WhenAll(pendingTask, leaveVerifyTask, editTask, cancelTask, quotaActionsTask,
                 employeeActionsTask, preEmployeeActionsTask, localAccountActionsTask, attendanceTask, eventTask);
 
             var pendingItems = await pendingTask;
             if (PageAvailability.HasAccess("LEAVE_PENDING"))
                 next["LEAVE_PENDING"] = pendingItems.Count(item => item.Status == "PENDING_APPROVAL");
+            next["LEAVE_VERIFY"] = await leaveVerifyTask;
 
             var editItems = await editTask;
             var cancelItems = await cancelTask;
@@ -371,6 +390,23 @@
         }
     }
 
+    private async Task<int> GetLeaveVerifyCountAsync()
+    {
+        if (!PageAvailability.HasAccess("LEAVE_VERIFY"))
+            return 0;
+
+        try
+        {
+            var page = await backgroundHttp!.GetFromJsonAsync<LeaveVerificationPageDto>(
+                "api/leave-documents/verification?verified=false&pageSize=1", disposeToken.Token);
+            return page?.TotalItems ?? 0;
+        }
+        catch when (!disposeToken.IsCancellationRequested)
+        {
+            return pendingCounts.GetValueOrDefault("LEAVE_VERIFY");
+        }
+    }
+
     private async Task<List<T>> GetListAsync<T>(string url)
     {
         try
@@ -428,10 +464,14 @@
         await RefreshPendingCountsAsync();
     });
 
-    private async Task ToggleNavMenu()
+    private Task ToggleDesktopSidebar() =>
+        IsDesktopCollapsedChanged.InvokeAsync(!IsDesktopCollapsed);
+
+    private async Task ToggleMobileNavMenu()
     {
         collapseNavMenu = !collapseNavMenu;
-        await IsDesktopCollapsedChanged.InvokeAsync(!IsDesktopCollapsed);
+        if (IsDesktopCollapsed)
+            await IsDesktopCollapsedChanged.InvokeAsync(false);
     }
 
     private void CloseNavMenu() => collapseNavMenu = true;
@@ -447,8 +487,14 @@
         if (IsDesktopCollapsed)
             return;
 
-        if (!expandedGroups.Add(groupKey))
+        if (expandedGroups.Contains(groupKey))
+        {
             expandedGroups.Remove(groupKey);
+            return;
+        }
+
+        expandedGroups.Clear();
+        expandedGroups.Add(groupKey);
     }
 
     private void ExpandCurrentGroup(string location)
@@ -467,7 +513,10 @@
         };
 
         if (groupKey is not null)
+        {
+            expandedGroups.Clear();
             expandedGroups.Add(groupKey);
+        }
     }
 
     public void Dispose()

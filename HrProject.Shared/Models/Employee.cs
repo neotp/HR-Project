@@ -14,6 +14,7 @@ public sealed class Employee
     public string Position { get; set; } = string.Empty;
     public string LotusNotesEmail { get; set; } = string.Empty;
     public string Email { get; set; } = string.Empty;
+    public string Email2 { get; set; } = string.Empty;
     public DateOnly StartDate { get; set; }
     public string Company { get; set; } = string.Empty;
     public string Division { get; set; } = string.Empty;
@@ -22,6 +23,7 @@ public sealed class Employee
     public string SupervisorEmployeeId { get; set; } = string.Empty;
     public string LeaveApproverName { get; set; } = string.Empty;
     public string LeaveApproverEmployeeId { get; set; } = string.Empty;
+    public List<EmployeeReportingTo> ReportingToAssignments { get; set; } = [];
     public string EmploymentType { get; set; } = string.Empty;
     public string WorkLocation { get; set; } = string.Empty;
     public string EmployeeStatus { get; set; } = string.Empty;
@@ -46,13 +48,40 @@ public sealed class Employee
     public string IdCardSubdistrict { get; set; } = string.Empty;
     public string IdCardPostalCode { get; set; } = string.Empty;
     public bool HouseRegistrationSameAsCurrent { get; set; }
+    public bool HouseRegistrationSameAsIdCard { get; set; }
     public string HouseRegistrationProvince { get; set; } = string.Empty;
     public string HouseRegistrationDistrict { get; set; } = string.Empty;
     public string HouseRegistrationSubdistrict { get; set; } = string.Empty;
     public string HouseRegistrationPostalCode { get; set; } = string.Empty;
+
+    public void SyncLinkedAddresses()
+    {
+        if (IdCardSameAsCurrent)
+        {
+            IdCardAddress = CurrentAddress;
+            IdCardProvince = ResidenceProvince;
+            IdCardDistrict = ResidenceDistrict;
+            IdCardSubdistrict = ResidenceSubdistrict;
+            IdCardPostalCode = ResidencePostalCode;
+        }
+
+        if (HouseRegistrationSameAsCurrent)
+            HouseRegistrationSameAsIdCard = false;
+        if (!HouseRegistrationSameAsCurrent && !HouseRegistrationSameAsIdCard) return;
+
+        HouseRegistrationAddress = HouseRegistrationSameAsCurrent ? CurrentAddress : IdCardAddress;
+        HouseRegistrationProvince = HouseRegistrationSameAsCurrent ? ResidenceProvince : IdCardProvince;
+        HouseRegistrationDistrict = HouseRegistrationSameAsCurrent ? ResidenceDistrict : IdCardDistrict;
+        HouseRegistrationSubdistrict = HouseRegistrationSameAsCurrent ? ResidenceSubdistrict : IdCardSubdistrict;
+        HouseRegistrationPostalCode = HouseRegistrationSameAsCurrent ? ResidencePostalCode : IdCardPostalCode;
+    }
     public string EmergencyContactName { get; set; } = string.Empty;
     public string EmergencyContactPhone { get; set; } = string.Empty;
     public string EmergencyContactAddress { get; set; } = string.Empty;
+    public string EmergencyContactProvince { get; set; } = string.Empty;
+    public string EmergencyContactDistrict { get; set; } = string.Empty;
+    public string EmergencyContactSubdistrict { get; set; } = string.Empty;
+    public string EmergencyContactPostalCode { get; set; } = string.Empty;
     public string BuddyName { get; set; } = string.Empty;
     public string InternalExtension { get; set; } = string.Empty;
     public string DirectPhone { get; set; } = string.Empty;
@@ -124,6 +153,15 @@ public sealed class Employee
     public string SalaryAccountNumber { get; set; } = string.Empty;
 
     public string FullName => $"{FirstName} {LastName}";
+}
+
+public sealed class EmployeeReportingTo
+{
+    public long ReportingTypeId { get; set; }
+    public string ReportingTypeCode { get; set; } = string.Empty;
+    public string ReportingTypeName { get; set; } = string.Empty;
+    public string ApproverEmployeeCode { get; set; } = string.Empty;
+    public string ApproverName { get; set; } = string.Empty;
 }
 
 public sealed class EmployeeWorkHistoryItem

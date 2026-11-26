@@ -85,8 +85,7 @@ public sealed class LeaveCommentsController(
         var document=await GetDocument(documentId,token);
         if(document is null)return NotFound();
         var canView=await CanComment(document,actor.Value.EmployeeId,token)||
-            await pageAccessService.HasAccess(actor.Value.EmployeeId,"LEAVE_ALL_DOCUMENTS",token)||
-            await pageAccessService.HasAccess(actor.Value.EmployeeId,"LEAVE_REVISIONS",token);
+            await CanReadComments(document,actor.Value.EmployeeId,token);
         if(!canView)return Forbid();
 
         const string sql="""
@@ -113,9 +112,7 @@ public sealed class LeaveCommentsController(
         var document=await GetDocument(documentId,token);
         if(document is null)return NotFound();
         var canComment=await CanComment(document,actor.Value.EmployeeId,token);
-        if(!canComment&&
-           !await pageAccessService.HasAccess(actor.Value.EmployeeId,"LEAVE_ALL_DOCUMENTS",token)&&
-           !await pageAccessService.HasAccess(actor.Value.EmployeeId,"LEAVE_REVISIONS",token))return Forbid();
+        if(!canComment&&!await CanReadComments(document,actor.Value.EmployeeId,token))return Forbid();
 
         const string commentsSql="""
             SELECT id,author_employee_id,author_name,author_email,comment_text,created_at
@@ -480,6 +477,12 @@ public sealed class LeaveCommentsController(
         return await pageAccessService.HasAccess(actorId,"LEAVE_REVISIONS",token);
     }
 
+    private async Task<bool> CanReadComments(Document document, string actorId, CancellationToken token) =>
+        await pageAccessService.HasAccess(actorId, "LEAVE_ALL_DOCUMENTS", token) ||
+        await pageAccessService.HasAccess(actorId, "LEAVE_REVISIONS", token) ||
+        (document.LeaveTypeCode is "SICK" or "PERSONAL" &&
+            await pageAccessService.HasAccess(actorId, "LEAVE_VERIFY", token));
+
     private async Task<Document?> GetDocument(long id,CancellationToken token)
     {
         const string sql="""
@@ -487,8 +490,9 @@ public sealed class LeaveCommentsController(
                    creator_basic.email_address,document.approver_employee_id,document.approver_name,
                    approver_basic.email_address,
                    boss.employee_code,boss.full_name,boss.email_address,
-                   reporting.employee_code,reporting.full_name,reporting.email_address
+                   reporting.employee_code,reporting.full_name,reporting.email_address,leave_type.code
             FROM public.leave_documents document
+            JOIN public.leave_types leave_type ON leave_type.id=document.leave_type_id
             LEFT JOIN public.employees creator ON creator.employee_code=document.creator_employee_id
             LEFT JOIN public.employee_basic_info creator_basic ON creator_basic.employee_id=creator.id
             LEFT JOIN public.employee_company_info creator_company ON creator_company.employee_id=creator.id
@@ -538,7 +542,8 @@ public sealed class LeaveCommentsController(
             reader.IsDBNull(3)?null:reader.GetString(3),reader.IsDBNull(4)?null:reader.GetString(4),reader.GetString(5),
             reader.IsDBNull(6)?null:reader.GetString(6),
             reader.IsDBNull(7)?null:reader.GetString(7),reader.IsDBNull(8)?null:reader.GetString(8),reader.IsDBNull(9)?null:reader.GetString(9),
-            reader.IsDBNull(10)?null:reader.GetString(10),reader.IsDBNull(11)?null:reader.GetString(11),reader.IsDBNull(12)?null:reader.GetString(12)):null;
+            reader.IsDBNull(10)?null:reader.GetString(10),reader.IsDBNull(11)?null:reader.GetString(11),reader.IsDBNull(12)?null:reader.GetString(12),
+            reader.GetString(13)):null;
     }
     private async Task<(string EmployeeId,string Name,string? Email)?> GetActor(CancellationToken token)
     {
@@ -565,7 +570,7 @@ public sealed class LeaveCommentsController(
     private sealed record Document(long Id,string CreatorEmployeeId,string CreatorName,string? CreatorEmail,
         string? ApproverEmployeeId,string ApproverName,string? ApproverEmail,
         string? BossEmployeeId,string? BossName,string? BossEmail,
-        string? LeaveApproverEmployeeId,string? LeaveApproverName,string? LeaveApproverEmail);
+        string? LeaveApproverEmployeeId,string? LeaveApproverName,string? LeaveApproverEmail,string LeaveTypeCode);
     private sealed record Recipient(string? EmployeeId,string Name,string? Email,string Type);
     private sealed record CommentRow(long Id,string AuthorEmployeeId,string AuthorName,string? AuthorEmail,
         string Text,DateTimeOffset CreatedAt);

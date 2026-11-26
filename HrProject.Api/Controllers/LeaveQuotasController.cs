@@ -32,13 +32,23 @@ public sealed class LeaveQuotasController(
             SELECT q.id, q.employee_id, q.leave_type_id, t.name_th, q.quota_year,
                    q.quota_hours, usage.used_hours,
                    GREATEST(q.quota_hours - usage.used_hours, 0),
-                   q.notes, q.updated_at
+                   q.notes, q.updated_at,
+                   CASE WHEN t.code = 'VACATION' AND q.employee_id = @actor
+                             AND q.quota_year = EXTRACT(YEAR FROM @today::DATE)
+                        THEN GREATEST(0, LEAST(q.quota_hours - usage.used_hours,
+                            public.vacation_quota_date_capacity(q, (
+                                SELECT c.start_date
+                                FROM public.employees e
+                                JOIN public.employee_company_info c ON c.employee_id = e.id
+                                WHERE e.employee_code = q.employee_id
+                            ), @today)))
+                   END AS available_today_hours
             FROM public.leave_quotas q
             JOIN public.leave_types t ON t.id = q.leave_type_id
             LEFT JOIN LATERAL
             (
                 SELECT COALESCE(SUM(a.allocated_hours), 0) AS used_hours
-                FROM public.leave_document_quota_allocations a
+                FROM public.leave_quota_effective_allocations a
                 WHERE a.employee_id = q.employee_id
                   AND a.leave_type_id = q.leave_type_id
                   AND (a.source_quota_year = q.quota_year OR a.leave_year = q.quota_year)
@@ -53,6 +63,8 @@ public sealed class LeaveQuotasController(
         await using var command = dataSource.CreateCommand(sql);
         command.Parameters.Add(new NpgsqlParameter<int?>("year", year));
         command.Parameters.Add(new NpgsqlParameter<string?>("employee_id", employeeId));
+        command.Parameters.AddWithValue("actor", actor);
+        command.Parameters.AddWithValue("today", LeaveDateRules.BangkokToday);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
@@ -66,7 +78,10 @@ public sealed class LeaveQuotasController(
                 reader.GetDecimal(6),
                 reader.GetDecimal(7),
                 reader.IsDBNull(8) ? null : reader.GetString(8),
-                reader.GetFieldValue<DateTimeOffset>(9)));
+                reader.GetFieldValue<DateTimeOffset>(9))
+            {
+                AvailableTodayHours = reader.IsDBNull(10) ? null : reader.GetDecimal(10)
+            });
         }
 
         return Ok(result);
@@ -103,7 +118,7 @@ public sealed class LeaveQuotasController(
             LEFT JOIN LATERAL
             (
                 SELECT COALESCE(SUM(a.allocated_hours), 0) AS used_hours
-                FROM public.leave_document_quota_allocations a
+                FROM public.leave_quota_effective_allocations a
                 WHERE a.employee_id = q.employee_id
                   AND a.leave_type_id = q.leave_type_id
                   AND (a.source_quota_year = q.quota_year OR a.leave_year = q.quota_year)
@@ -263,7 +278,7 @@ public sealed class LeaveQuotasController(
             LEFT JOIN LATERAL
             (
                 SELECT COALESCE(SUM(a.allocated_hours), 0) AS used_hours
-                FROM public.leave_document_quota_allocations a
+                FROM public.leave_quota_effective_allocations a
                 WHERE a.employee_id = q.employee_id
                   AND a.leave_type_id = q.leave_type_id
                   AND (a.source_quota_year = q.quota_year OR a.leave_year = q.quota_year)

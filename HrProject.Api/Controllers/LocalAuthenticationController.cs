@@ -18,6 +18,7 @@ public sealed class LocalAuthenticationController(
     MicrosoftGraphMailService graphMailService,
     WorkflowEmailNotificationService workflowNotificationService,
     IWebHostEnvironment environment,
+    IConfiguration configuration,
     ILogger<LocalAuthenticationController> logger) : ControllerBase
 {
     private const string RefreshCookieName = "hr_local_refresh";
@@ -261,9 +262,7 @@ public sealed class LocalAuthenticationController(
                 return Forbid();
         }
 
-        var subject = new LocalUser(Guid.Empty, employeeId, username, string.Empty, true,
-            true, 0, null, true, string.Empty, string.Empty, string.Empty);
-        var hash = passwordHasher.HashPassword(subject, DefaultPassword);
+        var hash = HashInitialPassword(passwordHasher, employeeId, username);
         const string sql = """
             INSERT INTO public.local_user_accounts
                 (employee_id, username, normalized_username, password_hash,
@@ -627,12 +626,21 @@ public sealed class LocalAuthenticationController(
         Secure = !environment.IsDevelopment(),
         SameSite = SameSiteMode.Lax,
         Expires = DateTimeOffset.UtcNow.AddHours(12),
-        Path = "/api/local-auth"
+        Path = RefreshCookiePath
     };
 
     private void DeleteRefreshCookie() => Response.Cookies.Delete(
-        RefreshCookieName, new CookieOptions { Path = "/api/local-auth" });
+        RefreshCookieName, new CookieOptions { Path = RefreshCookiePath });
+
+    private string RefreshCookiePath => configuration["LocalJwt:CookiePath"] ?? "/api/local-auth";
     private string ClientIp => HttpContext.Connection.RemoteIpAddress?.ToString() ?? string.Empty;
+
+    internal static string HashInitialPassword(IPasswordHasher<LocalUser> hasher, string employeeId, string username)
+    {
+        var subject = new LocalUser(Guid.Empty, employeeId, username, string.Empty, true,
+            true, 0, null, true, string.Empty, string.Empty, string.Empty);
+        return hasher.HashPassword(subject, DefaultPassword);
+    }
 
     public sealed record LocalUser(
         Guid Id, string EmployeeId, string Username, string PasswordHash,

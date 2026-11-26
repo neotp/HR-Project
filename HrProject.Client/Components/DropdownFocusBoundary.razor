@@ -1,0 +1,31 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<div @ref="element" style="display: contents">
+    @ChildContent
+</div>
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public EventCallback OnLeave { get; set; }
+    private ElementReference element;
+    private DotNetObjectReference<DropdownFocusBoundary>? reference;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        reference = DotNetObjectReference.Create(this);
+        await JS.InvokeVoidAsync("hrDropdownFocus.attach", element, reference);
+    }
+
+    [JSInvokable]
+    public Task Leave() => OnLeave.InvokeAsync();
+
+    public async ValueTask DisposeAsync()
+    {
+        if (reference is null) return;
+        try { await JS.InvokeVoidAsync("hrDropdownFocus.detach", element); }
+        catch (JSDisconnectedException) { }
+        reference.Dispose();
+    }
+}

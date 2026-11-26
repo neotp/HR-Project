@@ -11,13 +11,13 @@
                 <p>จัดการวันหยุดนักขัตฤกษ์และวันเสาร์ที่บริษัทกำหนดให้เป็นวันทำงาน</p>
             </div>
             <div class="header-actions">
-                <a class="btn btn-pdf" href="/attendance/calendar-settings/templates">
+                <a class="btn btn-pdf" href="attendance/calendar-settings/templates">
                     จัดการ Template PDF
                 </a>
-                <a class="btn btn-pdf" href="@($"/attendance/calendar-settings/print/saturdays/{SelectedYear}")" target="_blank">
+                <a class="btn btn-pdf" href="@($"attendance/calendar-settings/print/saturdays/{SelectedYear}")" target="_blank">
                     PDF เสาร์ทำงาน
                 </a>
-                <a class="btn btn-pdf" href="@($"/attendance/calendar-settings/print/holidays/{SelectedYear}")" target="_blank">
+                <a class="btn btn-pdf" href="@($"attendance/calendar-settings/print/holidays/{SelectedYear}")" target="_blank">
                     PDF วันหยุด
                 </a>
                 <button class="btn btn-secondary-action" type="button"
@@ -76,7 +76,7 @@
         else
         {
             <div class="table-responsive">
-                <table class="table employee-table work-calendar-table">
+                <table class="table employee-table work-calendar-table mobile-card-table">
                     <thead>
                         <tr>
                             <th>วันที่</th>

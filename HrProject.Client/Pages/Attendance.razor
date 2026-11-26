@@ -95,37 +95,52 @@
                     {
                         var dayLeaveDocuments = GetLeaveDocuments(day.Date);
                         var dayEvents = GetCalendarEvents(day.Date);
+                        var dayItems = dayLeaveDocuments
+                            .Select(leave => (leave.StartTime, Leave: (LeaveDocumentDto?)leave, Event: (AttendanceCalendarEventDto?)null))
+                            .Concat(dayEvents.Select(calendarEvent =>
+                                (calendarEvent.StartTime, Leave: (LeaveDocumentDto?)null, Event: (AttendanceCalendarEventDto?)calendarEvent)))
+                            .OrderBy(item => item.StartTime)
+                            .ToList();
+                        var firstItem = dayItems.FirstOrDefault();
+                        var showCompact = dayItems.Count > 1;
+                        var eventListId = $"day-events-{day.Date:yyyy-MM-dd}";
                         var companyEvent = GetCompanyCalendarEvent(day.Date);
                         <div class="@GetDayCssClass(day)" @onclick="() => HandleDayClick(day)">
-                            <div class="day-layout @(dayLeaveDocuments.Count > 0 || dayEvents.Count > 0 || companyEvent is not null ? "has-calendar-items" : null)">
+                            <div class="day-layout">
                                 <button type="button" class="day-main-column"
                                         aria-label="@GetDayAriaLabel(day)">
                                     <span class="day-heading">
-                                        <span class="day-number">@day.Date.Day</span>
-                                        @if (day.Date == Today)
+                                        <span class="day-date">
+                                            <span class="day-number">@day.Date.Day</span>
+                                            @if (day.Date == Today)
+                                            {
+                                                <span class="today-label">วันนี้</span>
+                                            }
+                                        </span>
+                                        @if (day.Record is not null)
                                         {
-                                            <span class="today-label">วันนี้</span>
+                                            <span class="@GetRecordStatusCssClass(day.Record)">
+                                                <span class="status-dot" aria-hidden="true"></span>
+                                                @GetRecordStatusText(day.Record)
+                                            </span>
                                         }
                                     </span>
 
-                                    @if (day.Record is not null)
+                                    @if (day.Record is { RequiresReview: true })
                                     {
-                                        <span class="@GetRecordStatusCssClass(day.Record)">
-                                            <span class="status-dot" aria-hidden="true"></span>
-                                            @GetRecordStatusText(day.Record)
-                                        </span>
+                                        <span class="day-review-status attendance-status status-reviewrequired">รอตรวจสอบ</span>
+                                    }
 
-                                        @if (day.Record.LeaveDocument is null && !string.IsNullOrWhiteSpace(day.Record.ClockIn))
-                                        {
-                                            <span class="attendance-time">
-                                                <span>เข้า @day.Record.ClockIn</span>
-                                                <span>ออก @day.Record.ClockOut</span>
-                                            </span>
-                                        }
+                                    @if (day.Record is { LeaveDocument: null } record && !string.IsNullOrWhiteSpace(record.ClockIn))
+                                    {
+                                        <span class="attendance-time">
+                                            <span>เข้า @record.ClockIn</span>
+                                            <span>ออก @record.ClockOut</span>
+                                        </span>
                                     }
                                 </button>
 
-                                @if (dayLeaveDocuments.Count > 0 || dayEvents.Count > 0 || companyEvent is not null)
+                                @if (dayItems.Count > 0 || companyEvent is not null)
                                 {
                                     <div class="calendar-item-list">
                                         @if (companyEvent is not null)
@@ -133,36 +148,120 @@
                                             <article class="company-calendar-slot @GetCompanyEventCssClass(companyEvent.DayType)">
                                                 <span class="company-event-heading"><span aria-hidden="true">@(companyEvent.DayType == "PUBLIC_HOLIDAY" ? "★" : "▣")</span><strong>@companyEvent.Name</strong></span>
                                                 <span class="company-event-time">@(companyEvent.DayType == "WORKING_SATURDAY" ? GetScheduleHours(companyEvent.CalendarDate, " → ") : "ตลอดทั้งวัน")</span>
-                                                <small>@(companyEvent.DayType == "WORKING_SATURDAY" ? GetScheduleBreakLabel(companyEvent.CalendarDate) : "วันหยุดนักขัตฤกษ์")</small>
+                                                @if (companyEvent.DayType == "PUBLIC_HOLIDAY")
+                                                {
+                                                    <small>วันหยุดนักขัตฤกษ์</small>
+                                                }
                                             </article>
                                         }
                                         @foreach (var leaveDocument in dayLeaveDocuments)
                                         {
                                             var leaveEndTime = CalculateLeaveEndTime(leaveDocument.LeaveDate, leaveDocument.StartTime, leaveDocument.LeaveHours);
-                                            <button type="button"
-                                                    class="leave-document-slot @GetLeaveSlotCssClass(leaveDocument.Status)"
-                                                    aria-label="เปิดเอกสาร @leaveDocument.DocumentNo"
-                                                    @onclick:stopPropagation="true"
-                                                    @onclick="() => OpenLeaveDocument(leaveDocument.Id)">
-                                                <span class="leave-slot-heading">
-                                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v3M17 3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v14H4V6a1 1 0 0 1 1-1Z" /></svg>
-                                                    <strong>@leaveDocument.LeaveTypeName</strong>
-                                                </span>
-                                                <span class="leave-slot-time">@leaveDocument.StartTime.ToString("HH:mm") <i aria-hidden="true">→</i> @leaveEndTime.ToString("HH:mm")</span>
-                                                <small><i aria-hidden="true"></i>@GetLeaveDocumentStatusText(leaveDocument.Status)</small>
-                                            </button>
+                                            var leavePreviewId = $"calendar-leave-{leaveDocument.Id}";
+                                            var leaveStyle = GetLeaveSlotCssClass(leaveDocument.Status);
+                                            @if (firstItem.Leave?.Id == leaveDocument.Id)
+                                            {
+                                                <button type="button" class="leave-document-slot @(showCompact ? "is-compact" : null) @leaveStyle"
+                                                        popovertarget="@leavePreviewId" aria-haspopup="dialog"
+                                                        aria-label="ดูสรุปใบลา @leaveDocument.DocumentNo" @onclick:stopPropagation="true">
+                                                    @if (showCompact)
+                                                    {
+                                                        <time class="event-preview-time">@leaveDocument.StartTime.ToString("HH:mm")</time>
+                                                        <strong class="event-preview-title">@leaveDocument.LeaveTypeName</strong>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="leave-slot-heading">
+                                                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v3M17 3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v14H4V6a1 1 0 0 1 1-1Z" /></svg>
+                                                            <strong>@leaveDocument.LeaveTypeName</strong>
+                                                        </span>
+                                                        <span class="leave-slot-time">@leaveDocument.StartTime.ToString("HH:mm") <i aria-hidden="true">→</i> @leaveEndTime.ToString("HH:mm")</span>
+                                                        <small><i aria-hidden="true"></i>@GetLeaveDocumentStatusText(leaveDocument.Status)</small>
+                                                    }
+                                                </button>
+                                            }
+                                            <section @key="leaveDocument.Id" id="@leavePreviewId" class="calendar-popover calendar-leave-preview @leaveStyle"
+                                                     popover="auto" role="dialog" aria-labelledby="@(leavePreviewId + "-title")" @onclick:stopPropagation="true">
+                                                <header>
+                                                    <h3 id="@(leavePreviewId + "-title")">@leaveDocument.LeaveTypeName</h3>
+                                                    <button type="button" class="close-detail-button" popovertarget="@leavePreviewId"
+                                                            popovertargetaction="hide" aria-label="ปิดสรุปใบลา" autofocus>×</button>
+                                                </header>
+                                                <div class="leave-preview-summary">
+                                                    <div>@FormatFullDate(leaveDocument.LeaveDate)</div>
+                                                    <div class="leave-preview-time">
+                                                        <span>@leaveDocument.StartTime.ToString("HH:mm")–@leaveEndTime.ToString("HH:mm")</span>
+                                                        <span>@leaveDocument.LeaveHours.ToString("0.##") ชั่วโมง</span>
+                                                    </div>
+                                                    <span class="leave-preview-status">@GetLeaveDocumentStatusText(leaveDocument.Status)</span>
+                                                </div>
+                                                <footer>
+                                                    <span>@leaveDocument.DocumentNo</span>
+                                                    <button type="button" popovertarget="@leavePreviewId" popovertargetaction="hide"
+                                                            @onclick="() => OpenLeaveDocument(leaveDocument.Id)">เปิดเอกสารต้นฉบับ <span aria-hidden="true">↗</span></button>
+                                                </footer>
+                                            </section>
                                         }
-                                        @foreach (var calendarEvent in dayEvents)
+                                        @if (firstItem.Event is { } calendarEvent)
                                         {
                                             <button type="button"
-                                                    class="calendar-event-slot @GetEventTypeCssClass(calendarEvent.EventType)"
+                                                    class="calendar-event-slot @(showCompact ? "is-compact" : null) @GetEventTypeCssClass(calendarEvent.EventType)"
                                                     aria-label="@($"เปิด Event {GetEventDisplayTitle(calendarEvent)}")"
                                                     @onclick:stopPropagation="true"
                                                     @onclick="() => OpenEditEvent(calendarEvent)">
-                                                <span class="event-slot-heading"><span aria-hidden="true">@GetEventIcon(calendarEvent.EventType)</span><strong>@GetEventDisplayTitle(calendarEvent)</strong></span>
-                                                <span class="event-slot-time">@calendarEvent.StartTime.ToString("HH:mm") <i aria-hidden="true">→</i> @calendarEvent.EndTime.ToString("HH:mm")</span>
-                                                <small>@GetEventStatusText(calendarEvent.Status)</small>
+                                                @if (showCompact)
+                                                {
+                                                    <time class="event-preview-time">@calendarEvent.StartTime.ToString("HH:mm")</time>
+                                                    <strong class="event-preview-title">@GetEventDisplayTitle(calendarEvent)</strong>
+                                                }
+                                                else
+                                                {
+                                                    <span class="event-slot-heading"><span aria-hidden="true">@GetEventIcon(calendarEvent.EventType)</span><strong>@GetEventDisplayTitle(calendarEvent)</strong></span>
+                                                    <span class="event-slot-time">@calendarEvent.StartTime.ToString("HH:mm") <i aria-hidden="true">→</i> @calendarEvent.EndTime.ToString("HH:mm")</span>
+                                                    <small>@GetEventStatusText(calendarEvent.Status)</small>
+                                                }
                                             </button>
+                                        }
+                                        @if (showCompact)
+                                        {
+                                            <button type="button" class="event-more-button" popovertarget="@eventListId"
+                                                    aria-haspopup="dialog" aria-label="@($"ดูใบลาและ Event ทั้งหมด {dayItems.Count} รายการ วันที่ {FormatFullDate(day.Date)}")"
+                                                    @onclick:stopPropagation="true">+@(dayItems.Count - 1)</button>
+                                            <section @key="day.Date" id="@eventListId" class="calendar-popover day-event-list" popover="auto"
+                                                     role="dialog" aria-labelledby="@(eventListId + "-title")" @onclick:stopPropagation="true">
+                                                <header>
+                                                    <h3 id="@(eventListId + "-title")">@FormatFullDate(day.Date)</h3>
+                                                    <button type="button" class="close-detail-button" popovertarget="@eventListId"
+                                                            popovertargetaction="hide" aria-label="ปิดรายการใบลาและ Event" autofocus>×</button>
+                                                </header>
+                                                <ul>
+                                                    @foreach (var item in dayItems)
+                                                    {
+                                                        <li>
+                                                            @if (item.Leave is { } leave)
+                                                            {
+                                                                var endTime = CalculateLeaveEndTime(leave.LeaveDate, leave.StartTime, leave.LeaveHours);
+                                                                <button type="button" class="day-event-row @GetLeaveSlotCssClass(leave.Status)"
+                                                                        popovertarget="@($"calendar-leave-{leave.Id}")" aria-haspopup="dialog">
+                                                                    <span class="day-event-row-time">@leave.StartTime.ToString("HH:mm")–@endTime.ToString("HH:mm")</span>
+                                                                    <strong>@leave.LeaveTypeName</strong>
+                                                                    <small>@GetLeaveDocumentStatusText(leave.Status)</small>
+                                                                </button>
+                                                            }
+                                                            else if (item.Event is { } eventItem)
+                                                            {
+                                                                <button type="button" class="day-event-row @GetEventTypeCssClass(eventItem.EventType)"
+                                                                        popovertarget="@eventListId" popovertargetaction="hide"
+                                                                        @onclick="() => OpenEditEvent(eventItem)">
+                                                                    <span class="day-event-row-time">@eventItem.StartTime.ToString("HH:mm")–@eventItem.EndTime.ToString("HH:mm")</span>
+                                                                    <strong>@GetEventDisplayTitle(eventItem)</strong>
+                                                                    <small>@GetEventStatusText(eventItem.Status)</small>
+                                                                </button>
+                                                            }
+                                                        </li>
+                                                    }
+                                                </ul>
+                                            </section>
                                         }
                                     </div>
                                 }
@@ -213,6 +312,10 @@
                                 <span class="status-dot" aria-hidden="true"></span>
                                 @GetRecordStatusText(SelectedDay.Record)
                             </strong>
+                            @if (SelectedDay.Record.RequiresReview)
+                            {
+                                <strong class="attendance-status status-reviewrequired">รอตรวจสอบ</strong>
+                            }
                         </div>
                         <div class="detail-item">
                             <span>เวลาเข้างาน</span>
@@ -239,7 +342,7 @@
                         <span class="selected-company-icon" aria-hidden="true">@(selectedCompanyEvent.DayType == "PUBLIC_HOLIDAY" ? "★" : "▣")</span>
                         <div><small>รายการ</small><strong>@selectedCompanyEvent.Name</strong></div>
                         <div><small>ประเภท</small><strong>@(selectedCompanyEvent.DayType == "PUBLIC_HOLIDAY" ? "วันหยุดนักขัตฤกษ์" : "วันเสาร์ทำงาน")</strong></div>
-                        <div><small>เวลาทำงาน</small><strong>@(selectedCompanyEvent.DayType == "PUBLIC_HOLIDAY" ? "ไม่มีการตรวจ Attendance" : GetScheduleDetail(selectedCompanyEvent.CalendarDate))</strong></div>
+                        <div><small>เวลาทำงาน</small><strong>@(selectedCompanyEvent.DayType == "PUBLIC_HOLIDAY" ? "ไม่มีการตรวจ Attendance" : GetScheduleHours(selectedCompanyEvent.CalendarDate, "–"))</strong></div>
                         @if (!string.IsNullOrWhiteSpace(selectedCompanyEvent.Note))
                         {
                             <div class="selected-company-note"><small>หมายเหตุ</small><strong>@selectedCompanyEvent.Note</strong></div>
@@ -641,27 +744,6 @@
             : "ไม่พบเวลาทำงาน";
     }
 
-    private string? GetScheduleBreak(DateOnly date)
-    {
-        var schedule = GetEmployeeWorkSchedule(date);
-        return schedule?.BreakStart is { } start && schedule.BreakEnd is { } end
-            ? $"{start:HH:mm}–{end:HH:mm}"
-            : null;
-    }
-
-    private string GetScheduleBreakLabel(DateOnly date)
-    {
-        var breakHours = GetScheduleBreak(date);
-        return breakHours is null ? "วันเสาร์ทำงาน" : $"วันเสาร์ทำงาน · พัก {breakHours}";
-    }
-
-    private string GetScheduleDetail(DateOnly date)
-    {
-        var hours = GetScheduleHours(date, "–");
-        var breakHours = GetScheduleBreak(date);
-        return breakHours is null ? hours : $"{hours} · พัก {breakHours}";
-    }
-
     private static string GetCompanyEventCssClass(string dayType) =>
         dayType == "PUBLIC_HOLIDAY" ? "company-event-holiday" : "company-event-working-saturday";
 
@@ -887,7 +969,7 @@
     }
 
     private void OpenLeaveDocument(long documentId) =>
-        Navigation.NavigateTo($"/leave/documents?documentId={documentId}");
+        Navigation.NavigateToApp($"leave/documents?documentId={documentId}");
 
     private void ClearSelectedDay() => SelectedDay = null;
 
@@ -963,7 +1045,6 @@
         if (record.LateMinutes > 0) parts.Add($"มาสาย {record.LateMinutes} นาที");
         if (record.MissingMinutes > 0) parts.Add($"ขาดงาน {record.MissingMinutes} นาที");
         if (parts.Count == 0) parts.Add(GetStatusText(record.Status));
-        if (record.RequiresReview) parts.Add("รอตรวจสอบ");
         return string.Join(", ", parts);
     }
 
@@ -986,6 +1067,7 @@
     private string GetDayAriaLabel(CalendarDay day)
     {
         var status = day.Record is null ? "ยังไม่มีข้อมูล" : GetRecordStatusText(day.Record);
+        if (day.Record is { RequiresReview: true }) status += ", รอตรวจสอบ";
         return $"{FormatFullDate(day.Date)} สถานะ {status}";
     }
 
@@ -1002,22 +1084,7 @@
     private TimeOnly CalculateLeaveEndTime(DateOnly date, TimeOnly startTime, decimal leaveHours)
     {
         var schedule = GetEmployeeWorkSchedule(date);
-        var lunchStart = schedule?.BreakStart ?? new TimeOnly(12, 0);
-        var lunchEnd = schedule?.BreakEnd ?? new TimeOnly(13, 0);
-        var current = startTime >= lunchStart && startTime < lunchEnd ? lunchEnd : startTime;
-        var remainingMinutes = (double)leaveHours * 60;
-
-        if (current < lunchStart)
-        {
-            var minutesUntilLunch = (lunchStart.ToTimeSpan() - current.ToTimeSpan()).TotalMinutes;
-            if (remainingMinutes > minutesUntilLunch)
-            {
-                remainingMinutes -= minutesUntilLunch;
-                current = lunchEnd;
-            }
-        }
-
-        return current.AddMinutes(remainingMinutes);
+        return LeaveDateRules.CalculateEndTime(startTime, leaveHours, schedule?.BreakStart, schedule?.BreakEnd);
     }
 
     private static bool IsActiveLeaveDocument(LeaveDocumentDto? document) =>

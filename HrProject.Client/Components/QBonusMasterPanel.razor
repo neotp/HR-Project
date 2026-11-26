@@ -1,0 +1,135 @@
+@inject HttpClient Http
+
+<section class="content-card q-bonus-master">
+    <div class="content-card-header">Master การหัก Q Bonus และเหตุผล Waive</div>
+    <div class="content-card-body">
+        @if (!string.IsNullOrWhiteSpace(error)) { <p role="alert" class="text-danger">@error</p> }
+        @if (!string.IsNullOrWhiteSpace(message)) { <p role="status">@message</p> }
+        <h3>อัตราขาดงานและมาสาย</h3>
+        <p>มาสายใช้อัตราที่มีผลวันเริ่ม Q; ขาดงานใช้อัตราของวันที่เกิดรายการ ผล Q อัปเดตอัตโนมัติเมื่อเปลี่ยน Policy หรือข้อมูลต้นทาง</p>
+        <div class="q-bonus-policy-grid">
+            <label>มีผลตั้งแต่ <input type="date" @bind="policyDate" /></label>
+            <label>มาสายต่อครั้ง (%) <input type="number" min="0" max="100" step="0.001" @bind="latePerOccurrence" /></label>
+            <label>นาทีแรกไม่หักตามนาที <input type="number" min="0" @bind="lateGrace" /></label>
+            <label>ช่วงนาทีหลังจากนั้น <input type="number" min="1" @bind="lateStepMinutes" /></label>
+            <label>หักต่อช่วง (%) <input type="number" min="0" max="100" step="0.001" @bind="latePerStep" /></label>
+            <label>ขาดงานต่อ 8 ชั่วโมง (%) <input type="number" min="0" max="100" step="0.001" @bind="absentPerDay" /></label>
+            <label>ลาป่วยมีใบรับรองแพทย์ต่อ 8 ชั่วโมง (%) <input type="number" min="0" max="100" step="0.001" @bind="sickWithCertificate" /></label>
+        </div>
+        <button class="btn btn-primary" type="button" disabled="@saving" @onclick="SavePolicy">บันทึกอัตรา</button>
+        @if (policies.Count > 0)
+        {
+            <div class="q-bonus-policy-versions">
+                <strong>อัตราที่บันทึกไว้:</strong>
+                @foreach (var policy in policies)
+                {
+                    <button class="btn btn-reset" type="button" @onclick="() => SelectPolicy(policy)">
+                        @policy.EffectiveFrom.ToString("dd/MM/yyyy")
+                    </button>
+                }
+            </div>
+        }
+        <h3>เหตุผล Waive (เฉพาะลากิจไม่รับเงินเดือน)</h3>
+        <div class="table-responsive">
+            <table class="table mobile-card-table">
+                <thead><tr><th>รหัส</th><th>เหตุผล</th><th>Waive ต่อ 8 ชั่วโมง (%)</th><th>ใช้งาน</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var reason in reasons)
+                    {
+                        <tr>
+                            <td>@reason.Code</td>
+                            <td><input aria-label="เหตุผล Waive" @bind="reason.NameTh" /></td>
+                            <td><input aria-label="เปอร์เซ็นต์ Waive" type="number" min="0" max="100" step="0.001" @bind="reason.WaivePercentPerDay" /></td>
+                            <td><input aria-label="เปิดใช้งาน" type="checkbox" @bind="reason.IsActive" /></td>
+                            <td><button class="btn btn-primary" type="button" disabled="@saving" @onclick="() => SaveReason(reason)">บันทึก</button></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</section>
+
+@code {
+    private readonly List<QBonusPolicyDto> policies = [];
+    private readonly List<EditableReason> reasons = [];
+    private DateTime policyDate = new(2026, 1, 1);
+    private decimal latePerOccurrence = 1.5m;
+    private int lateGrace = 30;
+    private int lateStepMinutes = 30;
+    private decimal latePerStep = 5m;
+    private decimal absentPerDay = 20m;
+    private decimal sickWithCertificate = 5m;
+    private bool saving;
+    private string? error;
+    private string? message;
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    private async Task Load()
+    {
+        try
+        {
+            policies.Clear();
+            policies.AddRange(await Http.GetFromJsonAsync<List<QBonusPolicyDto>>("api/q-bonus/policies") ?? []);
+            reasons.Clear();
+            var loaded = await Http.GetFromJsonAsync<List<QBonusWaiveReasonDto>>(
+                "api/q-bonus/waive-reasons?includeInactive=true") ?? [];
+            reasons.AddRange(loaded.Select(item => new EditableReason(item)));
+            if (policies.Count > 0) SelectPolicy(policies[0]);
+        }
+        catch (Exception exception) { error = $"โหลด Master Q Bonus ไม่สำเร็จ: {exception.Message}"; }
+    }
+
+    private void SelectPolicy(QBonusPolicyDto policy)
+    {
+        policyDate = policy.EffectiveFrom.ToDateTime(TimeOnly.MinValue);
+        latePerOccurrence = policy.LatePerOccurrencePercent;
+        lateGrace = policy.LateGraceMinutes;
+        lateStepMinutes = policy.LateStepMinutes;
+        latePerStep = policy.LatePerStepPercent;
+        absentPerDay = policy.AbsentPerDayPercent;
+        sickWithCertificate = policy.SickWithCertificatePercent;
+    }
+
+    private async Task SavePolicy()
+    {
+        var effectiveDate = DateOnly.FromDateTime(policyDate);
+        saving = true; error = message = null;
+        try
+        {
+            var response = await Http.PutAsJsonAsync("api/q-bonus/policies",
+                new SaveQBonusPolicyRequest(effectiveDate, latePerOccurrence, lateGrace,
+                    lateStepMinutes, latePerStep, absentPerDay, sickWithCertificate));
+            if (!response.IsSuccessStatusCode) error = await response.Content.ReadAsStringAsync();
+            else { message = "บันทึกอัตราแล้ว"; await Load(); }
+        }
+        catch (Exception exception) { error = exception.Message; }
+        finally { saving = false; }
+    }
+
+    private async Task SaveReason(EditableReason reason)
+    {
+        saving = true; error = message = null;
+        try
+        {
+            var response = await Http.PutAsJsonAsync($"api/q-bonus/waive-reasons/{reason.Id}",
+                new SaveQBonusWaiveReasonRequest(reason.Code, reason.NameTh,
+                    "PERSONAL", reason.WaivePercentPerDay, reason.DisplayOrder, reason.IsActive));
+            if (!response.IsSuccessStatusCode) error = await response.Content.ReadAsStringAsync();
+            else { message = "บันทึกเหตุผล Waive แล้ว"; await Load(); }
+        }
+        catch (Exception exception) { error = exception.Message; }
+        finally { saving = false; }
+    }
+
+    private sealed class EditableReason(QBonusWaiveReasonDto item)
+    {
+        public long Id { get; } = item.Id;
+        public string Code { get; } = item.Code;
+        public string NameTh { get; set; } = item.NameTh;
+        public decimal WaivePercentPerDay { get; set; } = item.WaivePercentPerDay;
+        public int DisplayOrder { get; } = item.DisplayOrder;
+        public bool IsActive { get; set; } = item.IsActive;
+    }
+}

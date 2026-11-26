@@ -27,6 +27,7 @@ public sealed class SystemMasterDataController(
         new("EMPLOYMENT_TYPE", "ประเภทพนักงาน", 70),
         new("WORK_SCHEDULE", "เวลาทำงาน", 80),
         new("WORK_LOCATION", "สถานที่ทำงาน", 90),
+        new("REPORTING_TO_TYPE", "ประเภท Reporting To", 95),
         new("TITLE", "คำนำหน้าชื่อ", 100),
         new("RELIGION", "ศาสนา", 110),
         new("BLOOD_TYPE", "กรุ๊ปเลือด", 120),
@@ -492,7 +493,7 @@ public sealed class SystemMasterDataController(
     {
         const string sql = """
             SELECT id, code, name_th, name_en, counts_as_work_time,
-                   display_order, is_active, updated_at
+                   display_order, is_active, updated_at, allow_coverage_with_office_scan
             FROM public.attendance_event_types
             WHERE (@include_inactive OR is_active = TRUE)
             ORDER BY display_order, name_th, id
@@ -530,6 +531,14 @@ public sealed class SystemMasterDataController(
         if (!IsGenericCategory(category) || string.IsNullOrWhiteSpace(code) ||
             string.IsNullOrWhiteSpace(request.NameTh) || request.DisplayOrder < 0)
             return BadRequest("กรุณากรอกรหัส ชื่อ และลำดับให้ถูกต้อง");
+        if (id.HasValue)
+        {
+            var currentItem = await FindItem(id.Value, cancellationToken);
+            if (currentItem?.CategoryCode == "REPORTING_TO_TYPE" &&
+                (category != "REPORTING_TO_TYPE" || code != currentItem.ItemCode ||
+                 (code == "LEAVE_APPROVE" && !request.IsActive)))
+                return BadRequest("ประเภท Reporting To ที่มีอยู่แล้วเปลี่ยนรหัสหรือหมวดไม่ได้ และประเภทอนุมัติลาต้องเปิดใช้งาน");
+        }
 
         var parentCategory = ParentCategory(category);
         var parentItemId = parentCategory is null ? null : request.ParentItemId;
@@ -642,15 +651,17 @@ public sealed class SystemMasterDataController(
 
         const string insertSql = """
             INSERT INTO public.attendance_event_types
-                (code, name_th, name_en, counts_as_work_time, display_order, is_active)
+                (code, name_th, name_en, counts_as_work_time, display_order, is_active, allow_coverage_with_office_scan)
             VALUES
-                (@code, @name_th, @name_en, @counts_as_work_time, @display_order, @is_active)
+                (@code, @name_th, @name_en, @counts_as_work_time, @display_order, @is_active,
+                 COALESCE(@allow_coverage_with_office_scan, FALSE))
             RETURNING id
             """;
         const string updateSql = """
             UPDATE public.attendance_event_types SET
                 code = @code, name_th = @name_th, name_en = @name_en,
                 counts_as_work_time = @counts_as_work_time,
+                allow_coverage_with_office_scan = COALESCE(@allow_coverage_with_office_scan, allow_coverage_with_office_scan),
                 display_order = @display_order, is_active = @is_active
             WHERE id = @id
             RETURNING id
@@ -663,6 +674,7 @@ public sealed class SystemMasterDataController(
             command.Parameters.AddWithValue("name_th", request.NameTh.Trim());
             command.Parameters.Add(new NpgsqlParameter<string?>("name_en", NullIfEmpty(request.NameEn)));
             command.Parameters.AddWithValue("counts_as_work_time", request.CountsAsWorkTime);
+            command.Parameters.Add(new NpgsqlParameter<bool?>("allow_coverage_with_office_scan", request.AllowCoverageWithOfficeScan));
             command.Parameters.AddWithValue("display_order", request.DisplayOrder);
             command.Parameters.AddWithValue("is_active", request.IsActive);
             var savedId = (long?)await command.ExecuteScalarAsync(cancellationToken);
@@ -731,7 +743,7 @@ public sealed class SystemMasterDataController(
     {
         const string sql = """
             SELECT id, code, name_th, name_en, counts_as_work_time,
-                   display_order, is_active, updated_at
+                   display_order, is_active, updated_at, allow_coverage_with_office_scan
             FROM public.attendance_event_types
             WHERE id = @id
             """;
@@ -744,7 +756,7 @@ public sealed class SystemMasterDataController(
     private static AttendanceEventTypeMasterDto ReadAttendanceEventType(NpgsqlDataReader reader) => new(
         reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
         reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetBoolean(4),
-        reader.GetInt32(5), reader.GetBoolean(6), reader.GetFieldValue<DateTimeOffset>(7));
+        reader.GetInt32(5), reader.GetBoolean(6), reader.GetFieldValue<DateTimeOffset>(7), reader.GetBoolean(8));
 
     private static bool IsGenericCategory(string? category) =>
         Categories.Any(item => !item.IsLeaveType && !item.IsAttendanceEventType &&

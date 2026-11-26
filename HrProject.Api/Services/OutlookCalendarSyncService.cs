@@ -208,7 +208,7 @@ public sealed class OutlookCalendarSyncService(
 
         var calendarEvent = new Dictionary<string, object?>
         {
-            ["subject"] = $"Test [{(isPending ? "รออนุมัติ" : "อนุมัติแล้ว")}] {document.LeaveTypeName} - {document.DocumentNo}",
+            ["subject"] = $"[{(isPending ? "รออนุมัติ" : "อนุมัติแล้ว")}] {document.LeaveTypeName} - {document.DocumentNo}",
             ["body"] = new { contentType = "HTML", content = body },
             ["start"] = new { dateTime = $"{graphDate}T{document.StartTime:HH:mm:ss}", timeZone = TimeZone },
             ["end"] = new { dateTime = $"{graphDate}T{endTime:HH:mm:ss}", timeZone = TimeZone },

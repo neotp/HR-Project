@@ -1,7 +1,9 @@
+<DropdownFocusBoundary OnLeave="CloseDropdown">
 <div class="string-search-select">
     <input type="text"
            value="@searchText"
            placeholder="@Placeholder"
+           aria-label="@AriaLabel"
            autocomplete="off"
            disabled="@Disabled"
            role="combobox"
@@ -9,7 +11,7 @@
            aria-autocomplete="list"
            @onfocus="Open"
            @oninput="Search"
-           @onblur="CloseAfterSelectionAsync" />
+            />
     <span class="chevron" aria-hidden="true">⌄</span>
 
     @if (isOpen && !Disabled)
@@ -33,30 +35,37 @@
                             role="option"
                             aria-selected="@string.Equals(item, Value, StringComparison.OrdinalIgnoreCase)"
                             @onmousedown:preventDefault="true"
-                            @onclick="() => SelectAsync(item)">@item</button>
+                            @onclick="() => SelectAsync(item)">@DisplayText(item)</button>
                 }
             }
         </div>
     }
 </div>
 
+</DropdownFocusBoundary>
+
 @code {
+
     [Parameter] public IReadOnlyList<string> Items { get; set; } = [];
+    [Parameter] public IReadOnlyDictionary<string, string> Labels { get; set; } = new Dictionary<string, string>();
     [Parameter] public string Value { get; set; } = string.Empty;
     [Parameter] public EventCallback<string> ValueChanged { get; set; }
     [Parameter] public bool Disabled { get; set; }
     [Parameter] public bool AllowEmpty { get; set; } = true;
     [Parameter] public string Placeholder { get; set; } = "-- เลือกหรือพิมพ์ค้นหา --";
+    [Parameter] public string? AriaLabel { get; set; }
     [Parameter] public string AllText { get; set; } = "ทั้งหมด";
 
     private string searchText = string.Empty;
+    private string filterText = string.Empty;
     private string synchronizedValue = string.Empty;
     private bool isOpen;
 
     private List<string> FilteredItems => Items
         .Where(item => !string.IsNullOrWhiteSpace(item))
-        .Where(item => searchText.Trim().Length == 0 ||
-            item.Contains(searchText.Trim(), StringComparison.OrdinalIgnoreCase))
+        .Where(item => filterText.Trim().Length == 0 ||
+            item.Contains(filterText.Trim(), StringComparison.OrdinalIgnoreCase) ||
+            DisplayText(item).Contains(filterText.Trim(), StringComparison.OrdinalIgnoreCase))
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .Take(150)
         .ToList();
@@ -68,36 +77,41 @@
             return;
 
         synchronizedValue = nextValue;
-        searchText = nextValue;
+        searchText = DisplayText(nextValue);
     }
 
     private void Open()
     {
-        searchText = synchronizedValue;
+        searchText = DisplayText(synchronizedValue);
+        filterText = string.Empty;
         isOpen = true;
     }
 
     private void Search(ChangeEventArgs args)
     {
         searchText = args.Value?.ToString() ?? string.Empty;
+        filterText = searchText;
         isOpen = true;
     }
 
     private async Task SelectAsync(string value)
     {
         synchronizedValue = value;
-        searchText = value;
+        searchText = DisplayText(value);
+        filterText = string.Empty;
         isOpen = false;
         await ValueChanged.InvokeAsync(value);
     }
 
-    private async Task CloseAfterSelectionAsync()
+    private void CloseDropdown()
     {
-        await Task.Delay(160);
         if (!isOpen)
             return;
 
         isOpen = false;
-        searchText = synchronizedValue;
+        searchText = DisplayText(synchronizedValue);
+        filterText = string.Empty;
     }
+
+    private string DisplayText(string value) => Labels.TryGetValue(value, out var label) ? label : value;
 }

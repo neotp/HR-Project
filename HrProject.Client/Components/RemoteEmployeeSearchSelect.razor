@@ -3,17 +3,19 @@
 @implements IDisposable
 @inject IHttpClientFactory HttpClientFactory
 
+<DropdownFocusBoundary OnLeave="CloseDropdown">
 <div class="remote-employee-combobox">
     <input type="text"
            value="@searchText"
            @oninput="SearchChanged"
            placeholder="@Placeholder"
+           aria-label="@AriaLabel"
            autocomplete="off"
            role="combobox"
            aria-expanded="@isOpen"
            aria-autocomplete="list"
            @onfocus="Open"
-           @onblur="CloseAfterSelection" />
+            />
     @if (synchronizedValue.Length > 0)
     {
         <button class="remote-employee-clear" type="button" aria-label="ล้างพนักงานที่เลือก"
@@ -40,7 +42,9 @@
                 @foreach (var employee in options)
                 {
                     <button type="button" class="remote-employee-option" role="option"
-                            @onmousedown:preventDefault="true" @onclick="() => SelectEmployee(employee)">
+                            @onmousedown:preventDefault="true"
+
+                            @onclick="() => SelectEmployee(employee)">
                         <strong>@employee.FullName (@EmployeeCodeFormat.Display(employee.EmployeeCode))</strong>
                         <span>@EmployeeDetails(employee)</span>
                     </button>
@@ -50,13 +54,17 @@
     }
 </div>
 
+</DropdownFocusBoundary>
+
 @code {
+
     [Parameter] public string Value { get; set; } = string.Empty;
     [Parameter] public EventCallback<string> ValueChanged { get; set; }
     [Parameter] public EventCallback<Employee?> EmployeeChanged { get; set; }
     [Parameter] public string SelectedDisplayText { get; set; } = string.Empty;
     [Parameter] public string ExcludeEmployeeCode { get; set; } = string.Empty;
     [Parameter] public string Placeholder { get; set; } = "-- เลือกหรือพิมพ์ค้นหาพนักงาน --";
+    [Parameter] public string? AriaLabel { get; set; }
 
     private readonly List<Employee> options = [];
     private string searchText = string.Empty;
@@ -77,14 +85,19 @@
 
         synchronizedValue = nextValue;
         synchronizedDisplayText = nextDisplayText;
-        selectedDisplayText = synchronizedValue.Length == 0 ? string.Empty : nextDisplayText;
+        var selected = options.FirstOrDefault(employee => string.Equals(
+            employee.EmployeeCode, synchronizedValue, StringComparison.OrdinalIgnoreCase));
+        selectedDisplayText = nextDisplayText;
+        if (selectedDisplayText.Length == 0 && synchronizedValue.Length > 0)
+            selectedDisplayText = selected is null ? EmployeeCodeFormat.Display(synchronizedValue)
+                : $"{selected.FullName} ({EmployeeCodeFormat.Display(selected.EmployeeCode)})";
         searchText = selectedDisplayText;
     }
 
     private async Task Open()
     {
         isOpen = true;
-        if (options.Count == 0) await QueueSearch(searchText, false);
+        await QueueSearch(string.Empty, false);
     }
 
     private async Task SearchChanged(ChangeEventArgs args)
@@ -125,6 +138,10 @@
 
     private async Task SelectEmployee(Employee employee)
     {
+        if (!isOpen) return;
+        searchCancellation?.Cancel();
+        searchVersion++;
+        isLoading = false;
         searchText = selectedDisplayText = $"{employee.FullName} ({EmployeeCodeFormat.Display(employee.EmployeeCode)})";
         synchronizedValue = employee.EmployeeCode;
         isOpen = false;
@@ -135,6 +152,8 @@
     private async Task ClearSelection()
     {
         searchCancellation?.Cancel();
+        searchVersion++;
+        isLoading = false;
         searchText = selectedDisplayText = string.Empty;
         synchronizedValue = string.Empty;
         isOpen = false;
@@ -143,9 +162,8 @@
         await EmployeeChanged.InvokeAsync(null);
     }
 
-    private async Task CloseAfterSelection()
+    private void CloseDropdown()
     {
-        await Task.Delay(150);
         isOpen = false;
         if (synchronizedValue.Length > 0) searchText = selectedDisplayText;
     }

@@ -29,15 +29,56 @@ public sealed class EmployeeEditRequestsController(
         "personal.currentAddress", "personal.idCardAddress", "personal.houseRegistrationAddress",
         "personal.idCardSameAsCurrent", "personal.idCardProvince", "personal.idCardDistrict",
         "personal.idCardSubdistrict", "personal.idCardPostalCode",
-        "personal.houseRegistrationSameAsCurrent", "personal.houseRegistrationProvince",
+        "personal.houseRegistrationSameAsCurrent", "personal.houseRegistrationSameAsIdCard", "personal.houseRegistrationProvince",
         "personal.houseRegistrationDistrict", "personal.houseRegistrationSubdistrict",
         "personal.houseRegistrationPostalCode",
         "personal.emergencyContactName", "personal.emergencyContactPhone", "personal.emergencyContactAddress",
+        "personal.emergencyContactProvince", "personal.emergencyContactDistrict",
+        "personal.emergencyContactSubdistrict", "personal.emergencyContactPostalCode",
         "education.history",
         "education.level", "education.institution", "education.major",
         "education.graduationYear",
         "documents.add"
     ];
+
+    private static readonly Dictionary<string, string> CompanyFields = new()
+    {
+        ["lotusNotesEmail"] = "Email for Lotus Notes",
+        ["email"] = "Email 1 (ใช้ Login)",
+        ["internal.email2"] = "Email",
+        ["internal.company"] = "บริษัท",
+        ["internal.businessUnit"] = "Business Unit",
+        ["internal.department"] = "แผนก",
+        ["internal.position"] = "ตำแหน่ง",
+        ["internal.supervisor"] = "หัวหน้างาน",
+        ["internal.supervisorEmployeeId"] = "รหัสหัวหน้างาน",
+        ["internal.leaveApprover"] = "Reporting To (Leave Approve)",
+        ["internal.leaveApproverEmployeeId"] = "รหัสผู้อนุมัติลา",
+        ["internal.buddy"] = "Buddy",
+        ["internal.workSchedule"] = "เวลาทำงานในโปรแกรมดึงเวลาทำงาน",
+        ["internal.extension"] = "Ext. ภายใน",
+        ["internal.directPhone"] = "เบอร์โทรสายตรง",
+        ["internal.companyMobile"] = "เบอร์มือถือบริษัท",
+        ["internal.branchName"] = "ชื่อสาขา",
+        ["internal.residenceProvince"] = "จังหวัดที่อาศัยอยู่",
+        ["internal.responsibilityProvince"] = "จังหวัดที่ให้ดูแล",
+        ["internal.checklistType"] = "ประเภท Checklist",
+        ["internal.productsResponsible"] = "สินค้าที่ให้ขาย",
+        ["internal.employmentType"] = "ประเภทพนักงาน",
+        ["internal.startDate"] = "วันที่เริ่มงาน",
+        ["internal.workExperienceType"] = "ประสบการณ์การทำงาน",
+        ["internal.hasCompanyParking"] = "บริษัทมีที่จอดรถให้",
+        ["internal.canTravelUpcountry"] = "สามารถเดินทางไปต่างจังหวัดได้",
+        ["internal.employeeStatus"] = "สถานะพนักงาน",
+        ["internal.excludeAttendance"] = "ไม่ต้องคำนวณการมาทำงาน"
+    };
+
+    private static bool IsCompanyField(EmployeeFieldChangeDto change) =>
+        CompanyFields.ContainsKey(change.FieldKey) ||
+        EmployeesController.TryGetReportingTypeId(change.FieldKey, out _);
+
+    private static bool IsAllowedField(EmployeeFieldChangeDto change) =>
+        AllowedFields.Contains(change.FieldKey) || IsCompanyField(change);
 
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<EmployeeEditRequestDto>>> GetAll(
@@ -290,7 +331,7 @@ public sealed class EmployeeEditRequestsController(
 
         var changes = request.Changes?
             .Where(change =>
-                AllowedFields.Contains(change.FieldKey) &&
+                IsAllowedField(change) &&
                 !string.Equals(change.OldValue, change.NewValue, StringComparison.Ordinal))
             .GroupBy(change => change.FieldKey, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.First())
@@ -302,7 +343,6 @@ public sealed class EmployeeEditRequestsController(
         if (string.IsNullOrWhiteSpace(request.EmployeeId) ||
             string.IsNullOrWhiteSpace(request.EmployeeName) ||
             changes.Count == 0 ||
-            changes.Count > AllowedFields.Count ||
             changes.Any(change => string.IsNullOrWhiteSpace(change.FieldName)) ||
             string.IsNullOrWhiteSpace(request.RequestReason) ||
             string.IsNullOrWhiteSpace(request.RequestedBy) ||
@@ -328,6 +368,13 @@ public sealed class EmployeeEditRequestsController(
 
         var isOwnRequest = string.Equals(
             actor, request.EmployeeId, StringComparison.OrdinalIgnoreCase);
+        if (changes.Any(IsCompanyField))
+        {
+            if (!isOwnRequest)
+                return Forbid();
+            if (changes.Any(change => !IsCompanyField(change)))
+                return BadRequest("กรุณาส่งคำขอแก้ไขข้อมูลภายในบริษัทแยกจากข้อมูลในแท็บอื่น");
+        }
         if (!isOwnRequest)
         {
             var canRequestForOthers = await actionPermissionService.HasPermission(
@@ -359,6 +406,8 @@ public sealed class EmployeeEditRequestsController(
             string.Equals(change.FieldKey, "internal.employeeStatus", StringComparison.OrdinalIgnoreCase));
         if (employeeStatusChange is not null && !EmployeeStatusValues.IsValid(employeeStatusChange.NewValue))
             return BadRequest("สถานะพนักงานต้องเป็น พนักงาน หรือ ลาออก เท่านั้น");
+        var companyError = await PrepareCompanyChanges(changes, cancellationToken);
+        if (companyError is not null) return BadRequest(companyError);
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
@@ -488,7 +537,7 @@ public sealed class EmployeeEditRequestsController(
         var existingChanges = existing.Changes.ToDictionary(
             change => change.FieldKey, StringComparer.OrdinalIgnoreCase);
         var changes = request.Changes?
-            .Where(change => AllowedFields.Contains(change.FieldKey))
+            .Where(IsAllowedField)
             .GroupBy(change => change.FieldKey, StringComparer.OrdinalIgnoreCase)
             .Select(group =>
             {
@@ -501,6 +550,13 @@ public sealed class EmployeeEditRequestsController(
             .ToList() ?? [];
         if (changes.Count == 0 || string.IsNullOrWhiteSpace(request.RequestReason))
             return BadRequest("กรุณาระบุข้อมูลที่ต้องการแก้ไขและเหตุผล");
+        if (changes.Any(IsCompanyField))
+        {
+            if (!string.Equals(actor, existing.EmployeeId, StringComparison.OrdinalIgnoreCase))
+                return Forbid();
+            if (changes.Any(change => !IsCompanyField(change)))
+                return BadRequest("กรุณาส่งคำขอแก้ไขข้อมูลภายในบริษัทแยกจากข้อมูลในแท็บอื่น");
+        }
         var updatedProfileImage = changes.FirstOrDefault(change =>
             string.Equals(change.FieldKey, "profileImage", StringComparison.OrdinalIgnoreCase));
         if (updatedProfileImage is not null && !IsValidProfileImage(updatedProfileImage.NewValue))
@@ -509,6 +565,8 @@ public sealed class EmployeeEditRequestsController(
             string.Equals(change.FieldKey, "internal.employeeStatus", StringComparison.OrdinalIgnoreCase));
         if (updatedEmployeeStatus is not null && !EmployeeStatusValues.IsValid(updatedEmployeeStatus.NewValue))
             return BadRequest("สถานะพนักงานไม่ถูกต้อง");
+        var companyError = await PrepareCompanyChanges(changes, cancellationToken);
+        if (companyError is not null) return BadRequest(companyError);
         var additions = request.NewAttachments?.ToList() ?? [];
         var existingAttachmentIds = existing.Attachments.Select(item => item.Id).ToHashSet();
         var removedAttachmentIds = (request.RemovedAttachmentIds ?? [])
@@ -725,9 +783,24 @@ public sealed class EmployeeEditRequestsController(
         var queuedForLotusNotes = false;
         if (newStatus == "APPROVED")
         {
-            var employeeId = await EmployeesController.ApplyApprovedChanges(
-                connection, transaction, pendingRequest.EmployeeId,
-                pendingRequest.Changes, cancellationToken);
+            long? employeeId;
+            try
+            {
+                employeeId = await EmployeesController.ApplyApprovedChanges(
+                    connection, transaction, pendingRequest.EmployeeId,
+                    pendingRequest.Changes, cancellationToken);
+            }
+            catch (ArgumentException exception) when (pendingRequest.Changes.Any(IsCompanyField))
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return Conflict(exception.Message);
+            }
+            catch (PostgresException exception) when (
+                pendingRequest.Changes.Any(IsCompanyField) && exception.SqlState == PostgresErrorCodes.UniqueViolation)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return Conflict("ข้อมูลที่ขอแก้ไขมีค่าซ้ำในระบบ จึงยังไม่ได้อนุมัติคำขอ");
+            }
             if (!employeeId.HasValue)
             {
                 await transaction.RollbackAsync(cancellationToken);
@@ -749,7 +822,7 @@ public sealed class EmployeeEditRequestsController(
                 ? $"{identity.FirstName} {identity.LastName}".Trim()
                 : identity.EmployeeName;
             var payload = LotusNotesEmployeePayloadBuilder.BuildApprovedChanges(
-                pendingRequest.Changes, resolvedThaiFullName);
+                pendingRequest.Changes, resolvedThaiFullName, identity.EmergencyContactAddress);
 
             if (payload is not null)
             {
@@ -803,6 +876,43 @@ public sealed class EmployeeEditRequestsController(
         return Ok(await FindById(id, cancellationToken)); */
     }
 
+    private async Task<string?> PrepareCompanyChanges(
+        List<EmployeeFieldChangeDto> changes, CancellationToken cancellationToken)
+    {
+        for (var index = 0; index < changes.Count; index++)
+        {
+            var change = changes[index];
+            if (CompanyFields.TryGetValue(change.FieldKey, out var label))
+            {
+                var value = change.NewValue?.Trim() ?? string.Empty;
+                if (change.FieldKey == "internal.workSchedule" &&
+                    !await WorkScheduleValueValidator.IsKnownAsync(dataSource, value, cancellationToken))
+                    return WorkScheduleValueValidator.InvalidMessage;
+                if (change.FieldKey == "internal.startDate" && value.Length != 0 &&
+                    !DateOnly.TryParseExact(value, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.None, out _))
+                    return "วันที่เริ่มงานไม่ถูกต้อง";
+                if ((change.FieldKey == "internal.excludeAttendance" ||
+                    (change.FieldKey is "internal.hasCompanyParking" or "internal.canTravelUpcountry" && value.Length != 0)) &&
+                    !bool.TryParse(value, out _))
+                    return $"ค่า {label} ไม่ถูกต้อง";
+                changes[index] = change with { FieldName = label, NewValue = value };
+            }
+            else if (EmployeesController.TryGetReportingTypeId(change.FieldKey, out var typeId))
+            {
+                await using var command = dataSource.CreateCommand("""
+                    SELECT name_th FROM public.system_master_items
+                    WHERE id=@id AND category_code='REPORTING_TO_TYPE' AND is_active AND item_code<>'LEAVE_APPROVE'
+                    """);
+                command.Parameters.AddWithValue("id", typeId);
+                if (await command.ExecuteScalarAsync(cancellationToken) is not string typeName)
+                    return "ประเภท Reporting To ไม่ถูกต้อง";
+                changes[index] = change with { FieldName = $"Reporting To – {typeName}" };
+            }
+        }
+        return null;
+    }
+
     private static async Task<LotusNotesEmployeeIdentity> GetLotusNotesIdentity(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
@@ -814,7 +924,13 @@ public sealed class EmployeeEditRequestsController(
                    COALESCE(BTRIM(basic.first_name_th), ''),
                    COALESCE(BTRIM(basic.last_name_th), ''),
                    COALESCE(NULLIF(BTRIM(basic.full_name_th), ''),
-                            BTRIM(CONCAT_WS(' ', basic.first_name_th, basic.last_name_th)), '')
+                            BTRIM(CONCAT_WS(' ', basic.first_name_th, basic.last_name_th)), ''),
+                   BTRIM(CONCAT_WS(' ',
+                       NULLIF(BTRIM(personal.emergency_contact_address), ''),
+                       NULLIF(BTRIM(personal.emergency_contact_subdistrict), ''),
+                       NULLIF(BTRIM(personal.emergency_contact_district), ''),
+                       NULLIF(BTRIM(personal.emergency_contact_province), ''),
+                       NULLIF(BTRIM(personal.emergency_contact_postal_code), '')))
             FROM public.employees employee
             LEFT JOIN public.employee_basic_info basic ON basic.employee_id = employee.id
             LEFT JOIN public.employee_personal_info personal ON personal.employee_id = employee.id
@@ -826,7 +942,7 @@ public sealed class EmployeeEditRequestsController(
         if (!await reader.ReadAsync(cancellationToken))
             throw new InvalidOperationException("Employee disappeared while applying an approved edit request.");
         return new LotusNotesEmployeeIdentity(
-            reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3));
+            reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4));
     }
 
     private static async Task CopyApprovedAttachmentsToPersonalDocuments(
@@ -881,7 +997,8 @@ public sealed class EmployeeEditRequestsController(
         string NationalId,
         string FirstName,
         string LastName,
-        string EmployeeName);
+        string EmployeeName,
+        string EmergencyContactAddress);
 
     private async Task<EmployeeEditRequestDto?> FindById(
         long id,
@@ -917,9 +1034,7 @@ public sealed class EmployeeEditRequestsController(
 
     private static EmployeeEditRequestDto ReadRequest(NpgsqlDataReader reader)
     {
-        var changes = JsonSerializer.Deserialize<List<EmployeeFieldChangeDto>>(
-            reader.GetString(4),
-            new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
+        var changes = EmployeesController.ReadFieldChanges(reader.GetString(4));
         var attachments = JsonSerializer.Deserialize<List<EmployeeEditRequestAttachmentDto>>(
             reader.GetString(10),
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];

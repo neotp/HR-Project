@@ -14,47 +14,51 @@
         </div>
     </header>
 
-    <section class="content-card criteria-card">
+    <section class="content-card criteria-card search-filter-card">
         <div class="content-card-header">ค้นหาเอกสาร</div>
         <div class="content-card-body">
-            <div class="criteria-grid">
-                <label>คำค้นหา
-                    <input @bind="searchText" @bind:event="oninput" @bind:after="Filter"
-                           placeholder="เลขที่เอกสาร พนักงาน แผนก หรือเหตุผล" />
-                </label>
-                <div class="criteria-field"><span class="criteria-field-label">ประเภทการลา</span>
-                    <CriteriaMultiSelect Options="@LeaveTypeFilterOptions" Values="@selectedLeaveTypes" ValuesChanged="SetLeaveTypeFilters" />
-                </div>
-                <div class="criteria-field">
-                    <span class="criteria-field-label">สถานะ</span>
-                    <details class="status-multiselect">
-                        <summary>
-                            <span>@StatusFilterSummary</span>
-                            <span class="status-multiselect-chevron" aria-hidden="true">⌄</span>
-                        </summary>
-                        <div class="status-multiselect-menu">
-                            <button class="status-filter-clear" type="button" @onclick="ClearStatusFilter">แสดงทั้งหมด</button>
-                            @foreach (var option in StatusFilterOptions)
-                            {
-                                <label class="status-multiselect-option">
-                                    <input type="checkbox" checked="@selectedStatuses.Contains(option.Code)"
-                                           @onchange="args => SetStatusFilter(option.Code, args.Value is true)" />
-                                    <span class="status-pill @StatusClass(option.Code)" data-status="@option.Code">@option.Label</span>
-                                </label>
-                            }
+            <SearchFilterBar HasActiveFilters="@(selectedLeaveTypes.Count > 0 || selectedStatuses.Count > 0 || startDate.HasValue || endDate.HasValue)">
+                <Primary>
+                    <input type="search" class="filter-keyword" aria-label="คำค้นหา" @bind="searchText" @bind:event="oninput" @bind:after="Filter"
+                                               placeholder="เลขที่เอกสาร พนักงาน แผนก หรือเหตุผล" />
+                </Primary>
+                <Filters>
+                    <div class="criteria-grid">
+                        <div class="criteria-field"><span class="criteria-field-label">ประเภทการลา</span>
+                            <CriteriaMultiSelect Options="@LeaveTypeFilterOptions" Values="@selectedLeaveTypes" ValuesChanged="SetLeaveTypeFilters" />
                         </div>
-                    </details>
-                </div>
-                <label>วันที่ลาเริ่มต้น
-                    <DateTimePicker @bind-Value="startDate" @bind-Value:after="Filter" AriaLabel="วันที่ลาเริ่มต้น" />
-                </label>
-                <label>วันที่ลาสิ้นสุด
-                    <DateTimePicker @bind-Value="endDate" @bind-Value:after="Filter" AriaLabel="วันที่ลาสิ้นสุด" />
-                </label>
-            </div>
-            <div class="criteria-actions">
-                <button class="btn btn-reset" type="button" @onclick="Reset">ล้างข้อมูล</button>
-            </div>
+                        <div class="criteria-field">
+                            <span class="criteria-field-label">สถานะ</span>
+                            <details class="status-multiselect">
+                                <summary>
+                                    <span>@StatusFilterSummary</span>
+                                    <span class="status-multiselect-chevron" aria-hidden="true">⌄</span>
+                                </summary>
+                                <div class="status-multiselect-menu">
+                                    <button class="status-filter-clear" type="button" @onclick="ClearStatusFilter">แสดงทั้งหมด</button>
+                                    @foreach (var option in StatusFilterOptions)
+                                    {
+                                        <label class="status-multiselect-option">
+                                            <input type="checkbox" checked="@selectedStatuses.Contains(option.Code)"
+                                                   @onchange="args => SetStatusFilter(option.Code, args.Value is true)" />
+                                            <span class="status-pill @StatusClass(option.Code)" data-status="@option.Code">@option.Label</span>
+                                        </label>
+                                    }
+                                </div>
+                            </details>
+                        </div>
+                        <label>วันที่ลาเริ่มต้น
+                            <DateTimePicker @bind-Value="startDate" @bind-Value:after="Filter" AriaLabel="วันที่ลาเริ่มต้น" />
+                        </label>
+                        <label>วันที่ลาสิ้นสุด
+                            <DateTimePicker @bind-Value="endDate" @bind-Value:after="Filter" AriaLabel="วันที่ลาสิ้นสุด" />
+                        </label>
+                        <div class="criteria-actions">
+                            <button class="btn btn-reset" type="button" @onclick="Reset">ล้างข้อมูล</button>
+                        </div>
+                    </div>
+                </Filters>
+            </SearchFilterBar>
         </div>
     </section>
 
@@ -75,11 +79,11 @@
             else
             {
                 <div class="table-responsive">
-                    <table class="table employee-table all-documents-table">
+                    <table class="table employee-table all-documents-table mobile-card-table">
                         <thead>
                             <tr>
                                 <th>เลขที่เอกสาร</th>
-                                <th>พนักงาน</th>
+                                <th class="person-name-column">พนักงาน</th>
                                 <th>แผนก</th>
                                 <th>ประเภทการลา</th>
                                 <th>วันที่ลา</th>
@@ -98,7 +102,7 @@
                             {
                                 @foreach (var document in PagedDocuments)
                                 {
-                                    <tr class="@(expandedCommentDocumentId == document.Id ? "comment-row-open" : null)">
+                                    <tr class="all-leave-document-row @(expandedCommentDocumentId == document.Id ? "comment-row-open" : null)">
                                         <td>
                                             <CommentToggleButton CommentCount="@document.CommentCount"
                                                                  IsExpanded="@(expandedCommentDocumentId == document.Id)"
@@ -106,7 +110,7 @@
                                                                  OnToggle="() => ToggleComments(document.Id)" />
                                             <LeaveDocumentHoverPreview Document="@document"><button class="document-number" type="button" @onclick="() => OpenDocument(document)">@document.DocumentNo</button></LeaveDocumentHoverPreview>
                                         </td>
-                                        <td>@document.CreatorName</td>
+                                        <td class="person-name-column">@document.CreatorName</td>
                                         <td>@document.CreatorDepartment</td>
                                         <td>@document.LeaveTypeName</td>
                                         <td>@document.LeaveDate.ToString("dd/MM/yyyy")</td>
@@ -178,34 +182,48 @@
                         {
                             <div class="state-message">กำลังโหลดข้อมูลการหักโบนัส...</div>
                         }
-                        else if (!string.IsNullOrWhiteSpace(bonusError))
+                        else
                         {
-                            <div class="state-message error">@bonusError</div>
-                        }
-                        else if (bonusDeduction is not null)
-                        {
+                            @if (!string.IsNullOrWhiteSpace(bonusError))
+                            {
+                                <div class="state-message error">@bonusError</div>
+                            }
+                            @if (bonusDeduction is not null)
+                            {
                             <div class="bonus-form-grid">
                                 <label class="bonus-check">
-                                    <input type="checkbox" checked="@editBonusIsDeducted"
-                                           @onchange="SetBonusDeducted"
-                                           disabled="@(!CanEditBonusDeduction || isBonusSaving)" />
+                                    <input type="checkbox" checked="@editBonusIsDeducted" disabled />
                                     หักโบนัส
                                 </label>
                                 <label>เปอร์เซ็นต์ที่หัก
                                     <input type="number" min="0" max="100" step="0.01"
-                                           @bind="editBonusPercent"
-                                           disabled="@(!CanEditBonusDeduction || !editBonusIsDeducted || isBonusSaving)" />
+                                           value="@editBonusPercent" disabled />
                                 </label>
                                 <label class="bonus-check">
                                     <input type="checkbox" checked="@editBonusIsWaived"
                                            @onchange="SetBonusWaived"
-                                           disabled="@(!CanEditBonusDeduction || isBonusSaving)" />
+                                           disabled="@(!CanEditBonusDeduction || (selectedDocument?.LeaveTypeCode != "PERSONAL" && !editBonusIsWaived) || isBonusSaving)" />
                                     Waive / ยกเว้นการหัก
                                 </label>
+                                @if (editBonusIsWaived)
+                                {
+                                    <label>เหตุผล Waive
+                                        <select @bind="editBonusWaiveReasonId" disabled="@(!CanEditBonusDeduction || isBonusSaving)">
+                                            <option value="">-- เลือกเหตุผล --</option>
+                                            @foreach (var reason in bonusWaiveReasons.Where(item => item.ApplicableLeaveTypeCode == "PERSONAL"))
+                                            {
+                                                <option value="@reason.Id">@reason.NameTh</option>
+                                            }
+                                        </select>
+                                    </label>
+                                    <label>% Waive ต่อ 8 ชั่วโมง
+                                        <input type="number" value="@SelectedWaivePercent" disabled />
+                                    </label>
+                                }
                                 <label class="bonus-reason">เหตุผลในการปรับหรือยกเว้น
                                     <textarea rows="2" @bind="editBonusReason"
                                               disabled="@(!CanEditBonusDeduction || isBonusSaving)"
-                                              placeholder="ระบุเหตุผลทุกครั้งที่มีการปรับ"></textarea>
+                                              placeholder="หมายเหตุเพิ่มเติม (ถ้ามี)"></textarea>
                                 </label>
                             </div>
                             @if (CanEditBonusDeduction)
@@ -216,6 +234,7 @@
                                     </button>
                                 </div>
                             }
+                        }
                         }
                     </section>
                 }
@@ -287,6 +306,10 @@
     private bool editBonusIsDeducted;
     private decimal editBonusPercent;
     private bool editBonusIsWaived;
+    private string editBonusWaiveReasonId = string.Empty;
+    private List<QBonusWaiveReasonDto> bonusWaiveReasons = [];
+    private decimal SelectedWaivePercent => long.TryParse(editBonusWaiveReasonId, out var id)
+        ? bonusWaiveReasons.FirstOrDefault(item => item.Id == id)?.WaivePercentPerDay ?? 0 : 0;
     private string editBonusReason = string.Empty;
     private bool CanViewBonusDeduction => allowedActions.Contains("VIEW_BONUS_DEDUCTION") || CanEditBonusDeduction;
     private bool CanEditBonusDeduction => allowedActions.Contains("EDIT_BONUS_DEDUCTION");
@@ -451,11 +474,14 @@
         {
             bonusDeduction = await Http.GetFromJsonAsync<LeaveBonusDeductionDto>(
                 $"api/leave-documents/{selectedDocument.Id}/bonus-deduction?actingEmployeeId={Uri.EscapeDataString(currentUser.EmployeeId)}");
+            bonusWaiveReasons = await Http.GetFromJsonAsync<List<QBonusWaiveReasonDto>>(
+                "api/q-bonus/waive-reasons") ?? [];
             if (bonusDeduction is not null)
             {
                 editBonusIsDeducted = bonusDeduction.IsDeducted;
                 editBonusPercent = bonusDeduction.DeductionPercent;
                 editBonusIsWaived = bonusDeduction.IsWaived;
+                editBonusWaiveReasonId = bonusDeduction.WaiveReasonId?.ToString() ?? string.Empty;
                 editBonusReason = bonusDeduction.AdjustmentReason ?? string.Empty;
             }
         }
@@ -472,9 +498,9 @@
     private async Task SaveBonusDeduction()
     {
         if (selectedDocument is null || currentUser is null || !CanEditBonusDeduction) return;
-        if (string.IsNullOrWhiteSpace(editBonusReason))
+        if (editBonusIsWaived && !long.TryParse(editBonusWaiveReasonId, out _))
         {
-            bonusError = "กรุณาระบุเหตุผลในการปรับข้อมูลการหักโบนัส";
+            bonusError = "กรุณาเลือกเหตุผล Waive";
             return;
         }
         isBonusSaving = true;
@@ -483,7 +509,11 @@
         {
             var request = new UpdateLeaveBonusDeductionRequest(
                 editBonusIsDeducted, editBonusPercent, editBonusIsWaived,
-                editBonusReason, currentUser.EmployeeId, currentUser.EmployeeName);
+                editBonusReason, currentUser.EmployeeId, currentUser.EmployeeName)
+            {
+                WaiveReasonId = editBonusIsWaived && long.TryParse(editBonusWaiveReasonId, out var reasonId)
+                    ? reasonId : null
+            };
             var response = await Http.PutAsJsonAsync(
                 $"api/leave-documents/{selectedDocument.Id}/bonus-deduction", request);
             if (!response.IsSuccessStatusCode)
@@ -503,18 +533,10 @@
         }
     }
 
-    private void SetBonusDeducted(ChangeEventArgs args)
-    {
-        editBonusIsDeducted = args.Value is true;
-        if (editBonusIsDeducted)
-            editBonusIsWaived = false;
-    }
-
     private void SetBonusWaived(ChangeEventArgs args)
     {
         editBonusIsWaived = args.Value is true;
-        if (editBonusIsWaived)
-            editBonusIsDeducted = false;
+        if (!editBonusIsWaived) editBonusWaiveReasonId = string.Empty;
     }
     private static string KindText(string kind) => kind == "ADVANCE" ? "ลาล่วงหน้า" : "ลาย้อนหลัง";
     private static string StatusText(string status) => status switch

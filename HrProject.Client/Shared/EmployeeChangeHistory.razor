@@ -143,6 +143,7 @@
     private static string StatusClass(string status) => status.ToLowerInvariant();
     private static string ActionText(string action) => action.ToUpperInvariant() switch
     {
+        "DATA_IMPORT" => "นำเข้าข้อมูลพนักงาน",
         "CREATE_REQUEST" => "ส่งคำขอแก้ไข", "APPROVE" => "อนุมัติ",
         "REJECT" => "ไม่อนุมัติ", "CANCEL" => "ยกเลิกคำขอ",
         "PERSONAL_DOCUMENT_ADDED" => "เพิ่มเอกสารส่วนตัว",

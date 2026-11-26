@@ -19,11 +19,20 @@
                 <h1>เอกสารการลา</h1>
                 <p>ตรวจสอบและติดตามเอกสารการลาของคุณ</p>
             </div>
-            <button class="btn btn-create" type="button" @onclick="StartCreate">
+            <button class="btn btn-create" type="button" @onclick="StartCreate" disabled="@(!CanCreateLeave)">
                 <span aria-hidden="true">＋</span> สร้างเอกสาร
             </button>
         </div>
     </header>
+
+    @if (isLoadingData)
+    {
+        <div class="leave-load-state" role="status">กำลังโหลดข้อมูลการลา...</div>
+    }
+    else if (!string.IsNullOrWhiteSpace(loadDataError))
+    {
+        <div class="leave-load-state error" role="alert"><span>@loadDataError</span><button class="btn btn-reset" type="button" @onclick="LoadPage">ลองโหลดใหม่</button></div>
+    }
 
     <section class="content-card my-quota-card">
         <div class="content-card-header">
@@ -38,18 +47,19 @@
             else
             {
                 <div class="my-quota-grid">
-                    @foreach (var quota in DisplayedLeaveQuotas)
+                    @foreach (var (quota, typeCode) in DisplayedLeaveQuotas)
                     {
+                        var showRemaining = typeCode is "VACATION" or "SICK";
                         <article class="my-quota-item">
                             <h2>@quota.LeaveTypeName</h2>
-                            <div class="quota-values @(!ShowsRemainingQuota(quota) ? "used-only" : null)">
+                            <div class="quota-values @(!showRemaining ? "used-only" : null)">
                                 <div>
                                     <span>ใช้ไปแล้ว</span>
                                     <strong class="used-value">@quota.UsedHours.ToString("0.##")</strong>
                                     <small>ชั่วโมง</small>
                                     <small class="day-equivalent">(@HoursToDays(quota.UsedHours) วัน)</small>
                                 </div>
-                                @if (ShowsRemainingQuota(quota))
+                                @if (showRemaining)
                                 {
                                     <div>
                                         <span>คงเหลือ</span>
@@ -66,54 +76,57 @@
         </div>
     </section>
 
-    <section class="content-card criteria-card">
-        <div class="content-card-header">Criteria ค้นหาเอกสาร</div>
+    <section class="content-card criteria-card search-filter-card">
+        <div class="content-card-header">ค้นหาเอกสาร</div>
         <div class="content-card-body">
-            <div class="criteria-grid">
-                <label>
-                    คำค้นหา
-                    <input @bind="searchText" @bind:event="oninput" @bind:after="Search"
-                           placeholder="เลขที่เอกสาร ประเภทการลา หรือเหตุผล" />
-                </label>
-                <div class="criteria-field">
-                    <span class="criteria-field-label">ประเภทการลา</span>
-                    <CriteriaMultiSelect Options="@LeaveTypeFilterOptions" Values="@selectedLeaveTypes" ValuesChanged="SetLeaveTypeFilters" />
-                </div>
-                <div class="criteria-field">
-                    <span class="criteria-field-label">สถานะ</span>
-                    <details class="status-multiselect">
-                        <summary>
-                            <span>@StatusFilterSummary</span>
-                            <span class="status-multiselect-chevron" aria-hidden="true">⌄</span>
-                        </summary>
-                        <div class="status-multiselect-menu">
-                            <button class="status-filter-clear" type="button" @onclick="ClearStatusFilter">
-                                แสดงทั้งหมด
-                            </button>
-                            @foreach (var option in StatusFilterOptions)
-                            {
-                                <label class="status-multiselect-option">
-                                    <input type="checkbox"
-                                           checked="@selectedStatuses.Contains(option.Code)"
-                                           @onchange="args => SetStatusFilter(option.Code, args.Value is true)" />
-                                    <span class="status-pill @StatusClass(option.Code)" data-status="@option.Code">@option.Label</span>
-                                </label>
-                            }
+            <SearchFilterBar HasActiveFilters="@(selectedLeaveTypes.Count > 0 || selectedStatuses.Count > 0 || startDate.HasValue || endDate.HasValue)">
+                <Primary>
+                    <input type="search" class="filter-keyword" aria-label="คำค้นหา" @bind="searchText" @bind:event="oninput" @bind:after="Search"
+                                               placeholder="เลขที่เอกสาร ประเภทการลา หรือเหตุผล" />
+                </Primary>
+                <Filters>
+                    <div class="criteria-grid">
+                        <div class="criteria-field">
+                            <span class="criteria-field-label">ประเภทการลา</span>
+                            <CriteriaMultiSelect Options="@LeaveTypeFilterOptions" Values="@selectedLeaveTypes" ValuesChanged="SetLeaveTypeFilters" />
                         </div>
-                    </details>
-                </div>
-                <label>
-                    วันที่เริ่มต้น
-                    <DateTimePicker @bind-Value="startDate" @bind-Value:after="Search" AriaLabel="วันที่ลาเริ่มต้น" />
-                </label>
-                <label>
-                    วันที่สิ้นสุด
-                    <DateTimePicker @bind-Value="endDate" @bind-Value:after="Search" AriaLabel="วันที่ลาสิ้นสุด" />
-                </label>
-            </div>
-            <div class="criteria-actions">
-                <button class="btn btn-reset" type="button" @onclick="Reset">ล้างข้อมูล</button>
-            </div>
+                        <div class="criteria-field">
+                            <span class="criteria-field-label">สถานะ</span>
+                            <details class="status-multiselect">
+                                <summary>
+                                    <span>@StatusFilterSummary</span>
+                                    <span class="status-multiselect-chevron" aria-hidden="true">⌄</span>
+                                </summary>
+                                <div class="status-multiselect-menu">
+                                    <button class="status-filter-clear" type="button" @onclick="ClearStatusFilter">
+                                        แสดงทั้งหมด
+                                    </button>
+                                    @foreach (var option in StatusFilterOptions)
+                                    {
+                                        <label class="status-multiselect-option">
+                                            <input type="checkbox"
+                                                   checked="@selectedStatuses.Contains(option.Code)"
+                                                   @onchange="args => SetStatusFilter(option.Code, args.Value is true)" />
+                                            <span class="status-pill @StatusClass(option.Code)" data-status="@option.Code">@option.Label</span>
+                                        </label>
+                                    }
+                                </div>
+                            </details>
+                        </div>
+                        <label>
+                            วันที่เริ่มต้น
+                            <DateTimePicker @bind-Value="startDate" @bind-Value:after="Search" AriaLabel="วันที่ลาเริ่มต้น" />
+                        </label>
+                        <label>
+                            วันที่สิ้นสุด
+                            <DateTimePicker @bind-Value="endDate" @bind-Value:after="Search" AriaLabel="วันที่ลาสิ้นสุด" />
+                        </label>
+                        <div class="criteria-actions">
+                            <button class="btn btn-reset" type="button" @onclick="Reset">ล้างข้อมูล</button>
+                        </div>
+                    </div>
+                </Filters>
+            </SearchFilterBar>
         </div>
     </section>
 
@@ -121,7 +134,7 @@
         <div class="content-card-header">เอกสารการลาของฉัน <span class="result-count">@filteredDocuments.Count รายการ</span></div>
         <div class="content-card-body">
             <div class="table-responsive">
-                <table class="table employee-table leave-table">
+                <table class="table employee-table leave-table mobile-card-table">
                     <thead><tr><th>เลขที่เอกสาร</th><th>ประเภทการลา</th><th>วันที่ลา</th><th>เวลาเริ่มต้น</th><th>จำนวนชั่วโมง</th><th>เหตุผล</th><th>สถานะ</th></tr></thead>
                     <tbody>
                         @if (filteredDocuments.Count == 0)
@@ -132,7 +145,7 @@
                         {
                             @foreach (var document in PagedDocuments)
                             {
-                                <tr class="@(expandedCommentDocumentId == document.Id ? "comment-row-open" : null)">
+                                <tr class="leave-document-row @(expandedCommentDocumentId == document.Id ? "comment-row-open" : null)">
                                     <td>
                                         <CommentToggleButton CommentCount="@document.CommentCount"
                                                              IsExpanded="@(expandedCommentDocumentId == document.Id)"
@@ -162,6 +175,18 @@
                 </table>
             </div>
             <Pagination TotalItems="@filteredDocuments.Count" @bind-CurrentPage="currentPage" @bind-PageSize="pageSize" />
+            <section class="leave-status-guide" aria-labelledby="leave-status-guide-title">
+                <h2 id="leave-status-guide-title">คำอธิบายสถานะ</h2>
+                <dl>
+                    @foreach (var (statusCode, description) in LeaveStatusDescriptions)
+                    {
+                        <div class="leave-status-guide-item">
+                            <dt><span class="status-pill @StatusClass(statusCode)" data-status="@statusCode">@StatusText(statusCode)</span></dt>
+                            <dd>@description</dd>
+                        </div>
+                    }
+                </dl>
+            </section>
         </div>
     </section>
 </section>
@@ -228,9 +253,7 @@
                     }
                     <label>
                         <span class="field-label">เอกสารแนบ<span class="required" hidden="@(!(IsSickLeave && newHasMedicalCertificate == true))">*</span></span>
-                        <div class="attachment-picker">
-                            <InputFile class="attachment-input" @key="attachmentInputVersion" OnChange="SelectAttachments" multiple accept=".pdf,.jpg,.jpeg,.png" />
-                        </div>
+                        <InputFile class="file-picker-input" @key="attachmentInputVersion" OnChange="SelectAttachments" multiple accept=".pdf,.jpg,.jpeg,.png" />
                         <small class="attachment-help">แนบได้หลายไฟล์ สูงสุด 10 ไฟล์ และแต่ละไฟล์ต้องไม่เกิน 10 MB (PDF, JPG หรือ PNG)</small>
                     </label>
                     <label class="full-width"><span class="field-label">เหตุผลการลา<span class="required">*</span></span><textarea rows="3" @bind="newLeaveReason" placeholder="ระบุเหตุผลการลา"></textarea></label>
@@ -246,7 +269,7 @@
                         </div>
 
                         <div class="multi-day-table-wrap">
-                            <table class="multi-day-table">
+                            <table class="multi-day-table mobile-form-table">
                                 <thead>
                                     <tr><th>#</th><th>วันที่ลา</th><th>เวลาเริ่มต้น</th><th>จำนวนชั่วโมง</th><th></th></tr>
                                 </thead>
@@ -270,7 +293,8 @@
                                                 <td>
                                                     <TimeMinutePicker @bind-Value="row.StartTime" AriaLabel="เวลาเริ่มต้นการลา" />
                                                 </td>
-                                                <td><input type="number" min="0.5" max="8" step="0.5" @bind="row.LeaveHours" disabled="@IsFemaleMaternityLeave" /></td>
+                                                <td><input type="number" min="0.5" max="8" step="0.5" @bind="row.LeaveHours"
+                                                           @bind:event="oninput" disabled="@IsFemaleMaternityLeave" /></td>
                                                 <td>
                                                     @if (!IsFemaleMaternityLeave) { <button class="remove-day" type="button" aria-label="ลบวันที่" @onclick="() => RemoveMultiDayRow(row)">×</button> }
                                                 </td>
@@ -282,7 +306,14 @@
                         </div>
                         @if (multiDayRows.Count > 0)
                         {
-                            <p class="batch-note">พร้อมสร้าง @multiDayRows.Count เอกสาร แยกวันละ 1 เอกสาร@if (IsFemaleMaternityLeave) { <span> (นับทุกวันปฏิทินรวมเสาร์–อาทิตย์ วันละ 8 ชั่วโมง)</span> }</p>
+                            var totalHours = multiDayRows.Sum(row => row.LeaveHours);
+                            <p class="batch-note" role="status">
+                                รวม @totalHours.ToString("0.##") ชั่วโมง (@HoursToDays(totalHours) วัน)
+                                @if (IsFemaleMaternityLeave)
+                                {
+                                    <span> (นับทุกวันปฏิทินรวมเสาร์–อาทิตย์ วันละ 8 ชั่วโมง)</span>
+                                }
+                            </p>
                         }
                     </section>
                 }
@@ -462,102 +493,104 @@
 
 @if (isRequestingEdit)
 {
-    <div class="edit-request-panel" role="dialog" aria-modal="true" aria-labelledby="edit-request-title">
-        <header class="edit-request-header">
-            <div><h2 id="edit-request-title">ขอแก้ไขเอกสาร</h2><p>ระบุข้อมูลใหม่ที่ต้องการแก้ไข</p></div>
-            <button class="modal-close" type="button" aria-label="ปิด" @onclick="CloseEditRequest">×</button>
-        </header>
-        <div class="edit-request-body">
-            <div class="form-grid single-column">
-                <label>ประเภทการลา<SearchableSelect><select @bind="requestLeaveType">@foreach (var type in EditableLeaveTypes(requestLeaveType)) { <option value="@type.NameTh">@type.NameTh</option> }</select></SearchableSelect></label>
-                @if (IsRequestSickLeave)
+    <div class="leave-side-dialog leave-side-dialog--request">
+        <div class="edit-request-panel" role="dialog" aria-modal="true" aria-labelledby="edit-request-title">
+            <header class="edit-request-header">
+                <div><h2 id="edit-request-title">ขอแก้ไขเอกสาร</h2><p>ระบุข้อมูลใหม่ที่ต้องการแก้ไข</p></div>
+                <button class="modal-close" type="button" aria-label="ปิด" @onclick="CloseEditRequest">×</button>
+            </header>
+            <div class="edit-request-body">
+                <div class="form-grid single-column">
+                    <label>ประเภทการลา<SearchableSelect><select @bind="requestLeaveType">@foreach (var type in EditableLeaveTypes(requestLeaveType)) { <option value="@type.NameTh">@type.NameTh</option> }</select></SearchableSelect></label>
+                    @if (IsRequestSickLeave)
+                    {
+                        <fieldset class="medical-certificate-field full-width edit-medical-certificate-field">
+                            <legend>ใบรับรองแพทย์<span class="required">*</span></legend>
+                            <label class="radio-option">
+                                <input type="radio" name="request-medical-certificate"
+                                       checked="@(requestHasMedicalCertificate == true)"
+                                       @onchange="() => requestHasMedicalCertificate = true" />
+                                มีใบรับรองแพทย์
+                            </label>
+                            <label class="radio-option">
+                                <input type="radio" name="request-medical-certificate"
+                                       checked="@(requestHasMedicalCertificate == false)"
+                                       @onchange="() => requestHasMedicalCertificate = false" />
+                                ไม่มีใบรับรองแพทย์
+                            </label>
+                        </fieldset>
+                    }
+                    <label>วันที่ลา<DateTimePicker Value="@requestLeaveDate" ValueChanged="value => requestLeaveDate = value ?? requestLeaveDate" AriaLabel="วันที่ลาที่ขอแก้ไข" /></label>
+                    <label>เวลาเริ่มต้น (24 ชั่วโมง)
+                        <TimeMinutePicker @bind-Value="requestLeaveStartTime" AriaLabel="เวลาเริ่มต้นการลาที่ขอแก้ไข" />
+                    </label>
+                    <label>จำนวนชั่วโมง<input type="number" min="0.5" max="8" step="0.5" @bind="requestLeaveHours" /></label>
+                    <label>เพิ่มไฟล์แนบ
+                        <InputFile class="file-picker-input" @key="requestAttachmentInputVersion" OnChange="SelectRequestAttachments" multiple accept=".pdf,.jpg,.jpeg,.png" />
+                        <small class="attachment-help">ไฟล์ใหม่จะเพิ่มต่อจากไฟล์เดิมเมื่อคำขอได้รับอนุมัติ สูงสุด 10 ไฟล์ ไฟล์ละไม่เกิน 10 MB</small>
+                    </label>
+                    <label>เหตุผลในการขอแก้ไข<textarea rows="3" @bind="requestEditReason" placeholder="ระบุเหตุผลที่ต้องการแก้ไขเอกสาร"></textarea></label>
+                </div>
+                @if (pendingEditAttachments.Count > 0)
                 {
-                    <fieldset class="medical-certificate-field full-width edit-medical-certificate-field">
-                        <legend>ใบรับรองแพทย์<span class="required">*</span></legend>
-                        <label class="radio-option">
-                            <input type="radio" name="request-medical-certificate"
-                                   checked="@(requestHasMedicalCertificate == true)"
-                                   @onchange="() => requestHasMedicalCertificate = true" />
-                            มีใบรับรองแพทย์
-                        </label>
-                        <label class="radio-option">
-                            <input type="radio" name="request-medical-certificate"
-                                   checked="@(requestHasMedicalCertificate == false)"
-                                   @onchange="() => requestHasMedicalCertificate = false" />
-                            ไม่มีใบรับรองแพทย์
-                        </label>
-                    </fieldset>
-                }
-                <label>วันที่ลา<DateTimePicker Value="@requestLeaveDate" ValueChanged="value => requestLeaveDate = value ?? requestLeaveDate" AriaLabel="วันที่ลาที่ขอแก้ไข" /></label>
-                <label>เวลาเริ่มต้น (24 ชั่วโมง)
-                    <TimeMinutePicker @bind-Value="requestLeaveStartTime" AriaLabel="เวลาเริ่มต้นการลาที่ขอแก้ไข" />
-                </label>
-                <label>จำนวนชั่วโมง<input type="number" min="0.5" max="8" step="0.5" @bind="requestLeaveHours" /></label>
-                <label>เพิ่มไฟล์แนบ
-                    <div class="attachment-picker">
-                        <InputFile class="attachment-input" @key="requestAttachmentInputVersion" OnChange="SelectRequestAttachments" multiple accept=".pdf,.jpg,.jpeg,.png" />
+                    <div class="request-attachment-section">
+                        <strong>ไฟล์ที่อยู่ในคำขอนี้</strong>
+                        @foreach (var attachment in pendingEditAttachments)
+                        {
+                            <button type="button" @onclick="() => OpenAttachmentPreview(attachment)">@attachment.FileName · ดูตัวอย่าง</button>
+                        }
                     </div>
-                    <small class="attachment-help">ไฟล์ใหม่จะเพิ่มต่อจากไฟล์เดิมเมื่อคำขอได้รับอนุมัติ สูงสุด 10 ไฟล์ ไฟล์ละไม่เกิน 10 MB</small>
-                </label>
-                <label>เหตุผลในการขอแก้ไข<textarea rows="3" @bind="requestEditReason" placeholder="ระบุเหตุผลที่ต้องการแก้ไขเอกสาร"></textarea></label>
+                }
+                @if (requestAttachments.Count > 0)
+                {
+                    <div class="selected-attachments">
+                        @foreach (var attachment in requestAttachments)
+                        {
+                            <span>@attachment.FileName <button type="button" @onclick="() => requestAttachments.Remove(attachment)">×</button></span>
+                        }
+                    </div>
+                }
+                @if (!string.IsNullOrWhiteSpace(editRequestError))
+                {
+                    <div class="save-error" role="alert">@editRequestError</div>
+                }
             </div>
-            @if (pendingEditAttachments.Count > 0)
-            {
-                <div class="request-attachment-section">
-                    <strong>ไฟล์ที่อยู่ในคำขอนี้</strong>
-                    @foreach (var attachment in pendingEditAttachments)
-                    {
-                        <button type="button" @onclick="() => OpenAttachmentPreview(attachment)">@attachment.FileName · ดูตัวอย่าง</button>
-                    }
-                </div>
-            }
-            @if (requestAttachments.Count > 0)
-            {
-                <div class="selected-attachments">
-                    @foreach (var attachment in requestAttachments)
-                    {
-                        <span>@attachment.FileName <button type="button" @onclick="() => requestAttachments.Remove(attachment)">×</button></span>
-                    }
-                </div>
-            }
-            @if (!string.IsNullOrWhiteSpace(editRequestError))
-            {
-                <div class="form-error" role="alert">@editRequestError</div>
-            }
+            <footer class="edit-request-footer">
+                @if (selectedDocument?.Status == "EDIT_REQUESTED")
+                {
+                    <button class="btn btn-cancel-request" type="button" @onclick="ConfirmCancelEditRequest">ยกเลิกขอแก้ไข</button>
+                }
+                <button class="btn btn-request-edit" type="button" @onclick="ConfirmSaveEditRequest">บันทึกคำขอ</button>
+            </footer>
         </div>
-        <footer class="edit-request-footer">
-            @if (selectedDocument?.Status == "EDIT_REQUESTED")
-            {
-                <button class="btn btn-cancel-request" type="button" @onclick="ConfirmCancelEditRequest">ยกเลิกขอแก้ไข</button>
-            }
-            <button class="btn btn-request-edit" type="button" @onclick="ConfirmSaveEditRequest">บันทึกคำขอ</button>
-        </footer>
     </div>
 }
 
 @if (isRequestingCancel && selectedDocument is not null)
 {
-    <div class="edit-request-panel cancel-request-panel" role="dialog" aria-modal="true" aria-labelledby="cancel-request-title">
-        <header class="edit-request-header cancel-request-header">
-            <div><h2 id="cancel-request-title">ขอยกเลิกเอกสาร</h2><p>@selectedDocument.DocumentNo</p></div>
-            <button class="modal-close" type="button" aria-label="ปิด" @onclick="CloseCancelRequest">×</button>
-        </header>
-        <div class="edit-request-body">
-            <label class="cancel-request-reason">
-                เหตุผลในการขอยกเลิก <span class="required">*</span>
-                <textarea rows="4" @bind="cancelRequestReason" placeholder="ระบุเหตุผลในการขอยกเลิกเอกสาร"></textarea>
-            </label>
-            @if (!string.IsNullOrWhiteSpace(cancelRequestError))
-            {
-                <div class="form-error" role="alert">@cancelRequestError</div>
-            }
+    <div class="leave-side-dialog leave-side-dialog--request">
+        <div class="edit-request-panel cancel-request-panel" role="dialog" aria-modal="true" aria-labelledby="cancel-request-title">
+            <header class="edit-request-header cancel-request-header">
+                <div><h2 id="cancel-request-title">ขอยกเลิกเอกสาร</h2><p>@selectedDocument.DocumentNo</p></div>
+                <button class="modal-close" type="button" aria-label="ปิด" @onclick="CloseCancelRequest">×</button>
+            </header>
+            <div class="edit-request-body">
+                <label class="cancel-request-reason">
+                    เหตุผลในการขอยกเลิก <span class="required">*</span>
+                    <textarea rows="4" @bind="cancelRequestReason" placeholder="ระบุเหตุผลในการขอยกเลิกเอกสาร"></textarea>
+                </label>
+                @if (!string.IsNullOrWhiteSpace(cancelRequestError))
+                {
+                    <div class="form-error" role="alert">@cancelRequestError</div>
+                }
+            </div>
+            <footer class="edit-request-footer">
+                <button class="btn btn-reset" type="button" @onclick="CloseCancelRequest">ปิด</button>
+                <button class="btn btn-cancel-document" type="button" disabled="@isDocumentActionSaving" @onclick="ConfirmSubmitCancelRequest">
+                    @(isDocumentActionSaving ? "กำลังส่งคำขอ..." : "ส่งคำขอยกเลิก")
+                </button>
+            </footer>
         </div>
-        <footer class="edit-request-footer">
-            <button class="btn btn-reset" type="button" @onclick="CloseCancelRequest">ปิด</button>
-            <button class="btn btn-cancel-document" type="button" disabled="@isDocumentActionSaving" @onclick="ConfirmSubmitCancelRequest">
-                @(isDocumentActionSaving ? "กำลังส่งคำขอ..." : "ส่งคำขอยกเลิก")
-            </button>
-        </footer>
     </div>
 }
 
@@ -596,6 +629,10 @@
     private DateTime? startDate;
     private DateTime? endDate;
     private bool isCreating;
+    private bool isLoadingData = true;
+    private string? loadDataError;
+    private bool CanCreateLeave => !isLoadingData && loadDataError is null &&
+        leaveKinds.Count > 0 && SelectableLeaveTypes.Count > 0 && !string.IsNullOrWhiteSpace(CurrentEmployeeId);
     private string createMode = "single";
     private string newLeaveKind = string.Empty;
     private string newLeaveType = string.Empty;
@@ -691,26 +728,26 @@
     private List<LeaveTypeDto> leaveTypes = [];
     private List<MasterDataItemDto> leaveKinds = [];
     private List<LeaveQuotaDto> myLeaveQuotas = [];
-    private List<LeaveQuotaDto> DisplayedLeaveQuotas => string.IsNullOrWhiteSpace(CurrentEmployeeId)
+    private List<(LeaveQuotaDto Quota, string TypeCode)> DisplayedLeaveQuotas => string.IsNullOrWhiteSpace(CurrentEmployeeId)
         ? []
         : SelectableLeaveTypes
+            .OrderBy(type => LeaveQuotaDisplayOrder(type.Code))
+            .ThenBy(type => type.NameTh)
             .Select(type =>
             {
                 var configuredQuota = myLeaveQuotas.FirstOrDefault(quota => quota.LeaveTypeId == type.Id);
                 if (configuredQuota is not null)
-                    return configuredQuota;
+                    return (configuredQuota, type.Code);
 
                 var usedHours = documents
                     .Where(document => document.LeaveTypeId == type.Id &&
                         document.LeaveDate.Year == DateTime.Today.Year &&
                         document.Status is "PENDING_APPROVAL" or "APPROVED" or "EDIT_REQUESTED")
                     .Sum(document => document.LeaveHours);
-                return new LeaveQuotaDto(
+                return (new LeaveQuotaDto(
                     0, CurrentEmployeeId, type.Id, type.NameTh, DateTime.Today.Year,
-                    0, usedHours, 0, null, DateTimeOffset.MinValue);
+                    0, usedHours, 0, null, DateTimeOffset.MinValue), type.Code);
             })
-            .OrderBy(quota => LeaveQuotaDisplayOrder(quota.LeaveTypeName))
-            .ThenBy(quota => quota.LeaveTypeName)
             .ToList();
     private List<LeaveDocumentDto> documents = [];
     private bool hasOpenedRequestedDocument;
@@ -740,11 +777,43 @@
 
     protected override async Task OnInitializedAsync()
     {
-        currentUser = await Http.GetFromJsonAsync<CurrentMicrosoftUserDto>("api/auth/me");
-        await ReloadData();
+        await LoadPage();
+    }
+
+    private async Task LoadPage()
+    {
+        isLoadingData = true;
+        loadDataError = null;
+        try
+        {
+            currentUser = await Http.GetFromJsonAsync<CurrentMicrosoftUserDto>("api/auth/me");
+            await ReloadData();
+        }
+        catch (Exception exception)
+        {
+            loadDataError = $"โหลดข้อมูลผู้ใช้งานไม่สำเร็จ: {exception.Message}";
+        }
+        finally { isLoadingData = false; }
     }
 
     private async Task ReloadData()
+    {
+        isLoadingData = true;
+        loadDataError = null;
+        try
+        {
+            await ReloadDataCore();
+            if (leaveKinds.Count == 0 || leaveTypes.Count == 0)
+                loadDataError = "ไม่พบชนิดการลาหรือประเภทการลาที่เปิดใช้งาน กรุณาตรวจข้อมูลพื้นฐานระบบ";
+        }
+        catch (Exception exception)
+        {
+            loadDataError = $"โหลดข้อมูลการลาไม่สำเร็จ: {exception.Message}";
+        }
+        finally { isLoadingData = false; }
+    }
+
+    private async Task ReloadDataCore()
     {
         leaveTypes = await Http.GetFromJsonAsync<List<LeaveTypeDto>>("api/leave-types") ?? [];
         if (!string.IsNullOrWhiteSpace(CurrentEmployeeId))
@@ -759,11 +828,8 @@
             Search();
             return;
         }
-        myLeaveQuotas = (await Http.GetFromJsonAsync<List<LeaveQuotaDto>>(
-            $"api/leave-quotas?year={DateTime.Today.Year}&employeeId={Uri.EscapeDataString(CurrentEmployeeId)}") ?? [])
-            .OrderBy(quota => LeaveQuotaDisplayOrder(quota.LeaveTypeName))
-            .ThenBy(quota => quota.LeaveTypeName)
-            .ToList();
+        myLeaveQuotas = await Http.GetFromJsonAsync<List<LeaveQuotaDto>>(
+            $"api/leave-quotas?year={DateTime.Today.Year}&employeeId={Uri.EscapeDataString(CurrentEmployeeId)}") ?? [];
         documents = await Http.GetFromJsonAsync<List<LeaveDocumentDto>>(
             $"api/leave-documents?creatorEmployeeId={Uri.EscapeDataString(CurrentEmployeeId)}") ?? [];
         Search();
@@ -800,18 +866,15 @@
             (!endDate.HasValue || document.LeaveDate <= DateOnly.FromDateTime(endDate.Value))).ToList();
     }
 
-    private static int LeaveQuotaDisplayOrder(string leaveTypeName) => leaveTypeName switch
+    private static int LeaveQuotaDisplayOrder(string leaveTypeCode) => leaveTypeCode switch
     {
-        "ลาพักร้อน" => 10,
-        "ลาป่วย" => 20,
-        "ลากิจไม่รับเงินเดือน" => 30,
-        "ลาคลอด" or "ลาคลอดผู้หญิง" or "ลาคลอดผู้ชาย" => 40,
-        "ลาบวช" => 50,
+        "VACATION" => 10,
+        "SICK" => 20,
+        "PERSONAL" => 30,
+        "UNPAID" or "PATERNITY" => 40,
+        "ORDINATION" => 50,
         _ => 100
     };
-
-    private static bool ShowsRemainingQuota(LeaveQuotaDto quota) =>
-        quota.LeaveTypeName is "ลาพักร้อน" or "ลาป่วย";
 
     private void Reset()
     {
@@ -849,6 +912,7 @@
 
     private void StartCreate()
     {
+        if (!CanCreateLeave) return;
         isCreating = true;
         createMode = "single";
         newLeaveKind = newLeaveType = newLeaveReason = string.Empty;
@@ -1142,12 +1206,11 @@
         var request = new SaveLeaveEditRequest(type.Id, selectedDocument.LeaveKind, DateOnly.FromDateTime(requestLeaveDate), requestLeaveStartTime,
             requestLeaveHours, IsRequestSickLeave ? requestHasMedicalCertificate : null,
             requestEditReason, CurrentEmployeeId, CurrentEmployeeName, requestAttachments.ToList());
-        var response = await Http.PostAsJsonAsync($"api/leave-documents/{selectedDocument.Id}/edit-requests", request);
+        using var response = await Http.PostAsJsonAsync($"api/leave-documents/{selectedDocument.Id}/edit-requests", request);
         if (!response.IsSuccessStatusCode)
         {
-            editRequestError = await response.Content.ReadAsStringAsync();
-            if (string.IsNullOrWhiteSpace(editRequestError))
-                editRequestError = "ไม่สามารถบันทึกคำขอแก้ไขได้ กรุณาลองใหม่อีกครั้ง";
+            editRequestError = await ReadLeaveSubmissionError(
+                response, "ไม่สามารถบันทึกคำขอแก้ไขได้ กรุณาลองใหม่อีกครั้ง");
             return;
         }
         await ReloadData();
@@ -1388,7 +1451,7 @@
             return;
         }
         var leaveKindCode = KindCode(newLeaveKind);
-        var today = DateOnly.FromDateTime(DateTime.Today);
+        var today = LeaveDateRules.BangkokToday;
         var singleLeaveDate = DateOnly.FromDateTime(newSingleLeaveDate);
         if (leaveKindCode == "ADVANCE" && createMode == "single" && singleLeaveDate < today)
         {
@@ -1412,17 +1475,17 @@
             saveError = "รายการมีวันที่ในอนาคต กรุณาเลือกชนิดการลาเป็นลาล่วงหน้า หรือลบวันที่ในอนาคตออกจากรายการ";
             return;
         }
-        var oldestRetroactiveDate = today.AddDays(-3);
+        var oldestRetroactiveDate = LeaveDateRules.EarliestRetroactiveDate(today);
         if (leaveKindCode == "RETROACTIVE" && createMode == "single" &&
             DateOnly.FromDateTime(newSingleLeaveDate) < oldestRetroactiveDate)
         {
-            saveError = $"ลาย้อนหลังได้ไม่เกิน 3 วัน วันที่เก่าสุดที่เลือกได้คือ {oldestRetroactiveDate:dd/MM/yyyy}";
+            saveError = $"ลาย้อนหลังได้ไม่เกิน 2 ไตรมาสรวมไตรมาสปัจจุบัน วันที่เก่าสุดที่เลือกได้คือ {oldestRetroactiveDate:dd/MM/yyyy}";
             return;
         }
         if (leaveKindCode == "RETROACTIVE" && createMode != "single" &&
             multiDayRows.Any(row => DateOnly.FromDateTime(row.LeaveDate) < oldestRetroactiveDate))
         {
-            saveError = $"ลาย้อนหลังได้ไม่เกิน 3 วัน กรุณาลบวันที่ก่อน {oldestRetroactiveDate:dd/MM/yyyy} ออกจากรายการ";
+            saveError = $"ลาย้อนหลังได้ไม่เกิน 2 ไตรมาสรวมไตรมาสปัจจุบัน กรุณาลบวันที่ก่อน {oldestRetroactiveDate:dd/MM/yyyy} ออกจากรายการ";
             return;
         }
         if (IsSickLeave && !newHasMedicalCertificate.HasValue)
@@ -1501,16 +1564,36 @@
                 newAttachments.ToList());
             response = await Http.PostAsJsonAsync("api/leave-documents/batch", request);
         }
-        if (!response.IsSuccessStatusCode)
+        using (response)
         {
-            var details = await response.Content.ReadAsStringAsync();
-            saveError = string.IsNullOrWhiteSpace(details)
-                ? $"บันทึกไม่สำเร็จ (HTTP {(int)response.StatusCode})"
-                : $"บันทึกไม่สำเร็จ: {details}";
-            return;
+            if (!response.IsSuccessStatusCode)
+            {
+                saveError = await ReadLeaveSubmissionError(
+                    response, $"บันทึกไม่สำเร็จ (HTTP {(int)response.StatusCode})");
+                return;
+            }
         }
         await ReloadData();
         CloseCreate();
+    }
+
+    private static async Task<string> ReadLeaveSubmissionError(HttpResponseMessage response, string fallback)
+    {
+        if ((int)response.StatusCode == 413)
+            return "ขนาดไฟล์แนบรวมเกินที่ระบบรับได้ กรุณาลดขนาดหรือนำไฟล์บางรายการออก แล้วลองส่งอีกครั้ง";
+
+        var mediaType = response.Content.Headers.ContentType?.MediaType;
+        if (mediaType is "text/html" or "application/xhtml+xml") return fallback;
+        var message = (await response.Content.ReadAsStringAsync()).Trim();
+        if (message.Length == 0 || message.StartsWith('<')) return fallback;
+
+        if (mediaType == "application/json" && message.StartsWith('"'))
+        {
+            try { return System.Text.Json.JsonSerializer.Deserialize<string>(message) ?? fallback; }
+            catch (System.Text.Json.JsonException) { return fallback; }
+        }
+
+        return mediaType is null or "text/plain" ? message : fallback;
     }
     private LeaveTypeDto? FindLeaveType(string name) => leaveTypes.FirstOrDefault(x => x.NameTh == name);
 
@@ -1526,6 +1609,15 @@
         public TimeOnly StartTime { get; set; }
         public decimal LeaveHours { get; set; }
     }
+
+    private static readonly (string Code, string Description)[] LeaveStatusDescriptions =
+    [
+        ("PENDING_APPROVAL", "สร้างเอกสารแล้วรอหัวหน้าตรวจสอบและอนุมัติ"),
+        ("APPROVED", "เอกสารถูกอนุมัติแล้ว"),
+        ("REJECTED", "เอกสารไม่ถูกอนุมัติแล้ว"),
+        ("EDIT_REQUESTED", "เอกสารที่ขอแก้ไขรอ HR-Manager ตรวจสอบและอนุมัติ"),
+        ("CANCELLED", "เอกสารถูกยกเลิกแล้ว")
+    ];
 
     private static string StatusText(string value) => value switch
     {

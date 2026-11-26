@@ -10,7 +10,7 @@
 <main class="login-page">
     <section class="login-card">
         <img src="images/image.png" alt="SiS logo" />
-        <h1>HR Project</h1>
+        <h1>HR-Management</h1>
         <p>เข้าสู่ระบบด้วยบัญชี Microsoft ของบริษัท</p>
 
         @if (isLoading)
@@ -44,16 +44,17 @@
     private bool isLoading = true;
     private string loadingMessage = "กำลังตรวจสอบสถานะ...";
     private string? errorMessage;
-    private string LocalLoginUrl => "/local-login" + (IsSafeLocalUrl(ReturnUrl)
+    private bool selectMicrosoftAccountOnRetry;
+    private string LocalLoginUrl => Navigation.ToAbsoluteUri("local-login" + (IsSafeLocalUrl(ReturnUrl)
         ? $"?returnUrl={Uri.EscapeDataString(ReturnUrl!)}"
-        : string.Empty);
+        : string.Empty)).ToString();
 
     protected override async Task OnInitializedAsync()
     {
         var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
         if (state.User.Identity?.IsAuthenticated == true)
         {
-            await LinkEmployeeAndContinue();
+            await LinkEmployeeAndContinue(isMicrosoft: !state.User.HasClaim("auth_source", "LOCAL"));
             return;
         }
 
@@ -65,26 +66,29 @@
         isLoading = true;
         loadingMessage = "กำลังเข้าสู่ระบบ...";
         var returnUrl = IsSafeLocalUrl(ReturnUrl)
-            ? Navigation.ToAbsoluteUri(ReturnUrl!).ToString()
+            ? Navigation.ToAbsoluteUri(ReturnUrl!.TrimStart('/')).ToString()
             : Navigation.BaseUri;
-        Navigation.NavigateToLogin(
-            "authentication/login",
-            new InteractiveRequestOptions
-            {
-                Interaction = InteractionType.SignIn,
-                ReturnUrl = returnUrl
-            });
+        var options = new InteractiveRequestOptions
+        {
+            Interaction = InteractionType.SignIn,
+            ReturnUrl = returnUrl
+        };
+        if (selectMicrosoftAccountOnRetry)
+            options.TryAddAdditionalParameter("prompt", "select_account");
+        Navigation.NavigateToLogin("authentication/login", options);
     }
 
-    private async Task LinkEmployeeAndContinue()
+    private async Task LinkEmployeeAndContinue(bool isMicrosoft)
     {
         isLoading = true;
         loadingMessage = "กำลังเชื่อมบัญชีกับข้อมูลพนักงาน...";
         try
         {
-            var response = await Http.GetAsync("api/auth/me");
+            using var response = await Http.GetAsync("api/auth/me");
             if (!response.IsSuccessStatusCode)
             {
+                selectMicrosoftAccountOnRetry = isMicrosoft &&
+                    response.StatusCode == System.Net.HttpStatusCode.Forbidden;
                 var details = await response.Content.ReadAsStringAsync();
                 errorMessage = string.IsNullOrWhiteSpace(details)
                     ? "ไม่สามารถเชื่อมบัญชี Microsoft กับข้อมูลพนักงานได้"
@@ -93,8 +97,20 @@
                 return;
             }
 
-            Navigation.NavigateTo(
-                IsSafeLocalUrl(ReturnUrl) ? ReturnUrl! : "/",
+            if (isMicrosoft)
+            {
+                var user = await response.Content.ReadFromJsonAsync<CurrentMicrosoftUserDto>();
+                if (user is not { IsEmployeeLinked: true } || string.IsNullOrWhiteSpace(user.EmployeeId))
+                {
+                    selectMicrosoftAccountOnRetry = true;
+                    errorMessage = "บัญชี Microsoft นี้ยังไม่เชื่อมกับข้อมูลพนักงาน กรุณาติดต่อ HR หรือผู้ดูแลระบบ";
+                    isLoading = false;
+                    return;
+                }
+            }
+
+            Navigation.NavigateToApp(
+                IsSafeLocalUrl(ReturnUrl) ? ReturnUrl : string.Empty,
                 replace: true);
         }
         catch (AccessTokenNotAvailableException exception)

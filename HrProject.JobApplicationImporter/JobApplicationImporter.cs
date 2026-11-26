@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using ExcelDataReader;
@@ -12,7 +13,7 @@ internal static class JobApplicationImporter
     private const string SourceSystem = "JOB_APPLICATION";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    internal sealed record ImportResult(int TotalRows, int Inserted, int Skipped, int Invalid);
+    internal sealed record ImportResult(int TotalRows, int Inserted, int Skipped, int Invalid, int Updated = 0);
 
     internal static async Task<ImportResult> ImportAsync(
         string connectionString,
@@ -23,12 +24,11 @@ internal static class JobApplicationImporter
         if (!File.Exists(filePath))
             throw new FileNotFoundException("ไม่พบไฟล์ Job Application", filePath);
 
-        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         var rows = ReadRows(filePath);
         if (rows.Count == 0)
             throw new InvalidOperationException("ไฟล์ Job Application ไม่มีข้อมูลสำหรับนำเข้า");
         if (dryRun)
-            return new ImportResult(rows.Count, 0, 0, rows.Count(row => string.IsNullOrWhiteSpace(row.SourceReferenceId)));
+            return new ImportResult(rows.Count, 0, 0, 0);
 
         await using var dataSource = NpgsqlDataSource.Create(connectionString);
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
@@ -36,24 +36,18 @@ internal static class JobApplicationImporter
         try
         {
             var inserted = 0;
+            var updated = 0;
             var skipped = 0;
-            var invalid = 0;
             foreach (var row in rows)
             {
-                if (string.IsNullOrWhiteSpace(row.SourceReferenceId))
-                {
-                    invalid++;
-                    continue;
-                }
-
-                if (await InsertIfMissing(connection, transaction, row, cancellationToken))
-                    inserted++;
-                else
-                    skipped++;
+                var result = await InsertIfMissing(connection, transaction, row, cancellationToken);
+                if (result == "INSERT") inserted++;
+                else if (result == "UPDATE") updated++;
+                else skipped++;
             }
 
             await transaction.CommitAsync(cancellationToken);
-            return new ImportResult(rows.Count, inserted, skipped, invalid);
+            return new ImportResult(rows.Count, inserted, skipped, 0, updated);
         }
         catch
         {
@@ -62,8 +56,9 @@ internal static class JobApplicationImporter
         }
     }
 
-    private static List<ImportRow> ReadRows(string filePath)
+    internal static List<ImportRow> ReadRows(string filePath)
     {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         using var input = File.Open(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         using var reader = ExcelReaderFactory.CreateReader(input, new ExcelReaderConfiguration
         {
@@ -79,7 +74,7 @@ internal static class JobApplicationImporter
             .Where(header => !string.IsNullOrWhiteSpace(header.Name))
             .GroupBy(header => header.Name, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First().Index, StringComparer.OrdinalIgnoreCase);
-        EnsureRequiredHeaders(headers, ["Name Thai", "Name Eng", "เลขที่ใบสมัคร"]);
+        EnsureRequiredHeaders(headers, ["Name Thai", "Name Eng", "เลขที่ใบสมัคร", "URL"]);
 
         var rows = new List<ImportRow>();
         var rowNumber = 1;
@@ -92,13 +87,10 @@ internal static class JobApplicationImporter
             var recruitUrl = NormalizeRecruitUrl(Cell(reader, headers, "URL"), rowNumber);
             if (string.IsNullOrWhiteSpace(sourceReferenceId) &&
                 string.IsNullOrWhiteSpace(thaiFullName) &&
-                string.IsNullOrWhiteSpace(englishFullName))
+                string.IsNullOrWhiteSpace(englishFullName) && recruitUrl is null)
                 continue;
 
             var (title, firstName, lastName) = SplitThaiName(thaiFullName);
-            var periods = Cell(reader, headers, "ระยะเวลา เดือน/ปี ถึง เดือน/ปี");
-            var positions = Cell(reader, headers, "ตำแหน่ง/หน้าที่");
-            var companies = Cell(reader, headers, "บริษัทฯ ที่ทำงาน");
             var employee = new Employee
             {
                 EmployeeCode = string.Empty,
@@ -119,10 +111,6 @@ internal static class JobApplicationImporter
                 EmergencyContactName = Cell(reader, headers, "ผู้ติดต่อฉุกเฉิน"),
                 EmergencyContactAddress = Cell(reader, headers, "ที่อยู่ผู้ติดต่อ"),
                 EmergencyContactPhone = NormalizePhone(Cell(reader, headers, "โทรผู้ติดต่อ")),
-                PreviousWorkPeriod = periods,
-                PreviousPosition = positions,
-                PreviousCompany = companies,
-                WorkHistory = BuildWorkHistory(periods, positions, companies),
                 EmployeeStatus = "พนักงาน"
             };
 
@@ -135,7 +123,9 @@ internal static class JobApplicationImporter
                 payload[header.Key] = RawValue(reader, header.Value);
 
             rows.Add(new ImportRow(
-                sourceReferenceId.Trim(),
+                string.IsNullOrWhiteSpace(sourceReferenceId)
+                    ? MissingApplicationReference(recruitUrl, payload)
+                    : sourceReferenceId.Trim(),
                 employee,
                 JsonSerializer.Serialize(payload, JsonOptions),
                 recruitUrl));
@@ -144,7 +134,19 @@ internal static class JobApplicationImporter
         return rows;
     }
 
-    private static async Task<bool> InsertIfMissing(
+    private static string MissingApplicationReference(string? recruitUrl, Dictionary<string, object?> payload)
+    {
+        // Use the document URL when available. Exclude file and row metadata so
+        // cumulative exports can move an application without importing it twice.
+        var identity = recruitUrl is not null
+            ? "url:" + recruitUrl
+            : "data:" + JsonSerializer.Serialize(payload
+                .Where(field => field.Key is not ("sourceFile" or "sourceRow"))
+                .OrderBy(field => field.Key, StringComparer.Ordinal), JsonOptions);
+        return "NO-APPLICATION-NUMBER:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+    }
+
+    private static async Task<string> InsertIfMissing(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         ImportRow row,
@@ -168,8 +170,11 @@ internal static class JobApplicationImporter
                  CURRENT_TIMESTAMP, 'SYSTEM', 'Job Application Import', @employee_data, @recruit_url)
             ON CONFLICT (source_system, source_reference_id)
                 WHERE source_system IS NOT NULL AND source_reference_id IS NOT NULL
-            DO NOTHING
-            RETURNING id
+            DO UPDATE SET recruit_url=EXCLUDED.recruit_url,
+                source_payload=COALESCE(pre_employees.source_payload,'{}'::jsonb)
+                    || jsonb_build_object('URL',EXCLUDED.recruit_url)
+            WHERE NULLIF(BTRIM(pre_employees.recruit_url),'') IS NULL AND EXCLUDED.recruit_url IS NOT NULL
+            RETURNING id,(xmax=0),created_employee_id
             """;
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         AddText(command, "source_system", SourceSystem);
@@ -188,49 +193,36 @@ internal static class JobApplicationImporter
         command.Parameters.Add("employee_data", NpgsqlDbType.Jsonb).Value =
             JsonSerializer.Serialize(row.Employee, JsonOptions);
         AddText(command, "recruit_url", row.RecruitUrl);
-        return await command.ExecuteScalarAsync(cancellationToken) is long;
+        bool inserted;long? employeeId;
+        await using (var reader=await command.ExecuteReaderAsync(cancellationToken))
+        {
+            if (!await reader.ReadAsync(cancellationToken)) return "SKIP";
+            inserted=reader.GetBoolean(1);
+            employeeId=reader.IsDBNull(2)?null:reader.GetInt64(2);
+        }
+        if(employeeId.HasValue && row.RecruitUrl is not null)
+        {
+            await using var link=new NpgsqlCommand("""
+                INSERT INTO public.employee_recruit_document_links(employee_id,link_url,added_by,added_by_name)
+                VALUES(@id,@url,'SYSTEM','Job Application Import')
+                ON CONFLICT(employee_id,LOWER(link_url)) WHERE is_active=TRUE DO NOTHING
+                """,connection,transaction);
+            link.Parameters.AddWithValue("id",employeeId.Value);
+            link.Parameters.AddWithValue("url",row.RecruitUrl);
+            await link.ExecuteNonQueryAsync(cancellationToken);
+        }
+        return inserted?"INSERT":"UPDATE";
     }
 
     private static string ValidationMessage(Employee employee)
     {
-        var missing = new List<string> { "รหัสพนักงาน", "อีเมล" };
+        var missing = new List<string> { "รหัสพนักงาน" };
         if (string.IsNullOrWhiteSpace(employee.FirstName)) missing.Add("ชื่อ");
         if (string.IsNullOrWhiteSpace(employee.LastName)) missing.Add("นามสกุล");
         if (string.IsNullOrWhiteSpace(employee.Department)) missing.Add("แผนก");
         if (string.IsNullOrWhiteSpace(employee.Position)) missing.Add("ตำแหน่ง");
         return $"ข้อมูลไม่ครบ: {string.Join(", ", missing)}";
     }
-
-    private static List<EmployeeWorkHistoryItem> BuildWorkHistory(string periods, string positions, string companies)
-    {
-        var periodItems = SplitList(periods);
-        var positionItems = SplitList(positions);
-        var companyItems = SplitList(companies);
-        if (periodItems.Count == 0 && positionItems.Count == 0 && companyItems.Count == 0)
-            return [];
-        if (periodItems.Count != positionItems.Count || periodItems.Count != companyItems.Count)
-        {
-            return [new EmployeeWorkHistoryItem
-            {
-                Period = periods,
-                Position = positions,
-                Company = companies
-            }];
-        }
-
-        return Enumerable.Range(0, periodItems.Count)
-            .Select(index => new EmployeeWorkHistoryItem
-            {
-                Period = periodItems[index],
-                Position = positionItems[index],
-                Company = companyItems[index]
-            })
-            .ToList();
-    }
-
-    private static List<string> SplitList(string value) => value
-        .Split(["\r\n", "\n", "|"], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-        .ToList();
 
     private static (string Title, string FirstName, string LastName) SplitThaiName(string fullName)
     {
@@ -296,12 +288,10 @@ internal static class JobApplicationImporter
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
         var url = value.Trim();
-        if (url.Length > 2048 ||
-            !Uri.TryCreate(url, UriKind.Absolute, out var parsed) ||
-            (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps))
+        if (!RecruitDocumentUrl.IsValid(url))
         {
             throw new InvalidOperationException(
-                $"URL เอกสาร Recruit แถว {rowNumber} ต้องเป็นลิงก์แบบเต็มที่ขึ้นต้นด้วย http:// หรือ https://");
+                $"URL เอกสาร Recruit แถว {rowNumber} ต้องเป็นลิงก์แบบเต็มที่ขึ้นต้นด้วย {RecruitDocumentUrl.SupportedFormats}");
         }
         return url;
     }
@@ -313,7 +303,7 @@ internal static class JobApplicationImporter
     private static void AddDate(NpgsqlCommand command, string name, DateOnly? value) =>
         command.Parameters.Add(name, NpgsqlDbType.Date).Value = value.HasValue ? value.Value : DBNull.Value;
 
-    private sealed record ImportRow(
+    internal sealed record ImportRow(
         string SourceReferenceId,
         Employee Employee,
         string SourcePayload,

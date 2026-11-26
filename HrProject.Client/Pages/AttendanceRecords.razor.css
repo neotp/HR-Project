@@ -27,15 +27,19 @@
 .records-card-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .record-count { color: #64748b; font-size: .85rem; font-weight: 500; }
 .records-table-scroll { overflow-x: auto; padding: 1.25rem; }
-.records-table { width: 100%; min-width: 780px; border-collapse: collapse; }
-.records-table th { padding: .85rem 1rem; color: #475569; background: #f8fafc; border-bottom: 2px solid #64748b; text-align: left; white-space: nowrap; }
-.records-table td { padding: 1rem; border-bottom: 1px solid #e2e8f0; }
+.records-table { width: 100%; min-width: 960px; border-collapse: collapse; }
+.records-table th { padding: .85rem .7rem; color: #475569; background: #f8fafc; border-bottom: 2px solid #64748b; text-align: left; white-space: nowrap; }
+.records-table td { padding: .85rem .7rem; border-bottom: 1px solid #e2e8f0; }
+.record-field-status { min-width: 10rem; }
+.record-field-events { min-width: 12rem; }
+.record-field-status .issue-status, .record-field-note .issue-status, .record-field-late, .record-field-missing { white-space: nowrap; }
 .issue-status { display: inline-flex; padding: .25rem .65rem; border-radius: 999px; font-size: .8rem; font-weight: 700; }
 .attendance-result-tags { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
 .status-late { color: #9a5800; background: #fff2c7; }
 .status-absent { color: #b91c1c; background: #fee2e2; }
 .status-incomplete { color: #c2410c; background: #ffedd5; }
 .status-reviewrequired { color: #7c3aed; background: #ede9fe; }
+.status-response { color: #1d4ed8; background: #dbeafe; }
 .status-present { color: #047857; background: #d1fae5; }
 .status-inprogress { color: #1d4ed8; background: #dbeafe; }
 .status-leave { color: #0f766e; background: #ccfbf1; }
@@ -74,9 +78,6 @@
 .response-field textarea { width: 100%; padding: .7rem .8rem; color: #1e293b; background: #fff; border: 1px solid #cbd5e1; border-radius: .5rem; font: inherit; font-weight: 400; resize: vertical; }
 .response-field textarea:focus { outline: 0; border-color: #ff6b35; box-shadow: 0 0 0 3px rgba(255,107,53,.12); }
 .required { color: #dc2626; }
-.attachment-picker { display: flex; align-items: center; min-height: 44px; padding: .3rem; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: .5rem; }
-.attachment-picker ::deep .attachment-input { width: 100%; color: #64748b; font-size: .82rem; }
-.attachment-picker ::deep .attachment-input::file-selector-button { margin-right: .7rem; padding: .48rem .75rem; color: #fff; background: #2563eb; border: 0; border-radius: .38rem; font-weight: 700; cursor: pointer; }
 .attachment-help { color: #64748b; font-size: .75rem; font-weight: 400; }
 .selected-attachments,.existing-files { display: flex; flex-wrap: wrap; gap: .45rem; }
 .selected-attachments > span,.existing-files > span { min-width: 0; display: inline-flex; align-items: center; gap: .4rem; max-width: 100%; padding: .38rem .55rem; color: #1e40af; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: .4rem; font-size: .78rem; font-weight: 600; }
@@ -118,3 +119,47 @@
 .empty-icon { display: grid; width: 3.25rem; height: 3.25rem; margin-bottom: .35rem; place-items: center; color: #15803d; background: #dcfce7; border-radius: 50%; font-size: 1.5rem; font-weight: 800; }
 @media (max-width: 900px) { .issue-criteria-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media (max-width: 640px) { .issue-summary,.issue-criteria-grid { grid-template-columns: 1fr; } .issue-summary-card { min-height: 96px; } .records-table-scroll { padding: .75rem; } .clear-filter-button { width: 100%; } .response-overlay { padding: .4rem; } .response-modal { max-height: calc(100vh - .8rem); } .response-record-summary,.history-summary,.history-files>div { grid-template-columns: 1fr; } .response-modal-header,.response-modal-body,.response-modal-footer { padding-left: 1rem; padding-right: 1rem; } .history-preview-overlay { padding:.4rem; }.history-preview-modal { height:calc(100vh - .8rem); } }
+
+@media (max-width: 767px) {
+    .records-table-scroll { padding: .75rem; }
+    .records-table.mobile-card-table tbody > tr.attendance-record-row {
+        display: grid !important;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+    .records-table.mobile-card-table tbody > tr.attendance-record-row > td {
+        padding: .55rem .65rem !important;
+        font-size: .86rem;
+        line-height: 1.35;
+    }
+    .records-table.mobile-card-table tbody > tr.attendance-record-row > td::before {
+        font-size: .7rem;
+    }
+    .records-table.mobile-card-table .record-field-date { grid-column: 1 / 4; grid-row: 1; }
+    .records-table.mobile-card-table .record-field-status { grid-column: 4 / -1; grid-row: 1; }
+    .records-table.mobile-card-table .record-field-in { grid-column: 1 / 4; grid-row: 2; }
+    .records-table.mobile-card-table .record-field-out { grid-column: 4 / -1; grid-row: 2; }
+    .records-table.mobile-card-table .record-field-late { grid-column: 1 / 4; grid-row: 3; }
+    .records-table.mobile-card-table .record-field-missing { grid-column: 4 / -1; grid-row: 3; }
+    .records-table.mobile-card-table .record-field-events { grid-column: 1 / -1; grid-row: 4; }
+    .records-table.mobile-card-table .record-field-note { grid-column: 1 / -1; grid-row: 5; }
+    .records-table.mobile-card-table .record-field-actions { grid-column: 1 / -1; grid-row: 6; border-bottom: 0 !important; }
+    .records-table.mobile-card-table .record-field-status .issue-status { font-size: .72rem; }
+    .records-table.mobile-card-table .record-field-date { font-weight: 700; }
+    .records-table.mobile-card-table .record-actions :is(.history-button, .response-button) { min-width: 0; font-size: .78rem; }
+}
+
+@media (max-width: 420px) {
+    .records-table.mobile-card-table .record-field-date,
+    .records-table.mobile-card-table .record-field-status { grid-column: 1 / -1; }
+    .records-table.mobile-card-table .attendance-record-row > td { grid-row: auto; }
+}
+
+@media (max-width: 640px) {
+    .attendance-records-page .issue-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; margin-bottom: 1rem; }
+    .attendance-records-page .issue-summary-card { min-height: 82px; gap: .55rem; padding: .65rem; }
+    .attendance-records-page .issue-summary-card .summary-icon { width: 2.2rem; height: 2.2rem; border-radius: .6rem; font-size: 1.2rem; }
+    .attendance-records-page .issue-summary-card div { gap: .2rem; }
+    .attendance-records-page .issue-summary-card div > span { font-size: .72rem; line-height: 1.25; }
+    .attendance-records-page .issue-summary-card strong { font-size: 1.5rem; }
+    .attendance-records-page .issue-summary-card small { font-size: .7rem; }
+}

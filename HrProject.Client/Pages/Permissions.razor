@@ -57,7 +57,7 @@
             else
             {
                 <label>App Role
-                    <SearchableSelect><select @bind="selectedRoleId" @bind:after="LoadPermissions">
+                    <SearchableSelect><select @bind="selectedRoleId" @bind:after="LoadPermissions" disabled="@(roleToDelete is not null)">
                         <option value="0">-- เลือก Role --</option>
                         @foreach (var role in roles)
                         {
@@ -79,8 +79,17 @@
                 {
                     <span>@SelectedRole.Description</span>
                     <strong>สมาชิก @SelectedRole.MemberEmployeeIds.Count คน</strong>
+                    @if (canManageRoles)
+                    {
+                        <button type="button" class="role-link-button role-delete-button"
+                                disabled="@(isSaving || isLoading)" @onclick="OpenRoleDelete">ลบ App Role</button>
+                    }
                 }
             </div>
+            @if (roleDeleteMessage is not null)
+            {
+                <div class="role-delete-message save-message @(roleDeleteSucceeded ? "success" : "error")" role="status">@roleDeleteMessage</div>
+            }
             @if (showCreateRole)
             {
                 <div class="role-create-panel">
@@ -143,7 +152,7 @@
                 else
                 {
                     <div class="table-responsive">
-                        <table class="permission-table">
+                        <table class="permission-table mobile-card-table">
                             <thead><tr><th>#</th><th>หมวดหมู่</th><th>หน้าระบบ</th><th>URL</th><th>สิทธิ์เข้าถึง</th></tr></thead>
                             <tbody>
                                 @{ var visible = PagedPermissions.ToList(); }
@@ -182,7 +191,7 @@
     }
     else if (activeTab is "actions" or "email")
     {
-        <section class="content-card">
+        <section class="content-card action-permission-card">
             <div class="content-card-header permission-table-header">
                 <span>@(activeTab == "email" ? "สิทธิ์รับอีเมลแจ้งเตือน" : "สิทธิ์เพิ่มเติมภายในแต่ละหน้า")</span>
                 @if (VisibleActionCount > 0)
@@ -201,17 +210,13 @@
                 {
                     @if (activeTab == "actions")
                     {
-                    <nav class="action-page-tabs" aria-label="หน้าระบบสำหรับสิทธิ์เพิ่มเติม">
-                        @foreach (var tabItem in ActionPageTabs)
-                        {
-                            <button type="button"
-                                    class="@(string.Equals(selectedActionPageKey, tabItem.PageKey, StringComparison.OrdinalIgnoreCase) ? "active" : null)"
-                                    @onclick="() => SelectActionPage(tabItem.PageKey)">
-                                <span>@tabItem.PageName</span>
-                                <small>@ActionCountForPage(tabItem.PageKey)</small>
-                            </button>
-                        }
-                    </nav>
+                        <div class="action-page-picker">
+                            <span class="action-page-label">หน้าระบบ</span>
+                            <StringSearchSelect Items="@ActionPageKeys" Labels="@ActionPageLabels"
+                                                Value="@selectedActionPageKey" ValueChanged="SelectActionPage"
+                                                AllowEmpty="false" AriaLabel="หน้าระบบ"
+                                                Placeholder="-- พิมพ์ค้นหาหน้าระบบ --" />
+                        </div>
                     }
                     @if (activeTab == "email" && VisibleActionCount == 0)
                     {
@@ -223,7 +228,7 @@
                             : "สิทธิ์เหล่านี้เป็นสิทธิ์เพิ่มเติมจาก Logic เดิม เช่น ผู้อนุมัติเดิมยังอนุมัติได้ตามปกติ")
                     </div>
                     <div class="table-responsive">
-                        <table class="permission-table action-permission-table">
+                        <table class="permission-table action-permission-table mobile-card-table">
                             <thead><tr><th>#</th><th>หมวดหมู่</th><th>หน้าระบบ</th><th>สิทธิ์เพิ่มเติม</th><th>รายละเอียด</th><th>อนุญาต</th></tr></thead>
                             <tbody>
                                 @{ var visible = PagedActionPermissions.ToList(); }
@@ -286,7 +291,7 @@
                 else
                 {
                     <div class="table-responsive">
-                        <table class="permission-table availability-table">
+                        <table class="permission-table availability-table mobile-card-table">
                             <thead><tr><th>#</th><th>หมวดหมู่</th><th>เมนู</th><th>URL</th><th>แก้ไขล่าสุด</th><th>สถานะ</th></tr></thead>
                             <tbody>
                                 @{ var visibleAvailability = PagedAvailabilities.ToList(); }
@@ -338,6 +343,12 @@
     }
 </section>
 
+<ConfirmActionDialog IsOpen="@(roleToDelete is not null)" IsBusy="@isSaving"
+                     Title="ยืนยันการลบ App Role"
+                     Message="@($"ลบ Role “{roleToDelete?.RoleName}” และถอดสิทธิ์จาก Role นี้ของสมาชิก {roleToDelete?.MemberEmployeeIds.Count ?? 0} คนหรือไม่")"
+                     ConfirmText="ลบ App Role" CancelText="ยกเลิก" BusyText="กำลังลบ..."
+                     Tone="danger" OnConfirm="DeleteRole" OnCancel="() => roleToDelete = null" />
+
 @code {
     private bool isLoading;
     private bool isSaving;
@@ -348,6 +359,10 @@
     private string selectedEmployeeId = string.Empty;
     private long selectedRoleId;
     private bool showCreateRole;
+    private bool canManageRoles;
+    private AppRoleDto? roleToDelete;
+    private string? roleDeleteMessage;
+    private bool roleDeleteSucceeded;
     private string newRoleName = string.Empty;
     private string newRoleDescription = string.Empty;
     private string memberToAdd = string.Empty;
@@ -385,6 +400,10 @@
         .GroupBy(item => item.PageKey, StringComparer.OrdinalIgnoreCase)
         .Select(group => group.First())
         .ToList();
+    private IReadOnlyList<string> ActionPageKeys => ActionPageTabs.Select(item => item.PageKey).ToList();
+    private IReadOnlyDictionary<string, string> ActionPageLabels => ActionPageTabs.ToDictionary(
+        item => item.PageKey, item => $"{item.PageName} ({ActionCountForPage(item.PageKey)})",
+        StringComparer.OrdinalIgnoreCase);
     private IEnumerable<PageActionPermissionDto> SelectedActionPagePermissions => actionPermissions.Where(item =>
         string.Equals(item.PageKey, selectedActionPageKey, StringComparison.OrdinalIgnoreCase));
     private IEnumerable<PageActionPermissionDto> VisibleActionPermissions => activeTab == "email"
@@ -428,6 +447,7 @@
             selectedEmployeeId = employees.FirstOrDefault()?.EmployeeCode ?? string.Empty;
             availabilities = await Http.GetFromJsonAsync<List<ApplicationPageAvailabilityDto>>("api/page-permissions/availability") ?? [];
             await LoadPermissions();
+            await LoadRoleManagementAccess();
         }
         catch (Exception exception) { loadError = $"โหลดข้อมูลไม่สำเร็จ: {exception.Message}"; }
     }
@@ -444,6 +464,75 @@
     }
 
     private void ToggleCreateRole() => showCreateRole = !showCreateRole;
+
+    private async Task LoadRoleManagementAccess()
+    {
+        if (string.IsNullOrWhiteSpace(currentUser?.EmployeeId)) return;
+        try
+        {
+            var employeeId = Uri.EscapeDataString(currentUser.EmployeeId);
+            var permission = await Http.GetFromJsonAsync<CurrentPageActionPermissionsDto>(
+                $"api/page-permissions/current-actions?employeeId={employeeId}&pageKey=PERMISSIONS");
+            canManageRoles = permission?.AllowedActions.Contains("MANAGE_PAGE_ACCESS", StringComparer.OrdinalIgnoreCase) == true;
+        }
+        catch (HttpRequestException)
+        {
+            canManageRoles = false;
+        }
+    }
+
+    private void OpenRoleDelete()
+    {
+        roleDeleteMessage = null;
+        roleToDelete = SelectedRole;
+    }
+
+    private async Task DeleteRole()
+    {
+        if (roleToDelete is not { } role || isSaving || !canManageRoles) return;
+
+        isSaving = true;
+        roleDeleteSucceeded = false;
+        roleDeleteMessage = null;
+        try
+        {
+            using var response = await Http.DeleteAsync($"api/app-roles/{role.Id}");
+            if (!response.IsSuccessStatusCode)
+            {
+                roleDeleteMessage = response.StatusCode switch
+                {
+                    System.Net.HttpStatusCode.Forbidden => "ไม่มีสิทธิ์ลบ App Role",
+                    System.Net.HttpStatusCode.NotFound => "ไม่พบ App Role ที่เลือก กรุณาโหลดรายการใหม่",
+                    _ => "ลบ App Role ไม่สำเร็จ"
+                };
+                return;
+            }
+
+            roles.RemoveAll(item => item.Id == role.Id);
+            if (selectedRoleId == role.Id)
+            {
+                selectedRoleId = 0;
+                memberToAdd = string.Empty;
+                await LoadPermissions();
+            }
+
+            roleDeleteSucceeded = true;
+            roleDeleteMessage = $"ลบ App Role “{role.RoleName}” แล้ว";
+            await PageAvailability.RefreshAsync();
+            await LoadRoleManagementAccess();
+        }
+        catch (Exception)
+        {
+            roleDeleteMessage = roleDeleteSucceeded
+                ? $"ลบ App Role “{role.RoleName}” แล้ว กรุณารีเฟรชหน้าเพื่อโหลดสิทธิ์ล่าสุด"
+                : "ลบ App Role ไม่สำเร็จ กรุณาโหลดรายการใหม่เพื่อตรวจสอบ";
+        }
+        finally
+        {
+            isSaving = false;
+            roleToDelete = null;
+        }
+    }
 
     private async Task CreateRole()
     {

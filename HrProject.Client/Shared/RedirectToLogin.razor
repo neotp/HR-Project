@@ -1,4 +1,5 @@
 @inject NavigationManager Navigation
+@inject LocalAuthSession LocalSession
 
 @code {
     protected override void OnInitialized()
@@ -9,8 +10,9 @@
             !path.StartsWith("authentication", StringComparison.OrdinalIgnoreCase))
         {
             var localPath = "/" + path;
-            Navigation.NavigateTo(
-                $"/login?returnUrl={Uri.EscapeDataString(localPath)}",
+            var login = LocalSession.SessionExpired ? "local-login?expired=true&" : "login?";
+            Navigation.NavigateToApp(
+                $"{login}returnUrl={Uri.EscapeDataString(localPath)}",
                 replace: true);
         }
     }

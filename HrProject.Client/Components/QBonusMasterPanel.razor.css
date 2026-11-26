@@ -1,0 +1,6 @@
+.q-bonus-master { margin-top: 1rem; }
+.q-bonus-master h3 { margin: 1.5rem 0 .5rem; font-size: 1.05rem; }
+.q-bonus-policy-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .75rem; margin: 1rem 0; }
+.q-bonus-policy-grid label { display: grid; gap: .3rem; }
+.q-bonus-policy-grid input, .q-bonus-master td input { width: 100%; padding: .45rem; border: 1px solid #cbd5e1; border-radius: .35rem; }
+.q-bonus-policy-versions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: 1rem; }

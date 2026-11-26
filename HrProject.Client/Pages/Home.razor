@@ -1,5 +1,6 @@
 @page "/"
 @using HrProject.Shared.Models
+@using HrProject.Client.Services
 @inject HttpClient Http
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
@@ -35,92 +36,78 @@
     <section class="content-card employee-search-card">
         <div class="content-card-header">ค้นหาพนักงาน</div>
         <div class="content-card-body employee-search-body">
-            <div class="employee-search-accordion">
-                <section class="employee-search-section @(activeSearchSection == EmployeeSearchSection ? "active" : null)">
-                    <button class="employee-search-toggle" type="button"
-                            aria-expanded="@(activeSearchSection == EmployeeSearchSection)"
-                            @onclick="() => ToggleSearchSection(EmployeeSearchSection)">
-                        <span class="employee-search-chevron" aria-hidden="true"></span>
-                        <span class="employee-search-toggle-copy"><strong>ค้นหาจากข้อมูลพนักงาน</strong><small>รหัสหรือชื่อ, BU, แผนก, ตำแหน่ง, Ext. และจังหวัดที่ดูแล</small></span>
-                    </button>
-                    @if (activeSearchSection == EmployeeSearchSection)
-                    {
-                        <div class="employee-search-panel">
-                            <div class="employee-search-fields">
-                                <label>
-                                    <span>รหัส หรือชื่อพนักงาน</span>
-                                    <RemoteEmployeeSearchSelect Value="@selectedEmployeeCode"
-                                                                ValueChanged="SetEmployeeFilter"
-                                                                Placeholder="-- เลือกหรือพิมพ์ค้นหาพนักงาน --" />
-                                </label>
-                                <label>
-                                    <span>Business Unit (BU)</span>
-                                    <StringSearchSelect Items="@(PreserveSelected(filterOptions.BusinessUnits, businessUnitFilter).ToList())" @bind-Value="businessUnitFilter" @bind-Value:after="StructuralFilterChanged" />
-                                </label>
-                                <label>
-                                    <span>แผนก</span>
-                                    <StringSearchSelect Items="@(PreserveSelected(filterOptions.Departments, departmentFilter).ToList())" @bind-Value="departmentFilter" @bind-Value:after="StructuralFilterChanged" />
-                                </label>
-                                <label>
-                                    <span>ตำแหน่ง</span>
-                                    <StringSearchSelect Items="@(PreserveSelected(filterOptions.Positions, positionFilter).ToList())" @bind-Value="positionFilter" @bind-Value:after="StructuralFilterChanged" />
-                                </label>
-                                <label>
-                                    <span>Ext. ภายใน</span>
-                                    <div class="employee-search-input">
-                                        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-                                        <input value="@internalExtensionFilter" @oninput="InternalExtensionFilterChanged" placeholder="ค้นหา Ext. ภายใน" />
-                                        @if (!string.IsNullOrWhiteSpace(internalExtensionFilter))
-                                        {
-                                            <button type="button" aria-label="ล้าง Ext. ภายใน" @onclick="ClearInternalExtensionFilter">×</button>
-                                        }
-                                    </div>
-                                </label>
-                                <label>
-                                    <span>Province of Responsibility (จังหวัดที่ดูแล)</span>
-                                    <StringSearchSelect Items="@(filterOptions.ResponsibilityProvinces.ToList())" @bind-Value="responsibilityProvinceFilter" @bind-Value:after="ReloadFirstPage" />
-                                </label>
-                                @if (HasEmployeeSectionFilters)
-                                {
-                                    <div class="employee-search-actions"><button type="button" @onclick="ClearActiveSearchFilters">ล้างตัวกรองส่วนนี้</button></div>
-                                }
-                            </div>
+            <SearchFilterBar HasActiveFilters="@HasAdvancedFilters">
+                <Primary>
+                    <div class="employee-search-input">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                        <input value="@keyword" @oninput="KeywordChanged" aria-label="ค้นหาจากข้อมูลพื้นฐานพนักงาน"
+                               placeholder="ค้นหาจากข้อมูลพื้นฐาน เช่น ชื่อ รหัส อีเมล หรือเบอร์โทร" />
+                        @if (!string.IsNullOrWhiteSpace(keyword))
+                        {
+                            <button type="button" aria-label="ล้างคำค้นหา" @onclick="ClearKeyword">×</button>
+                        }
+                    </div>
+                </Primary>
+                <Filters>
+                    <div class="employee-advanced-filters">
+                        <h2>ข้อมูลพนักงาน</h2>
+                        <div class="employee-search-fields">
+                            <label>
+                                <span>รหัส หรือชื่อพนักงาน</span>
+                                <RemoteEmployeeSearchSelect Value="@selectedEmployeeCode"
+                                                            ValueChanged="SetEmployeeFilter"
+                                                            Placeholder="-- เลือกหรือพิมพ์ค้นหาพนักงาน --" />
+                            </label>
+                            <label>
+                                <span>ชื่อหัวหน้า</span>
+                                <div class="employee-search-input">
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                                    <input value="@supervisorFilter" @oninput="SupervisorFilterChanged" placeholder="ค้นหาชื่อหัวหน้า" />
+                                    @if (!string.IsNullOrWhiteSpace(supervisorFilter))
+                                    {
+                                        <button type="button" aria-label="ล้างชื่อหัวหน้า" @onclick="ClearSupervisorFilter">×</button>
+                                    }
+                                </div>
+                            </label>
+                            <label>
+                                <span>Province of Responsibility (จังหวัดที่ดูแล)</span>
+                                <StringSearchSelect Items="@(filterOptions.ResponsibilityProvinces.ToList())" @bind-Value="responsibilityProvinceFilter" @bind-Value:after="ReloadFirstPage" />
+                            </label>
+                            <label>
+                                <span>Business Unit (BU)</span>
+                                <StringSearchSelect Items="@(PreserveSelected(filterOptions.BusinessUnits, businessUnitFilter).ToList())" @bind-Value="businessUnitFilter" @bind-Value:after="StructuralFilterChanged" />
+                            </label>
+                            <label>
+                                <span>แผนก</span>
+                                <StringSearchSelect Items="@(PreserveSelected(filterOptions.Departments, departmentFilter).ToList())" @bind-Value="departmentFilter" @bind-Value:after="StructuralFilterChanged" />
+                            </label>
+                            <label>
+                                <span>ตำแหน่ง</span>
+                                <StringSearchSelect Items="@(PreserveSelected(filterOptions.Positions, positionFilter).ToList())" @bind-Value="positionFilter" @bind-Value:after="StructuralFilterChanged" />
+                            </label>
                         </div>
-                    }
-                </section>
-
-                <section class="employee-search-section @(activeSearchSection == ProductSearchSection ? "active" : null)">
-                    <button class="employee-search-toggle" type="button"
-                            aria-expanded="@(activeSearchSection == ProductSearchSection)"
-                            @onclick="() => ToggleSearchSection(ProductSearchSection)">
-                        <span class="employee-search-chevron" aria-hidden="true"></span>
-                        <span class="employee-search-toggle-copy"><strong>ค้นหาจากข้อมูล Product</strong><small>Product BU, Brand และ Comm.Group ของรอบข้อมูลปัจจุบัน</small></span>
-                    </button>
-                    @if (activeSearchSection == ProductSearchSection)
-                    {
-                        <div class="employee-search-panel">
-                            <div class="employee-search-fields product-search-fields">
-                                <label>
-                                    <span>Product BU</span>
-                                    <StringSearchSelect Items="@(PreserveSelected(filterOptions.ProductBusinessUnits, productBusinessUnitFilter).ToList())" @bind-Value="productBusinessUnitFilter" @bind-Value:after="ProductFilterChanged" />
-                                </label>
-                                <label>
-                                    <span>Brand</span>
-                                    <StringSearchSelect Items="@(PreserveSelected(filterOptions.Brands, brandFilter).ToList())" @bind-Value="brandFilter" @bind-Value:after="ProductFilterChanged" />
-                                </label>
-                                <label>
-                                    <span>Comm.Group</span>
-                                    <StringSearchSelect Items="@(PreserveSelected(filterOptions.CommGroups, commGroupFilter).ToList())" @bind-Value="commGroupFilter" @bind-Value:after="ProductFilterChanged" />
-                                </label>
-                                @if (HasProductSectionFilters)
-                                {
-                                    <div class="employee-search-actions"><button type="button" @onclick="ClearActiveSearchFilters">ล้างตัวกรองส่วนนี้</button></div>
-                                }
-                            </div>
+                        <h2>ข้อมูล Product</h2>
+                        <div class="employee-search-fields">
+                            <label>
+                                <span>Product BU</span>
+                                <StringSearchSelect Items="@(PreserveSelected(filterOptions.ProductBusinessUnits, productBusinessUnitFilter).ToList())" @bind-Value="productBusinessUnitFilter" @bind-Value:after="StructuralFilterChanged" />
+                            </label>
+                            <label>
+                                <span>Brand</span>
+                                <StringSearchSelect Items="@(PreserveSelected(filterOptions.Brands, brandFilter).ToList())" @bind-Value="brandFilter" @bind-Value:after="StructuralFilterChanged" />
+                            </label>
+                            <label>
+                                <span>Comm.Group</span>
+                                <StringSearchSelect Items="@(PreserveSelected(filterOptions.CommGroups, commGroupFilter).ToList())" @bind-Value="commGroupFilter" @bind-Value:after="StructuralFilterChanged" />
+                            </label>
                         </div>
-                    }
-                </section>
-            </div>
+                        @if (HasAdvancedFilters)
+                        {
+                            <div class="employee-search-actions"><button type="button" @onclick="ClearAdvancedFilters">ล้างตัวกรอง</button></div>
+                        }
+                    </div>
+                </Filters>
+            </SearchFilterBar>
         </div>
     </section>
 
@@ -134,9 +121,9 @@
             else
             {
                 <div class="employee-table-scroll">
-                <table class="table employee-table">
+                <table class="table employee-table mobile-card-table">
                     <thead>
-                        <tr><th>รหัสพนักงาน</th><th>ชื่อ</th><th>Ext. ภายใน</th><th>วันที่เริ่มงาน</th><th>Province of Responsibility (จังหวัดที่ดูแล)</th><th>Brand</th><th>Comm.Group</th><th></th></tr>
+                        <tr><th>รหัสพนักงาน</th><th class="employee-name-column">ชื่อ</th><th>Ext. ภายใน</th><th>วันที่เริ่มงาน</th><th class="responsibility-column">Province of Responsibility (จังหวัดที่ดูแล)</th><th>Brand</th><th>Comm.Group</th><th></th></tr>
                     </thead>
                     <tbody>
                         @if (isLoadingEmployees)
@@ -153,14 +140,14 @@
                                 title="เปิดข้อมูลพนักงาน"
                                 @onclick="() => OpenEmployee(employee.Id)"
                                 @onkeydown="args => HandleRowKey(args, employee.Id)">
-                                <td>@EmployeeCodeFormat.Display(employee.EmployeeCode)</td>
-                                <td><strong>@employee.FullName</strong></td>
-                                <td>@DisplayCell(employee.InternalExtension)</td>
-                                <td>@(employee.StartDate == default ? "-" : employee.StartDate.ToString("dd/MM/yyyy"))</td>
-                                <td class="multi-value-cell">@DisplayCell(employee.ResponsibilityProvince)</td>
-                                <td class="multi-value-cell"><ValueTagList Values="@employee.BrandNames" Text="@employee.Brand" /></td>
-                                <td class="multi-value-cell"><ValueTagList Values="@employee.CommGroupNames" Text="@employee.CommGroup" /></td>
-                                <td><span class="view-details">ดูข้อมูล ›</span></td>
+                                <td class="employee-code-cell">@EmployeeCodeFormat.Display(employee.EmployeeCode)</td>
+                                <td class="employee-name-column employee-name-cell"><strong>@employee.FullName</strong></td>
+                                <td class="employee-extension-cell">@DisplayCell(employee.InternalExtension)</td>
+                                <td class="employee-start-cell">@(employee.StartDate == default ? "-" : employee.StartDate.ToString("dd/MM/yyyy"))</td>
+                                <td class="multi-value-cell employee-province-cell">@DisplayCell(employee.ResponsibilityProvince)</td>
+                                <td class="multi-value-cell employee-brand-cell"><ValueTagList Values="@employee.BrandNames" Text="@employee.Brand" /></td>
+                                <td class="multi-value-cell employee-group-cell"><ValueTagList Values="@employee.CommGroupNames" Text="@employee.CommGroup" /></td>
+                                <td class="employee-action-cell"><span class="view-details">ดูข้อมูล ›</span></td>
                             </tr>
                         }
                     </tbody>
@@ -190,15 +177,6 @@
                     <strong>ข้อมูลพนักงานทั้งหมดทุกฟิลด์</strong>
                     <span>รวมข้อมูลส่วนบุคคล ข้อมูลบริษัท ประวัติการทำงาน การศึกษา และการอบรม</span>
                 </button>
-                <div class="tax-export-option">
-                    <label>ปีภาษี
-                        <input type="number" min="2000" max="2200" @bind="exportTaxYear" />
-                    </label>
-                    <button type="button" disabled="@isExporting" @onclick="ExportTaxDeductions">
-                        <strong>ข้อมูลค่าลดหย่อนภาษี</strong>
-                        <span>Export ค่าลดหย่อนภาษีของปีที่เลือก</span>
-                    </button>
-                </div>
                 @if (!string.IsNullOrWhiteSpace(exportError))
                 {
                     <div class="create-error">@exportError</div>
@@ -253,10 +231,8 @@
                                     <div class="profile-image-actions">
                                         <strong>รูปโปรไฟล์</strong>
                                         <small>รองรับ JPG, PNG และ WEBP ขนาดไม่เกิน 2 MB</small>
-                                        <label class="upload-image-button">
-                                            เลือกรูป
-                                            <InputFile OnChange="UploadProfileImage" accept="image/jpeg,image/png,image/webp" />
-                                        </label>
+                                        <InputFile class="file-picker-input compact-file-picker" aria-label="เลือกรูปโปรไฟล์"
+                                                   OnChange="UploadProfileImage" accept="image/jpeg,image/png,image/webp" />
                                         @if (!string.IsNullOrWhiteSpace(newEmployee.ProfileImageDataUrl))
                                         {
                                             <button type="button" class="remove-image-button" @onclick="RemoveProfileImage">
@@ -267,13 +243,11 @@
                                 </div>
                                 <label><span class="field-label">รหัสพนักงาน <span class="required">*</span></span><input @bind="newEmployee.EmployeeCode" minlength="6" maxlength="6" inputmode="numeric" pattern="[0-9]{6}" placeholder="xxxxxx" /></label>
                                 <label>คำนำหน้าชื่อ<SearchableSelect><select @bind="newEmployee.Title"><option value="">-- เลือก --</option>@foreach (var item in MasterOptions("TITLE")) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
-                                <label><span class="field-label">ชื่อ <span class="required">*</span></span><input @bind="newEmployee.FirstName" /></label>
-                                <label><span class="field-label">นามสกุล <span class="required">*</span></span><input @bind="newEmployee.LastName" /></label>
-                                <label>ชื่อ-นามสกุล (ไทย)<input @bind="newEmployee.ThaiFullName" /></label>
+                                <label><span class="field-label">ชื่อ-นามสกุล (ไทย) <span class="required">*</span></span><input @bind="newEmployee.ThaiFullName" placeholder="ชื่อ นามสกุล" /></label>
                                 <label>ชื่อ-นามสกุล (อังกฤษ)<input @bind="newEmployee.EnglishFullName" /></label>
                                 <label>ชื่อเล่น<input @bind="newEmployee.Nickname" /></label>
                                 <label>Email for Lotus Notes<input @bind="newEmployee.LotusNotesEmail" /></label>
-                                <label><span class="field-label">Email <span class="required">*</span></span><input type="email" @bind="newEmployee.Email" /></label>
+                                <label><span class="field-label">Email 1 (ใช้ Microsoft Login — ไม่บังคับ)</span><input type="email" @bind="newEmployee.Email" /></label>
                                 <label>เบอร์มือถือส่วนตัว<input @bind="newEmployee.PersonalMobile" /></label>
                                 <label>โทรศัพท์บ้าน<input @bind="newEmployee.HomePhone" /></label>
                             </div>
@@ -305,11 +279,18 @@
                                 </div></div>
                                 <label>บุคคลติดต่อกรณีฉุกเฉิน<input @bind="newEmployee.EmergencyContactName" /></label>
                                 <label>เบอร์ติดต่อฉุกเฉิน<input @bind="newEmployee.EmergencyContactPhone" /></label>
-                                <label class="wide-field">ที่อยู่ผู้ติดต่อฉุกเฉิน<textarea rows="2" @bind="newEmployee.EmergencyContactAddress"></textarea></label>
+                                <div class="create-address-section"><h3>ที่อยู่ผู้ติดต่อฉุกเฉิน</h3><div class="create-address-grid">
+                                    <label class="wide-field">ที่อยู่<textarea rows="2" @bind="newEmployee.EmergencyContactAddress" placeholder="บ้านเลขที่ หมู่ ถนน ซอย"></textarea></label>
+                                    <label>จังหวัด<SearchableSelect><select @bind="newEmployee.EmergencyContactProvince" @bind:after="NewEmergencyProvinceChanged"><option value="">-- เลือก --</option>@foreach (var item in MasterOptions("PROVINCE")) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
+                                    <label>อำเภอ / เขต<SearchableSelect><select @bind="newEmployee.EmergencyContactDistrict" @bind:after="NewEmergencyDistrictChanged" disabled="@string.IsNullOrWhiteSpace(newEmployee.EmergencyContactProvince)"><option value="">-- เลือก --</option>@foreach (var item in NewEmergencyDistrictOptions) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
+                                    <label>ตำบล / แขวง<SearchableSelect><select @bind="newEmployee.EmergencyContactSubdistrict" @bind:after="NewEmergencySubdistrictChanged" disabled="@string.IsNullOrWhiteSpace(newEmployee.EmergencyContactDistrict)"><option value="">-- เลือก --</option>@foreach (var item in NewEmergencySubdistrictOptions) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
+                                    <label>รหัสไปรษณีย์<SearchableSelect><select @bind="newEmployee.EmergencyContactPostalCode" disabled="@string.IsNullOrWhiteSpace(newEmployee.EmergencyContactSubdistrict)"><option value="">-- เลือก --</option>@foreach (var item in NewEmergencyPostalCodeOptions) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
+                                </div></div>
                             </div>
                             break;
                         case "internal":
                             <div class="create-form-grid">
+                                <label>Email<input type="email" @bind="newEmployee.Email2" /></label>
                                 <label>บริษัท<SearchableSelect><select @bind="newEmployee.Company"><option value="">-- เลือก --</option>@foreach (var item in MasterOptions("COMPANY")) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
                                 <label>Business Unit<SearchableSelect><select @bind="newEmployee.BusinessUnit" @bind:after="BusinessUnitChanged"><option value="">-- เลือก --</option>@foreach (var item in MasterOptions("BUSINESS_UNIT")) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
                                 <label>ฝ่าย<input @bind="newEmployee.Division" /></label>
@@ -339,7 +320,6 @@
                                     </select></SearchableSelect>
                                 </label>
                                 <label>เวลาทำงาน<SearchableSelect><select @bind="newEmployee.WorkSchedule"><option value="">-- เลือก --</option>@foreach (var item in MasterOptions("WORK_SCHEDULE")) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
-                                <label>สถานที่ทำงาน<SearchableSelect><select @bind="newEmployee.WorkLocation"><option value="">-- เลือก --</option>@foreach (var item in MasterOptions("WORK_LOCATION")) { <option value="@item.NameTh">@item.NameTh</option> }</select></SearchableSelect></label>
                                 <label><span class="field-label">วันที่เริ่มงาน <span class="required">*</span></span><DateOnlyPicker Value="@newEmployee.StartDate" ValueChanged="value => newEmployee.StartDate = value ?? newEmployee.StartDate" AriaLabel="วันที่เริ่มงาน" /></label>
                                 <label>Ext. ภายใน<input @bind="newEmployee.InternalExtension" /></label>
                                 <label>เบอร์โทรสายตรง<input @bind="newEmployee.DirectPhone" /></label>
@@ -371,7 +351,7 @@
                                 <button type="button" @onclick="AddWorkHistory">+ เพิ่มรายการ</button>
                             </div>
                             <div class="editable-table-scroll">
-                                <table class="editable-history-table">
+                                <table class="editable-history-table mobile-form-table">
                                     <thead><tr><th>ระยะเวลา</th><th>BU</th><th>แผนก</th><th>ตำแหน่ง</th><th>Brand</th><th>Comm.Group</th><th></th></tr></thead>
                                     <tbody>
                                         @if (newEmployee.WorkHistory.Count == 0)
@@ -400,7 +380,7 @@
                                 <button type="button" @onclick="AddEducationHistory">+ เพิ่มรายการ</button>
                             </div>
                             <div class="editable-table-scroll">
-                                <table class="editable-history-table">
+                                <table class="editable-history-table mobile-form-table">
                                     <thead><tr><th>ระดับการศึกษา</th><th>สถานศึกษา</th><th>สาขาวิชา</th><th>ปีที่จบ</th><th></th></tr></thead>
                                     <tbody>
                                         @if (newEmployee.EducationHistory.Count == 0)
@@ -427,7 +407,7 @@
                                 <button type="button" @onclick="AddTrainingHistory">+ เพิ่มรายการ</button>
                             </div>
                             <div class="editable-table-scroll">
-                                <table class="editable-history-table training-edit-table">
+                                <table class="editable-history-table training-edit-table mobile-form-table">
                                     <thead><tr><th>หลักสูตร</th><th>ช่วงที่อบรม</th><th>สถานที่</th><th>ค่าใช้จ่าย</th><th>Certificate</th><th>ค่าสอบ</th><th></th></tr></thead>
                                     <tbody>
                                         @if (newEmployee.TrainingHistory.Count == 0)
@@ -516,45 +496,37 @@
     private int totalItems;
     private bool isLoadingEmployees;
     private int employeeLoadVersion;
-    private int extensionFilterVersion;
+    private int filterOptionsVersion;
+    private int supervisorFilterVersion;
+    private int keywordVersion;
     private bool canCreateEmployee;
     private bool canExportEmployee;
     private bool isExportOpen;
     private bool isExporting;
-    private int exportTaxYear = DateTime.Today.Year;
     private string? exportError;
     private string selectedEmployeeCode = string.Empty;
     private string businessUnitFilter = string.Empty;
     private string departmentFilter = string.Empty;
     private string positionFilter = string.Empty;
-    private string internalExtensionFilter = string.Empty;
+    private string supervisorFilter = string.Empty;
     private string responsibilityProvinceFilter = string.Empty;
     private string productBusinessUnitFilter = string.Empty;
     private string brandFilter = string.Empty;
     private string commGroupFilter = string.Empty;
-    private const string EmployeeSearchSection = "employee";
-    private const string ProductSearchSection = "product";
-    private string? activeSearchSection = EmployeeSearchSection;
+    private string keyword = string.Empty;
     private int currentPage = 1;
     private int pageSize = 10;
-    private bool HasEmployeeSectionFilters => new[] { selectedEmployeeCode, businessUnitFilter, departmentFilter,
-        positionFilter, internalExtensionFilter, responsibilityProvinceFilter }
-        .Any(value => !string.IsNullOrWhiteSpace(value));
-    private bool HasProductSectionFilters => new[] { productBusinessUnitFilter, brandFilter, commGroupFilter }
+    private bool HasAdvancedFilters => new[] { selectedEmployeeCode, businessUnitFilter, departmentFilter,
+        positionFilter, supervisorFilter, responsibilityProvinceFilter, productBusinessUnitFilter, brandFilter, commGroupFilter }
         .Any(value => !string.IsNullOrWhiteSpace(value));
 
     private EmployeeListFilterRequest CurrentFilterRequest(int? page = null, int? size = null) => new(
         page ?? currentPage,
         size ?? pageSize,
-        activeSearchSection == EmployeeSearchSection ? selectedEmployeeCode : string.Empty,
-        activeSearchSection == EmployeeSearchSection ? businessUnitFilter : string.Empty,
-        activeSearchSection == EmployeeSearchSection ? departmentFilter : string.Empty,
-        activeSearchSection == EmployeeSearchSection ? positionFilter : string.Empty,
-        activeSearchSection == EmployeeSearchSection ? internalExtensionFilter : string.Empty,
-        activeSearchSection == EmployeeSearchSection ? responsibilityProvinceFilter : string.Empty,
-        activeSearchSection == ProductSearchSection ? productBusinessUnitFilter : string.Empty,
-        activeSearchSection == ProductSearchSection ? brandFilter : string.Empty,
-        activeSearchSection == ProductSearchSection ? commGroupFilter : string.Empty);
+        EmployeeCode: selectedEmployeeCode, BusinessUnit: businessUnitFilter, Department: departmentFilter,
+        Position: positionFilter, ResponsibilityProvince: responsibilityProvinceFilter,
+        ProductBusinessUnit: productBusinessUnitFilter, Brand: brandFilter, CommGroup: commGroupFilter,
+        Keyword: keyword, SupervisorName: supervisorFilter);
 
     private async Task LoadEmployees()
     {
@@ -576,16 +548,17 @@
 
     private async Task LoadFilterOptions()
     {
-        var useEmployeeFilters = activeSearchSection == EmployeeSearchSection;
-        var useProductFilters = activeSearchSection == ProductSearchSection;
-        filterOptions = await Http.GetFromJsonAsync<EmployeeListFilterOptions>(
-            $"api/employees/filter-options?businessUnit={Uri.EscapeDataString(useEmployeeFilters ? businessUnitFilter : string.Empty)}" +
-            $"&department={Uri.EscapeDataString(useEmployeeFilters ? departmentFilter : string.Empty)}" +
-            $"&position={Uri.EscapeDataString(useEmployeeFilters ? positionFilter : string.Empty)}" +
-            $"&productBusinessUnit={Uri.EscapeDataString(useProductFilters ? productBusinessUnitFilter : string.Empty)}" +
-            $"&brand={Uri.EscapeDataString(useProductFilters ? brandFilter : string.Empty)}" +
-            $"&commGroup={Uri.EscapeDataString(useProductFilters ? commGroupFilter : string.Empty)}")
-            ?? new([], [], [], [], [], [], []);
+        var version = ++filterOptionsVersion;
+        var filters = CurrentFilterRequest();
+        var options = await Http.GetFromJsonAsync<EmployeeListFilterOptions>(
+            $"api/employees/filter-options?businessUnit={Uri.EscapeDataString(filters.BusinessUnit)}" +
+            $"&department={Uri.EscapeDataString(filters.Department)}" +
+            $"&position={Uri.EscapeDataString(filters.Position)}" +
+            $"&productBusinessUnit={Uri.EscapeDataString(filters.ProductBusinessUnit)}" +
+            $"&brand={Uri.EscapeDataString(filters.Brand)}" +
+            $"&commGroup={Uri.EscapeDataString(filters.CommGroup)}");
+        if (version == filterOptionsVersion)
+            filterOptions = options ?? new([], [], [], [], [], [], []);
     }
 
     private static IEnumerable<string> PreserveSelected(
@@ -609,46 +582,39 @@
 
     private Task SetEmployeeFilter(string employeeCode)
     { selectedEmployeeCode = employeeCode; return ReloadFirstPage(); }
-    private async Task ClearInternalExtensionFilter()
-    { extensionFilterVersion++; internalExtensionFilter = string.Empty; await ReloadFirstPage(); }
-    private async Task InternalExtensionFilterChanged(ChangeEventArgs args)
+    private async Task ClearSupervisorFilter()
+    { supervisorFilterVersion++; supervisorFilter = string.Empty; await ReloadFirstPage(); }
+    private async Task SupervisorFilterChanged(ChangeEventArgs args)
     {
-        internalExtensionFilter = args.Value?.ToString() ?? string.Empty;
-        var version = ++extensionFilterVersion;
+        supervisorFilter = args.Value?.ToString() ?? string.Empty;
+        var version = ++supervisorFilterVersion;
         await Task.Delay(300);
-        if (version == extensionFilterVersion) await ReloadFirstPage();
+        if (version == supervisorFilterVersion) await ReloadFirstPage();
     }
     private async Task StructuralFilterChanged()
     {
         await LoadFilterOptions();
         await ReloadFirstPage();
     }
-    private async Task ProductFilterChanged()
+    private async Task KeywordChanged(ChangeEventArgs args)
     {
-        await LoadFilterOptions();
-        await ReloadFirstPage();
+        keyword = args.Value?.ToString() ?? string.Empty;
+        var version = ++keywordVersion;
+        await Task.Delay(300);
+        if (version == keywordVersion) await ReloadFirstPage();
     }
-    private async Task ToggleSearchSection(string section)
+    private Task ClearKeyword()
     {
-        extensionFilterVersion++;
-        activeSearchSection = activeSearchSection == section ? null : section;
-        await LoadFilterOptions();
-        await ReloadFirstPage();
+        keywordVersion++;
+        keyword = string.Empty;
+        return ReloadFirstPage();
     }
-    private async Task ClearActiveSearchFilters()
+    private Task ClearAdvancedFilters()
     {
-        extensionFilterVersion++;
-        if (activeSearchSection == EmployeeSearchSection)
-        {
-            selectedEmployeeCode = businessUnitFilter = departmentFilter = positionFilter = internalExtensionFilter =
-                responsibilityProvinceFilter = string.Empty;
-        }
-        else if (activeSearchSection == ProductSearchSection)
-        {
-            productBusinessUnitFilter = brandFilter = commGroupFilter = string.Empty;
-        }
-        await LoadFilterOptions();
-        await ReloadFirstPage();
+        supervisorFilterVersion++;
+        selectedEmployeeCode = businessUnitFilter = departmentFilter = positionFilter = supervisorFilter =
+            responsibilityProvinceFilter = productBusinessUnitFilter = brandFilter = commGroupFilter = string.Empty;
+        return StructuralFilterChanged();
     }
     private async Task ChangePage(int page) { currentPage = page; await LoadEmployees(); }
     private Task ChangePageSize(int size) { pageSize = size; currentPage = 1; return Task.CompletedTask; }
@@ -703,7 +669,6 @@
     private void OpenExport()
     {
         if (!canExportEmployee || totalItems == 0) return;
-        exportTaxYear = DateTime.Today.Year;
         exportError = null;
         isExportOpen = true;
     }
@@ -730,33 +695,27 @@
                 return;
             }
             var rows = await response.Content.ReadFromJsonAsync<List<Employee>>() ?? [];
-            await DownloadCsv($"employees-all-fields-{DateTime.Now:yyyyMMdd-HHmmss}.csv", rows);
-            isExportOpen = false;
-        }
-        catch (Exception exception)
-        {
-            exportError = $"Export ข้อมูลไม่สำเร็จ: {exception.Message}";
-        }
-        finally { isExporting = false; }
-    }
-
-    private async Task ExportTaxDeductions()
-    {
-        if (!canExportEmployee || isExporting) return;
-        if (exportTaxYear is < 2000 or > 2200)
-        {
-            exportError = "ปีภาษีต้องอยู่ระหว่าง 2000–2200";
-            return;
-        }
-        isExporting = true;
-        exportError = null;
-        try
-        {
-            var selectedIds = (await GetFilteredEmployeeIds()).ToHashSet();
-            var rows = await Http.GetFromJsonAsync<List<EmployeeTaxDeductionDto>>(
-                $"api/employee-tax-deductions/report?year={exportTaxYear}") ?? [];
-            rows = rows.Where(item => selectedIds.Contains(item.EmployeeId)).ToList();
-            await DownloadCsv($"employee-tax-deductions-{exportTaxYear}-{DateTime.Now:yyyyMMdd-HHmmss}.csv", rows);
+            var reportingColumns = rows
+                .SelectMany(employee => employee.ReportingToAssignments)
+                .Where(assignment => !string.Equals(assignment.ReportingTypeCode, "LEAVE_APPROVE", StringComparison.OrdinalIgnoreCase))
+                .GroupBy(assignment => assignment.ReportingTypeId)
+                .Select(group =>
+                {
+                    var type = group.First();
+                    return (
+                        Header: string.IsNullOrWhiteSpace(type.ReportingTypeName)
+                            ? type.ReportingTypeCode : type.ReportingTypeName,
+                        Value: (Func<Employee, string>)(employee =>
+                            employee.ReportingToAssignments.FirstOrDefault(assignment =>
+                                assignment.ReportingTypeId == type.ReportingTypeId)?.ApproverName ?? string.Empty));
+                })
+                .ToArray();
+            await DownloadCsv(
+                $"employees-all-fields-{DateTime.Now:yyyyMMdd-HHmmss}.csv",
+                rows,
+                EmployeeExportHeader,
+                propertyName => !EmployeeExportExcludedProperties.Contains(propertyName),
+                reportingColumns);
             isExportOpen = false;
         }
         catch (Exception exception)
@@ -774,17 +733,27 @@
         return await response.Content.ReadFromJsonAsync<List<int>>() ?? [];
     }
 
-    private async Task DownloadCsv<T>(string fileName, IReadOnlyList<T> rows)
+    private async Task DownloadCsv<T>(
+        string fileName,
+        IReadOnlyList<T> rows,
+        Func<string, string>? headerSelector = null,
+        Func<string, bool>? propertyFilter = null,
+        IReadOnlyList<(string Header, Func<T, string> Value)>? additionalColumns = null)
     {
         var properties = typeof(T).GetProperties()
-            .Where(property => property.CanRead)
+            .Where(property => property.CanRead &&
+                               (propertyFilter is null || propertyFilter(property.Name)))
             .ToArray();
+        additionalColumns ??= [];
         var lines = new List<string>
         {
-            string.Join(",", properties.Select(property => Csv(property.Name)))
+            string.Join(",", properties.Select(property =>
+                Csv(headerSelector?.Invoke(property.Name) ?? property.Name))
+                .Concat(additionalColumns.Select(column => Csv(column.Header))))
         };
         lines.AddRange(rows.Select(row => string.Join(",", properties.Select(property =>
-            Csv(ExportValue(property.GetValue(row)))))));
+            Csv(ExportValue(property.GetValue(row))))
+            .Concat(additionalColumns.Select(column => Csv(column.Value(row)))))));
         await JS.InvokeVoidAsync("hrDownload.downloadText", fileName,
             "\uFEFF" + string.Join("\r\n", lines), "text/csv;charset=utf-8");
     }
@@ -797,12 +766,160 @@
         DateTimeOffset dateTimeOffset => dateTimeOffset.ToString("yyyy-MM-dd HH:mm:ss zzz"),
         bool boolean => boolean ? "TRUE" : "FALSE",
         string text => text,
+        IEnumerable<string> values => string.Join(" | ", values.Where(value => !string.IsNullOrWhiteSpace(value))),
         IFormattable formattable => formattable.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
         _ => System.Text.Json.JsonSerializer.Serialize(value)
     };
 
     private static string Csv(string? value) =>
         "\"" + (value ?? string.Empty).Replace("\"", "\"\"") + "\"";
+
+    private static string EmployeeExportHeader(string propertyName) =>
+        EmployeeExportHeaders.GetValueOrDefault(propertyName, propertyName);
+
+    private static readonly HashSet<string> EmployeeExportExcludedProperties =
+        new(StringComparer.Ordinal)
+        {
+            nameof(Employee.Division),
+            nameof(Employee.Section),
+            nameof(Employee.EmploymentType),
+            nameof(Employee.ProfileImageDataUrl),
+            nameof(Employee.JobCode),
+            nameof(Employee.BranchCode),
+            nameof(Employee.WorkLocation),
+            nameof(Employee.ReportingToAssignments),
+            nameof(Employee.ResponsibilityProvince)
+        };
+
+    private static readonly IReadOnlyDictionary<string, string> EmployeeExportHeaders =
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [nameof(Employee.Id)] = "ID ระบบ",
+            [nameof(Employee.EmployeeCode)] = "รหัสพนักงาน",
+            [nameof(Employee.FirstName)] = "ชื่อ",
+            [nameof(Employee.LastName)] = "นามสกุล",
+            [nameof(Employee.Title)] = "คำนำหน้าชื่อ",
+            [nameof(Employee.ThaiFullName)] = "ชื่อ-นามสกุล (ไทย)",
+            [nameof(Employee.EnglishFullName)] = "ชื่อ-นามสกุล (อังกฤษ)",
+            [nameof(Employee.Nickname)] = "ชื่อเล่น",
+            [nameof(Employee.Department)] = "แผนก",
+            [nameof(Employee.Position)] = "ตำแหน่ง",
+            [nameof(Employee.LotusNotesEmail)] = "Email for Lotus Notes",
+            [nameof(Employee.Email)] = "Email 1 (ใช้ Login)",
+            [nameof(Employee.Email2)] = "Email",
+            [nameof(Employee.StartDate)] = "วันที่เริ่มงาน",
+            [nameof(Employee.Company)] = "บริษัท",
+            [nameof(Employee.Division)] = "ฝ่าย",
+            [nameof(Employee.Section)] = "ส่วนงาน",
+            [nameof(Employee.SupervisorName)] = "หัวหน้างาน",
+            [nameof(Employee.SupervisorEmployeeId)] = "รหัสพนักงานหัวหน้างาน",
+            [nameof(Employee.LeaveApproverName)] = "Reporting To (Leave Approve)",
+            [nameof(Employee.LeaveApproverEmployeeId)] = "รหัสพนักงานผู้อนุมัติลา",
+            [nameof(Employee.EmploymentType)] = "ประเภทการจ้าง",
+            [nameof(Employee.EmployeeStatus)] = "สถานะพนักงาน",
+            [nameof(Employee.ProfileImageDataUrl)] = "รูปโปรไฟล์ (Data URL)",
+            [nameof(Employee.PersonalMobile)] = "เบอร์มือถือส่วนตัว",
+            [nameof(Employee.HomePhone)] = "โทรศัพท์บ้าน",
+            [nameof(Employee.NationalId)] = "เลขบัตรประชาชน",
+            [nameof(Employee.BirthDate)] = "วันเกิด",
+            [nameof(Employee.Gender)] = "เพศ",
+            [nameof(Employee.Religion)] = "ศาสนา",
+            [nameof(Employee.BloodType)] = "หมู่เลือด",
+            [nameof(Employee.CurrentAddress)] = "ที่อยู่ปัจจุบัน - ที่อยู่",
+            [nameof(Employee.ResidenceSubdistrict)] = "ที่อยู่ปัจจุบัน - ตำบล / แขวง",
+            [nameof(Employee.ResidenceDistrict)] = "ที่อยู่ปัจจุบัน - อำเภอ / เขต",
+            [nameof(Employee.ResidenceProvince)] = "ที่อยู่ปัจจุบัน - จังหวัด",
+            [nameof(Employee.ResidencePostalCode)] = "ที่อยู่ปัจจุบัน - รหัสไปรษณีย์",
+            [nameof(Employee.IdCardSameAsCurrent)] = "ที่อยู่ตามบัตรประชาชน - เหมือนที่อยู่ปัจจุบัน",
+            [nameof(Employee.IdCardAddress)] = "ที่อยู่ตามบัตรประชาชน - ที่อยู่",
+            [nameof(Employee.IdCardSubdistrict)] = "ที่อยู่ตามบัตรประชาชน - ตำบล / แขวง",
+            [nameof(Employee.IdCardDistrict)] = "ที่อยู่ตามบัตรประชาชน - อำเภอ / เขต",
+            [nameof(Employee.IdCardProvince)] = "ที่อยู่ตามบัตรประชาชน - จังหวัด",
+            [nameof(Employee.IdCardPostalCode)] = "ที่อยู่ตามบัตรประชาชน - รหัสไปรษณีย์",
+            [nameof(Employee.HouseRegistrationSameAsCurrent)] = "ที่อยู่ตามทะเบียนบ้าน - เหมือนที่อยู่ปัจจุบัน",
+            [nameof(Employee.HouseRegistrationAddress)] = "ที่อยู่ตามทะเบียนบ้าน - ที่อยู่",
+            [nameof(Employee.HouseRegistrationSubdistrict)] = "ที่อยู่ตามทะเบียนบ้าน - ตำบล / แขวง",
+            [nameof(Employee.HouseRegistrationDistrict)] = "ที่อยู่ตามทะเบียนบ้าน - อำเภอ / เขต",
+            [nameof(Employee.HouseRegistrationProvince)] = "ที่อยู่ตามทะเบียนบ้าน - จังหวัด",
+            [nameof(Employee.HouseRegistrationPostalCode)] = "ที่อยู่ตามทะเบียนบ้าน - รหัสไปรษณีย์",
+            [nameof(Employee.EmergencyContactName)] = "บุคคลติดต่อกรณีฉุกเฉิน",
+            [nameof(Employee.EmergencyContactPhone)] = "เบอร์ติดต่อฉุกเฉิน",
+            [nameof(Employee.EmergencyContactAddress)] = "ที่อยู่ผู้ติดต่อฉุกเฉิน - ที่อยู่",
+            [nameof(Employee.EmergencyContactSubdistrict)] = "ที่อยู่ผู้ติดต่อฉุกเฉิน - ตำบล / แขวง",
+            [nameof(Employee.EmergencyContactDistrict)] = "ที่อยู่ผู้ติดต่อฉุกเฉิน - อำเภอ / เขต",
+            [nameof(Employee.EmergencyContactProvince)] = "ที่อยู่ผู้ติดต่อฉุกเฉิน - จังหวัด",
+            [nameof(Employee.EmergencyContactPostalCode)] = "ที่อยู่ผู้ติดต่อฉุกเฉิน - รหัสไปรษณีย์",
+            [nameof(Employee.BuddyName)] = "Buddy",
+            [nameof(Employee.InternalExtension)] = "Ext. ภายใน",
+            [nameof(Employee.DirectPhone)] = "เบอร์โทรสายตรง",
+            [nameof(Employee.CompanyMobile)] = "เบอร์มือถือบริษัท",
+            [nameof(Employee.MacAddress)] = "MAC Address",
+            [nameof(Employee.BusinessUnit)] = "Business Unit",
+            [nameof(Employee.ProductsResponsible)] = "สินค้าที่ให้ขาย",
+            [nameof(Employee.FunctionalSupervisorName)] = "หัวหน้างานตามสายงาน",
+            [nameof(Employee.ResponsibilityProvince)] = "Province of Responsibility (จังหวัดที่ให้ดูแล)",
+            [nameof(Employee.ResponsibilityProvinces)] = "Province of Responsibility (จังหวัดที่ให้ดูแล)",
+            [nameof(Employee.Brand)] = "Brand",
+            [nameof(Employee.Brands)] = "Brand - ทั้งหมด",
+            [nameof(Employee.CommGroup)] = "Comm.Group",
+            [nameof(Employee.CommGroups)] = "Comm.Group - ทั้งหมด",
+            [nameof(Employee.ChecklistType)] = "ประเภท Checklist",
+            [nameof(Employee.WorkSchedule)] = "ประเภทพนักงานและเวลาทำงานในโปรแกรมดึงเวลาทำงาน",
+            [nameof(Employee.JobCode)] = "รหัสตำแหน่ง",
+            [nameof(Employee.BranchCode)] = "รหัสสาขา",
+            [nameof(Employee.BranchName)] = "Branch",
+            [nameof(Employee.AppointmentDate)] = "วันที่บรรจุ",
+            [nameof(Employee.ProvidentFundStartDate)] = "วันที่เริ่มกองทุนสำรองเลี้ยงชีพ",
+            [nameof(Employee.WorkExperienceType)] = "ประสบการณ์การทำงาน",
+            [nameof(Employee.HasCompanyParking)] = "บริษัทมีที่จอดรถให้",
+            [nameof(Employee.CanTravelUpcountry)] = "สามารถเดินทางไปต่างจังหวัดได้",
+            [nameof(Employee.ExcludeAttendanceCalculation)] = "การคำนวณการมาทำงาน",
+            [nameof(Employee.PreviousCompany)] = "ประวัติการทำงาน - บริษัท",
+            [nameof(Employee.PreviousPosition)] = "ประวัติการทำงาน - ตำแหน่ง",
+            [nameof(Employee.PreviousWorkPeriod)] = "ประวัติการทำงาน - ระยะเวลา",
+            [nameof(Employee.PreviousWorkDetails)] = "ประวัติการทำงาน - รายละเอียด",
+            [nameof(Employee.WorkHistory)] = "รายการประวัติการทำงาน",
+            [nameof(Employee.EducationLevel)] = "ระดับการศึกษา",
+            [nameof(Employee.EducationInstitution)] = "สถานศึกษา",
+            [nameof(Employee.EducationMajor)] = "สาขาวิชา",
+            [nameof(Employee.EducationGraduationYear)] = "ปีที่สำเร็จการศึกษา",
+            [nameof(Employee.EducationHistory)] = "รายการประวัติการศึกษา",
+            [nameof(Employee.TrainingCourse)] = "หลักสูตร",
+            [nameof(Employee.TrainingOrganizer)] = "ผู้จัดอบรม",
+            [nameof(Employee.TrainingDate)] = "วันที่อบรม",
+            [nameof(Employee.TrainingDetails)] = "รายละเอียดการอบรม",
+            [nameof(Employee.TrainingHistory)] = "รายการประวัติการอบรม & สัมมนา",
+            [nameof(Employee.FamilyMemberName)] = "ชื่อบุคคลในครอบครัว",
+            [nameof(Employee.FamilyRelationship)] = "ความสัมพันธ์",
+            [nameof(Employee.FamilyPhone)] = "เบอร์โทรศัพท์ครอบครัว",
+            [nameof(Employee.FamilyOccupation)] = "อาชีพบุคคลในครอบครัว",
+            [nameof(Employee.MaritalStatus)] = "สถานภาพการสมรส",
+            [nameof(Employee.IsMarriageRegistered)] = "การจดทะเบียนสมรส",
+            [nameof(Employee.SpouseTitle)] = "คำนำหน้าชื่อคู่สมรส",
+            [nameof(Employee.SpouseName)] = "ชื่อ-นามสกุลคู่สมรส",
+            [nameof(Employee.MarriageDate)] = "วันที่แต่งงาน",
+            [nameof(Employee.SpouseHasIncome)] = "คู่สมรสมีเงินได้",
+            [nameof(Employee.SpouseNationalId)] = "เลขบัตรประชาชนคู่สมรส",
+            [nameof(Employee.SpousePassportId)] = "เลขหนังสือเดินทางคู่สมรส",
+            [nameof(Employee.SpousePassportName)] = "ชื่อในหนังสือเดินทางคู่สมรส",
+            [nameof(Employee.SpousePassportFileName)] = "ไฟล์หนังสือเดินทางคู่สมรส",
+            [nameof(Employee.UneducatedChildCount)] = "จำนวนบุตร (ไม่ศึกษา)",
+            [nameof(Employee.StudyingChildCount)] = "จำนวนบุตร (ศึกษา)",
+            [nameof(Employee.LifeInsuranceAmount)] = "เบี้ยประกันชีวิต",
+            [nameof(Employee.ParentSupportDeductionAmount)] = "ค่าลดหย่อนบิดามารดา",
+            [nameof(Employee.SpouseParentSupportDeductionAmount)] = "ค่าลดหย่อนบิดามารดาคู่สมรส",
+            [nameof(Employee.CurrentAddressMapUrl)] = "URL แผนที่อยู่ปัจจุบัน",
+            [nameof(Employee.BankName)] = "ธนาคาร",
+            [nameof(Employee.BankBranch)] = "สาขาธนาคาร",
+            [nameof(Employee.BankAccountName)] = "ชื่อบัญชี",
+            [nameof(Employee.BankAccountNumber)] = "เลขที่บัญชีธนาคาร",
+            [nameof(Employee.BankAccountType)] = "ประเภทบัญชี",
+            [nameof(Employee.PromptPayId)] = "เลขพร้อมเพย์",
+            [nameof(Employee.SocialSecurityNumber)] = "เลขที่บัตรประกันสังคม",
+            [nameof(Employee.TaxpayerIdentificationNumber)] = "เลขที่บัตรประจำตัวผู้เสียภาษี",
+            [nameof(Employee.SalaryAccountNumber)] = "เลขที่บัญชีรับเงินเดือน",
+            [nameof(Employee.FullName)] = "ชื่อ-นามสกุล"
+        };
 
     private IEnumerable<MasterDataItemDto> MasterOptions(string categoryCode) =>
         masterItems.Where(item => item.IsActive &&
@@ -814,6 +931,12 @@
         "SUBDISTRICT", "DISTRICT", newEmployee.ResidenceDistrict, ResidenceDistrictOptions);
     private IEnumerable<MasterDataItemDto> ResidencePostalCodeOptions => ChildAddressOptions(
         "POSTAL_CODE", "SUBDISTRICT", newEmployee.ResidenceSubdistrict, ResidenceSubdistrictOptions);
+    private IEnumerable<MasterDataItemDto> NewEmergencyDistrictOptions => ChildAddressOptions(
+        "DISTRICT", "PROVINCE", newEmployee.EmergencyContactProvince);
+    private IEnumerable<MasterDataItemDto> NewEmergencySubdistrictOptions => ChildAddressOptions(
+        "SUBDISTRICT", "DISTRICT", newEmployee.EmergencyContactDistrict, NewEmergencyDistrictOptions);
+    private IEnumerable<MasterDataItemDto> NewEmergencyPostalCodeOptions => ChildAddressOptions(
+        "POSTAL_CODE", "SUBDISTRICT", newEmployee.EmergencyContactSubdistrict, NewEmergencySubdistrictOptions);
     private IEnumerable<MasterDataItemDto> NewIdCardDistrictOptions => ChildAddressOptions(
         "DISTRICT", "PROVINCE", newEmployee.IdCardProvince);
     private IEnumerable<MasterDataItemDto> NewIdCardSubdistrictOptions => ChildAddressOptions(
@@ -866,6 +989,9 @@
     private void NewHouseProvinceChanged() { newEmployee.HouseRegistrationDistrict = string.Empty; newEmployee.HouseRegistrationSubdistrict = string.Empty; newEmployee.HouseRegistrationPostalCode = string.Empty; }
     private void NewHouseDistrictChanged() { newEmployee.HouseRegistrationSubdistrict = string.Empty; newEmployee.HouseRegistrationPostalCode = string.Empty; }
     private void NewHouseSubdistrictChanged() { var values = NewHousePostalCodeOptions.ToList(); newEmployee.HouseRegistrationPostalCode = values.Count == 1 ? values[0].NameTh : string.Empty; }
+    private void NewEmergencyProvinceChanged() { newEmployee.EmergencyContactDistrict = string.Empty; newEmployee.EmergencyContactSubdistrict = string.Empty; newEmployee.EmergencyContactPostalCode = string.Empty; }
+    private void NewEmergencyDistrictChanged() { newEmployee.EmergencyContactSubdistrict = string.Empty; newEmployee.EmergencyContactPostalCode = string.Empty; }
+    private void NewEmergencySubdistrictChanged() { var values = NewEmergencyPostalCodeOptions.ToList(); newEmployee.EmergencyContactPostalCode = values.Count == 1 ? values[0].NameTh : string.Empty; }
     private void SyncNewEmployeeAddresses() { if (newEmployee.IdCardSameAsCurrent) CopyNewCurrentToIdCard(); if (newEmployee.HouseRegistrationSameAsCurrent) CopyNewCurrentToHouse(); }
     private void CopyNewCurrentToIdCard() { newEmployee.IdCardAddress = newEmployee.CurrentAddress; newEmployee.IdCardProvince = newEmployee.ResidenceProvince; newEmployee.IdCardDistrict = newEmployee.ResidenceDistrict; newEmployee.IdCardSubdistrict = newEmployee.ResidenceSubdistrict; newEmployee.IdCardPostalCode = newEmployee.ResidencePostalCode; }
     private void CopyNewCurrentToHouse() { newEmployee.HouseRegistrationAddress = newEmployee.CurrentAddress; newEmployee.HouseRegistrationProvince = newEmployee.ResidenceProvince; newEmployee.HouseRegistrationDistrict = newEmployee.ResidenceDistrict; newEmployee.HouseRegistrationSubdistrict = newEmployee.ResidenceSubdistrict; newEmployee.HouseRegistrationPostalCode = newEmployee.ResidencePostalCode; }
@@ -906,7 +1032,7 @@
         .FirstOrDefault(item => string.Equals(
             item.EmployeeCode, employeeCode, StringComparison.OrdinalIgnoreCase))?.FullName ?? string.Empty;
 
-    private void OpenEmployee(int id) => Navigation.NavigateTo($"/employees/{id}");
+    private void OpenEmployee(int id) => Navigation.NavigateToApp($"employees/{id}");
 
     private async Task OpenCreateEmployee()
     {
@@ -937,6 +1063,14 @@
     private async Task SaveEmployee()
     {
         createError = null;
+        if (!ThaiNameInput.TrySplit(newEmployee.ThaiFullName, out var firstName, out var lastName))
+        {
+            createError = "กรุณากรอกชื่อและนามสกุลภาษาไทย โดยเว้นวรรคระหว่างชื่อกับนามสกุล";
+            return;
+        }
+        newEmployee.ThaiFullName = ThaiNameInput.Normalize(newEmployee.ThaiFullName);
+        newEmployee.FirstName = firstName;
+        newEmployee.LastName = lastName;
         newEmployee.EmployeeCode = EmployeeCodeFormat.NormalizeNew(newEmployee.EmployeeCode);
         if (!EmployeeCodeFormat.IsValid(newEmployee.EmployeeCode))
         {
@@ -946,7 +1080,6 @@
         if (string.IsNullOrWhiteSpace(newEmployee.EmployeeCode) ||
             string.IsNullOrWhiteSpace(newEmployee.FirstName) ||
             string.IsNullOrWhiteSpace(newEmployee.LastName) ||
-            string.IsNullOrWhiteSpace(newEmployee.Email) ||
             string.IsNullOrWhiteSpace(newEmployee.Department) ||
             string.IsNullOrWhiteSpace(newEmployee.Position))
         {

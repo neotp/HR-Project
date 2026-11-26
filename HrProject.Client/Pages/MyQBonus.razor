@@ -1,0 +1,202 @@
+@page "/attendance/q-bonus/my"
+@implements IAsyncDisposable
+@inject HttpClient Http
+
+<PageTitle>Q Bonus ของฉัน | HR Project</PageTitle>
+<section class="manage-page q-bonus-page">
+    <header class="page-header-card"><div class="page-header-content"><div class="page-header-text">
+        <h1>Q Bonus ของฉัน</h1>
+        <p>ดูเปอร์เซ็นต์หัก Q Bonus ของตัวเองจากข้อมูลล่าสุด</p>
+    </div></div></header>
+    <section class="content-card search-filter-card">
+        <div class="content-card-body">
+            <SearchFilterBar>
+                <Primary><strong>Q@(quarter) / @year</strong></Primary>
+                <Filters>
+                    <div class="q-bonus-actions">
+                        <label>ปี <input type="number" min="2020" max="2100" @bind="year" @bind:after="Load" /></label>
+                        <label>ไตรมาส <select @bind="quarter" @bind:after="Load"><option value="1">Q1</option><option value="2">Q2</option><option value="3">Q3</option><option value="4">Q4</option></select></label>
+                    </div>
+                </Filters>
+            </SearchFilterBar>
+        </div>
+    </section>
+    @if (loading) { <p>กำลังโหลดข้อมูล...</p> }
+    else if (error is not null) { <p role="alert" class="text-danger">@error</p> }
+    else
+    {
+        @foreach (var row in rows)
+        {
+            <section class="content-card q-bonus-result">
+                <div class="content-card-header">Q@(row.Quarter) / @row.Year</div>
+                <div class="content-card-body">
+                    @if (row.Status == "NO_DATA")
+                    {
+                        <p class="q-bonus-no-data">ยังไม่มีข้อมูล Attendance ที่สรุปแล้วหรือเอกสารลาที่อนุมัติใน Q นี้ ตัวเลข 0% ด้านล่างยังไม่ใช่ผลสรุปเมื่อจบไตรมาส</p>
+                    }
+                    <div class="q-bonus-person">
+                        <div class="bonus-person-name"><span>พนักงาน</span><strong>@row.EmployeeName</strong></div>
+                        <div class="bonus-person-code"><span>รหัส</span><strong>@row.EmployeeId</strong></div>
+                        <div class="bonus-person-department"><span>แผนก</span><strong>@(string.IsNullOrWhiteSpace(row.Department) ? "-" : row.Department)</strong></div>
+                        <div class="bonus-person-status"><span>สถานะ</span><strong>@(row.Status == "NO_DATA" ? "ยังไม่มีข้อมูล" : row.Status)</strong></div>
+                    </div>
+                    <div class="q-bonus-totals">
+                        <div><span>หักก่อน Waive</span><strong>@Percent(row.GrossPercent)</strong></div>
+                        <div><span>Waive @(row.WaivedPercent > 0 ? "(มีการยกเว้น)" : "")</span><strong>@Percent(row.WaivedPercent)</strong></div>
+                        <div class="q-bonus-total-net"><span>หักสุทธิ</span><strong>@Percent(row.NetPercent)</strong></div>
+                    </div>
+                    <div class="q-bonus-groups">
+                        <section class="q-bonus-metric-group">
+                            <h3 id="@($"q-bonus-attendance-{row.EmployeeId}")">การมาทำงาน</h3>
+                            <table class="q-bonus-summary" aria-labelledby="@($"q-bonus-attendance-{row.EmployeeId}")">
+                                <thead>
+                                    <tr><th scope="col">รายการ</th><th scope="col">จำนวน</th><th scope="col">หักก่อน Waive (%)</th></tr>
+                                </thead>
+                                <tbody>
+                                    <tr class="q-bonus-summary-selected">
+                                        <th scope="row">
+                                            <button type="button" class="q-bonus-late-toggle"
+                                                    aria-expanded="@(showLateDetails ? "true" : "false")"
+                                                    aria-controls="@($"q-bonus-late-{row.EmployeeId}-{row.Year}-{row.Quarter}")"
+                                                    @onclick="() => showLateDetails = !showLateDetails">
+                                                <span class="q-bonus-late-chevron" aria-hidden="true"></span>
+                                                <span>มาสาย <small>(ครั้ง/นาที)</small></span>
+                                            </button>
+                                        </th>
+                                        <td>@row.LateOccurrences / @row.LateMinutes</td>
+                                        <td>@Percent(row.LatePercent)</td>
+                                    </tr>
+                                </tbody>
+                                <tbody id="@($"q-bonus-late-{row.EmployeeId}-{row.Year}-{row.Quarter}")"
+                                       class="q-bonus-late-details" hidden="@(!showLateDetails)">
+                                    <tr><th scope="row">มาสาย (ครั้ง)</th><td>@row.LateOccurrences</td><td>@Percent(row.LateOccurrencePercent)</td></tr>
+                                    <tr><th scope="row">มาสาย (นาที)</th><td>@row.LateMinutes</td><td>@Percent(row.LateMinutesPercent)</td></tr>
+                                </tbody>
+                                <tbody>
+                                    <tr><th scope="row">ขาดงาน (นาที)</th><td>@row.AbsentMinutes</td><td>@Percent(SumGross(row, "ABSENT"))</td></tr>
+                                </tbody>
+                            </table>
+                        </section>
+                        <section class="q-bonus-metric-group">
+                            <h3 id="@($"q-bonus-leave-{row.EmployeeId}")">ชั่วโมงการลา</h3>
+                            <table class="q-bonus-summary" aria-labelledby="@($"q-bonus-leave-{row.EmployeeId}")">
+                                <thead>
+                                    <tr><th scope="col">ประเภทการลา</th><th scope="col">ชั่วโมง</th><th scope="col">หักก่อน Waive (%)</th></tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var (category, label) in LeaveCategories)
+                                    {
+                                        <tr>
+                                            <th scope="row">@label</th>
+                                            <td>@Number(SumQuantity(row, category))</td>
+                                            <td>@Percent(SumGross(row, category))</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </section>
+                    </div>
+                    <h3>รายการในไตรมาสนี้</h3>
+                    @if (row.Items.Count == 0)
+                    {
+                        <p>ยังไม่มีรายการ</p>
+                    }
+                    else
+                    {
+                        <div class="table-responsive"><table class="table mobile-card-table">
+                            <thead><tr><th>วันที่</th><th>รายการ</th><th>จำนวน</th><th>หัก (%)</th><th>Waive (%)</th><th>สุทธิ (%)</th></tr></thead>
+                            <tbody>
+                                @foreach (var item in row.Items)
+                                {
+                                    <tr><td data-mobile-label="วันที่">@(item.SourceDate?.ToString("dd/MM/yyyy") ?? "ทั้งไตรมาส")</td>
+                                        <td data-mobile-label="รายการ">@item.Description</td>
+                                        <td data-mobile-label="จำนวน">@Number(item.Quantity) @item.Unit</td>
+                                        <td data-mobile-label="หัก (%)">@Percent(item.GrossPercent)</td>
+                                        <td data-mobile-label="Waive (%)">@Percent(item.WaivedPercent)</td>
+                                        <td data-mobile-label="สุทธิ (%)">@Percent(item.NetPercent)</td></tr>
+                                }
+                            </tbody>
+                        </table></div>
+                    }
+                </div>
+            </section>
+        }
+    }
+</section>
+
+@code {
+    private static readonly (string Category, string Label)[] LeaveCategories =
+    [
+        ("SICK_CERT", "ลาป่วยมีใบรับรองแพทย์"),
+        ("SICK_NO_CERT", "ลาป่วยไม่มีใบรับรองแพทย์"),
+        ("VACATION", "ลาพักร้อน/ลากิจรับเงิน"),
+        ("PERSONAL", "ลากิจไม่รับเงินเดือน"),
+        ("UNPAID", "ลาคลอดผู้หญิง"),
+        ("PATERNITY", "ลาคลอดผู้ชาย"),
+        ("ORDINATION", "ลาบวช")
+    ];
+
+    private List<QBonusResultDto> rows = [];
+    private bool loading = true;
+    private bool showLateDetails = true;
+    private string? error;
+    private int year = DateTime.UtcNow.AddHours(7).Year;
+    private int quarter = (DateTime.UtcNow.AddHours(7).Month - 1) / 3 + 1;
+    private int loadVersion;
+    private readonly CancellationTokenSource refreshCancellation = new();
+    private readonly PeriodicTimer refreshTimer = new(TimeSpan.FromSeconds(30));
+    private Task? refreshTask;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Load();
+        refreshTask = RefreshLoop();
+    }
+
+    private async Task Load()
+    {
+        var requestVersion = ++loadVersion;
+        var selectedYear = year;
+        var selectedQuarter = quarter;
+        loading = true; error = null;
+        try
+        {
+            var result = await Http.GetFromJsonAsync<List<QBonusResultDto>>(
+                $"api/q-bonus/my?year={selectedYear}&quarter={selectedQuarter}") ?? [];
+            if (requestVersion == loadVersion) rows = result;
+        }
+        catch (Exception exception)
+        {
+            if (requestVersion == loadVersion) error = $"โหลดข้อมูล Q Bonus ไม่สำเร็จ: {exception.Message}";
+        }
+        finally
+        {
+            if (requestVersion == loadVersion) loading = false;
+        }
+    }
+
+    private async Task RefreshLoop()
+    {
+        try
+        {
+            while (await refreshTimer.WaitForNextTickAsync(refreshCancellation.Token))
+                await InvokeAsync(async () => { if (!loading) await Load(); StateHasChanged(); });
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private static string Number(decimal value) => value.ToString("0.###");
+    private static string Percent(decimal value) => value.ToString("0.###") + "%";
+    private static decimal SumQuantity(QBonusResultDto row, string category) =>
+        row.Items.Where(item => item.Category == category).Sum(item => item.Quantity);
+    private static decimal SumGross(QBonusResultDto row, string category) =>
+        row.Items.Where(item => item.Category == category).Sum(item => item.GrossPercent);
+
+    public async ValueTask DisposeAsync()
+    {
+        refreshCancellation.Cancel();
+        refreshTimer.Dispose();
+        if (refreshTask is not null) await refreshTask;
+        refreshCancellation.Dispose();
+    }
+}

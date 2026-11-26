@@ -7,6 +7,7 @@ namespace HrProject.AttendanceWorker;
 public sealed class WifiAttendanceImporter(
     IConfiguration configuration,
     IOptions<WifiAttendanceOptions> options,
+    IOptions<AttendanceWorkerOptions> attendanceOptions,
     NpgsqlDataSource dataSource,
     ILogger<WifiAttendanceImporter> logger)
 {
@@ -44,6 +45,12 @@ public sealed class WifiAttendanceImporter(
             var cursor = lastWindowEnd?.AddHours(-Math.Clamp(settings.OverlapHours, 1, 168))
                 ?? DateTime.UtcNow.AddDays(-Math.Clamp(settings.InitialLookbackDays, 1, 3650));
             var windowEnd = DateTime.UtcNow;
+            var localToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(windowEnd, attendanceZone));
+            if (attendanceOptions.Value.RawScanCutoff(localToday) is { } cutoff)
+            {
+                var retentionStart = TimeZoneInfo.ConvertTimeToUtc(cutoff.ToDateTime(TimeOnly.MinValue), attendanceZone);
+                if (cursor < retentionStart) cursor = retentionStart;
+            }
             var batchSize = Math.Clamp(settings.BatchSize, 100, 20000);
             var offset = 0;
             var macs = employeesByMac.Keys.ToArray();
@@ -72,7 +79,31 @@ public sealed class WifiAttendanceImporter(
         }
     }
 
-    private async Task<Dictionary<string, string>> LoadEmployeesByMac(CancellationToken token)
+    internal void ValidateHistoricalSettings()
+    {
+        if (settings.Enabled && string.IsNullOrWhiteSpace(configuration.GetConnectionString("WifiAttendanceDatabase")))
+            throw new InvalidOperationException("Wi-Fi attendance source is not configured.");
+    }
+
+    internal async Task<DateTime?> ReadEmployeeFirstConnectionAsync(AttendanceKey key, CancellationToken token)
+    {
+        if (!settings.Enabled) return null;
+        var employeesByMac = await LoadEmployeesByMac(token, key.EmployeeId);
+        var macs = employeesByMac.Keys.ToArray();
+        if (macs.Length == 0) return null;
+        ValidateHistoricalSettings();
+
+        await using var source = new NpgsqlConnection(configuration.GetConnectionString("WifiAttendanceDatabase"));
+        await source.OpenAsync(token);
+        var table = await ResolveSourceTable(source, token);
+        var start = TimeZoneInfo.ConvertTimeToUtc(key.WorkDate.ToDateTime(TimeOnly.MinValue), attendanceZone);
+        var end = TimeZoneInfo.ConvertTimeToUtc(key.WorkDate.AddDays(1).ToDateTime(TimeOnly.MinValue), attendanceZone);
+        var matches = await ReadBatch(source, table, macs, start, end, 1, 0, token);
+        return matches.Count == 0 ? null : TimeZoneInfo.ConvertTimeFromUtc(matches[0].StartAt, attendanceZone);
+    }
+
+    private async Task<Dictionary<string, string>> LoadEmployeesByMac(
+        CancellationToken token, string? employeeId = null)
     {
         const string sql = """
             SELECT regexp_replace(lower(company.mac_address), '[^0-9a-f]', '', 'g') AS mac,
@@ -84,9 +115,11 @@ public sealed class WifiAttendanceImporter(
               AND COALESCE(company.exclude_attendance_calculation, FALSE) = FALSE
               AND NULLIF(btrim(company.mac_address), '') IS NOT NULL
             GROUP BY regexp_replace(lower(company.mac_address), '[^0-9a-f]', '', 'g')
+            HAVING @employee_id IS NULL OR BOOL_OR(employee.employee_code = @employee_id)
             """;
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         await using var command = dataSource.CreateCommand(sql);
+        command.Parameters.Add("employee_id", NpgsqlDbType.Varchar).Value = (object?)employeeId ?? DBNull.Value;
         await using var reader = await command.ExecuteReaderAsync(token);
         while (await reader.ReadAsync(token))
         {

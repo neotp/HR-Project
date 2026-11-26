@@ -84,11 +84,13 @@
 @code {
     [Parameter, EditorRequired] public long DocumentId { get; set; }
     [Parameter] public bool PendingEditRequest { get; set; }
+    [Parameter] public bool ForVerification { get; set; }
     [Parameter] public string? Heading { get; set; }
 
     private readonly List<LeaveDocumentAttachmentDto> attachments = [];
     private long loadedDocumentId;
     private bool loadedPendingEditRequest;
+    private bool loadedForVerification;
     private bool isLoading = true;
     private string? loadError;
     private LeaveDocumentAttachmentDto? previewAttachment;
@@ -98,6 +100,7 @@
 
     private string Title => Heading ?? (PendingEditRequest ? "ไฟล์แนบที่ขอเพิ่ม" : "เอกสารแนบ");
     private string EmptyText => PendingEditRequest ? "ไม่มีไฟล์แนบที่ขอเพิ่ม" : "ไม่มีเอกสารแนบ";
+    private string VerificationQuery => ForVerification ? "?forVerification=true" : string.Empty;
     private string? PreviewSource => string.IsNullOrWhiteSpace(previewUrl)
         ? null
         : $"{previewUrl}#toolbar=0&navpanes=0&scrollbar=1";
@@ -105,11 +108,13 @@
     protected override async Task OnParametersSetAsync()
     {
         if (DocumentId <= 0 ||
-            (loadedDocumentId == DocumentId && loadedPendingEditRequest == PendingEditRequest))
+            (loadedDocumentId == DocumentId && loadedPendingEditRequest == PendingEditRequest &&
+             loadedForVerification == ForVerification))
             return;
 
         loadedDocumentId = DocumentId;
         loadedPendingEditRequest = PendingEditRequest;
+        loadedForVerification = ForVerification;
         await LoadAttachments();
     }
 
@@ -122,7 +127,7 @@
         {
             var path = PendingEditRequest
                 ? $"api/leave-documents/{DocumentId}/edit-requests/pending/attachments"
-                : $"api/leave-documents/{DocumentId}/attachments";
+                : $"api/leave-documents/{DocumentId}/attachments{VerificationQuery}";
             attachments.AddRange(await Http.GetFromJsonAsync<List<LeaveDocumentAttachmentDto>>(path) ?? []);
         }
         catch (Exception exception)
@@ -144,7 +149,7 @@
         try
         {
             var response = await Http.GetAsync(
-                $"api/leave-documents/{DocumentId}/attachments/{attachment.Id}/preview");
+                $"api/leave-documents/{DocumentId}/attachments/{attachment.Id}/preview{VerificationQuery}");
             if (!response.IsSuccessStatusCode)
             {
                 var details = (await response.Content.ReadAsStringAsync()).Trim().Trim('"');

@@ -19,6 +19,7 @@ ENV DOTNET_ENVIRONMENT=Production \
     DOTNET_EnableDiagnostics=0
 
 COPY --from=publish --chown=app:app /app/publish .
+COPY --chown=app:app docker/openssl-hikvision-legacy.cnf /app/openssl-hikvision-legacy.cnf
 
 USER app
 ENTRYPOINT ["dotnet", "HrProject.AttendanceWorker.dll"]

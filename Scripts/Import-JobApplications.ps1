@@ -15,7 +15,7 @@ $importerDll = Join-Path $projectRoot "HrProject.JobApplicationImporter\bin\$Con
 $logDirectory = Join-Path $projectRoot 'Logs\JobApplicationImport'
 
 if ([string]::IsNullOrWhiteSpace($FilePath)) {
-    $fileName = 'JA_{0}.xls' -f $FileDate.ToString('dd_MM_yyyy')
+    $fileName = 'JA_{0}.xls' -f $FileDate.ToString('dd_MM_yyyy', [Globalization.CultureInfo]::InvariantCulture)
     $FilePath = Join-Path $SourceDirectory $fileName
 }
 

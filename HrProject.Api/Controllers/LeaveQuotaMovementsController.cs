@@ -57,7 +57,7 @@ public sealed class LeaveQuotaMovementsController(
             LEFT JOIN LATERAL
             (
                 SELECT COALESCE(SUM(a.allocated_hours), 0) AS used_hours
-                FROM public.leave_document_quota_allocations a
+                FROM public.leave_quota_effective_allocations a
                 WHERE a.employee_id = key.employee_id
                   AND (a.source_quota_year = key.quota_year OR a.leave_year = key.quota_year)
                   AND a.released_at IS NULL
@@ -129,7 +129,7 @@ public sealed class LeaveQuotaMovementsController(
             LEFT JOIN LATERAL
             (
                 SELECT COALESCE(SUM(a.allocated_hours), 0) AS used_hours
-                FROM public.leave_document_quota_allocations a
+                FROM public.leave_quota_effective_allocations a
                 WHERE a.employee_id = @employee_id
                   AND a.leave_type_id = key.leave_type_id
                   AND (a.source_quota_year = @year OR a.leave_year = @year)

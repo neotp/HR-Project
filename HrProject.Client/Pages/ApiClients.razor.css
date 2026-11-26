@@ -1,0 +1,56 @@
+.api-clients-page { display: grid; gap: 1.25rem; }
+.api-clients-page .page-header-card { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.create-client-button { flex: 0 0 auto; padding: .7rem 1rem; color: #fff; background: #ff6b35; border: 0; border-radius: .5rem; font: inherit; font-weight: 800; cursor: pointer; box-shadow: 0 5px 14px rgba(255,107,53,.22); }
+.create-client-button:hover { background: #ee5a25; }
+.client-message { padding: .75rem 1rem; border-radius: .5rem; }
+.client-message.success { color: #065f46; background: #d1fae5; }
+.client-message.error { color: #991b1b; background: #fee2e2; }
+.client-permission-hint { color: #475569; }
+.client-permission-hint strong { color: #92400e; }
+.client-permission-hint p { margin: .4rem 0 0; }
+.client-permission-hint code { color: #1e3a8a; font-size: .88em; }
+.client-count { margin-left: auto; color: #64748b; font-size: .85rem; font-weight: 400; }
+.client-list { display: grid; gap: .8rem; }
+.client-card { min-width: 0; padding: 1rem; border: 1px solid #dbe3ee; border-radius: .65rem; }
+.client-card-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+.client-card-heading strong { color: #14233f; font-size: 1rem; }
+.client-status { padding: .2rem .55rem; border-radius: 999px; font-size: .75rem; font-weight: 700; }
+.client-status.active { color: #047857; background: #d1fae5; }
+.client-status.inactive { color: #b91c1c; background: #fee2e2; }
+.client-card dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem 1rem; margin: .9rem 0; }
+.client-card dl div { min-width: 0; }
+.client-card dt { color: #64748b; font-size: .78rem; }
+.client-card dd { margin: .2rem 0 0; color: #1e293b; overflow-wrap: anywhere; }
+.client-id { font-family: ui-monospace, Consolas, monospace; }
+.client-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.btn-danger { color: #b91c1c; background: #fff; border: 1px solid #fca5a5; }
+.create-client-backdrop { position: fixed; inset: 0; z-index: 2400; display: grid; place-items: center; padding: 1rem; background: rgba(15,23,42,.62); }
+.create-client-dialog { width: min(560px, 100%); max-height: calc(100dvh - 2rem); overflow-y: auto; background: #fff; border-radius: .8rem; box-shadow: 0 22px 55px rgba(0,0,0,.3); overscroll-behavior: contain; }
+.create-client-dialog > header { display: flex; justify-content: space-between; gap: 1rem; padding: 1.1rem 1.3rem; color: #fff; background: #172442; }
+.create-client-dialog > header h2 { margin: 0; font-size: 1.15rem; }
+.create-client-dialog > header p { margin: .25rem 0 0; color: #cbd5e1; font-size: .84rem; }
+.create-client-dialog > header button { align-self: start; padding: 0; color: #fff; background: transparent; border: 0; font-size: 1.7rem; line-height: 1; cursor: pointer; }
+.create-client-dialog-body { display: grid; gap: .55rem; padding: 1.3rem; }
+.create-client-dialog-body label, .credential-dialog label { color: #334155; font-weight: 700; }
+.create-client-dialog-body input, .credential-dialog input { min-width: 0; min-height: 2.6rem; padding: .55rem .7rem; border: 1px solid #cbd5e1; border-radius: .5rem; font: inherit; }
+.create-client-dialog-body small { color: #64748b; }
+.create-client-error { margin: .3rem 0 0; padding: .65rem .75rem; color: #991b1b; background: #fee2e2; border-radius: .45rem; }
+.create-client-dialog footer { display: flex; justify-content: flex-end; gap: .65rem; padding: 1rem 1.3rem; border-top: 1px solid #e2e8f0; }
+.create-client-dialog footer .btn { padding: .55rem .9rem; border-radius: .45rem; font: inherit; font-weight: 700; }
+.create-client-cancel { color: #475569; background: #fff; border: 1px solid #cbd5e1; }
+.create-client-dialog footer .primary { color: #fff; background: #ff6b35; border: 0; }
+.create-client-dialog footer button:disabled { opacity: .6; cursor: not-allowed; }
+.credential-backdrop { position: fixed; inset: 0; z-index: 2500; display: grid; place-items: center; padding: 1rem; background: rgba(15,23,42,.65); }
+.credential-dialog { display: grid; gap: 1rem; width: min(520px, 100%); max-height: calc(100dvh - 2rem); overflow-y: auto; padding: 1.4rem; background: #fff; border-radius: .75rem; box-shadow: 0 20px 50px rgba(0,0,0,.25); }
+.credential-dialog h2, .credential-dialog p { margin: 0; }
+.credential-dialog p { color: #475569; }
+.credential-dialog label { display: grid; gap: .35rem; min-width: 0; }
+.credential-dialog input { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: .85rem; }
+.credential-dialog .btn { justify-self: end; }
+@media (max-width: 767px) {
+    .api-clients-page .page-header-card { align-items: stretch; flex-direction: column; }
+    .create-client-button { width: 100%; }
+    .client-card dl { grid-template-columns: minmax(0, 1fr); }
+    .create-client-dialog-body { padding: 1rem; }
+    .credential-dialog { padding: 1rem; }
+}

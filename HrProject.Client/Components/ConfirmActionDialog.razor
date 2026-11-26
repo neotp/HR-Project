@@ -20,7 +20,10 @@
             }
 
             <footer>
-                <button class="confirm-cancel" type="button" disabled="@IsBusy" @onclick="OnCancel">@CancelText</button>
+                @if (ShowCancel)
+                {
+                    <button class="confirm-cancel" type="button" disabled="@IsBusy" @onclick="OnCancel">@CancelText</button>
+                }
                 <button class="confirm-submit @Tone" type="button" disabled="@(IsBusy || ConfirmDisabled)" @onclick="OnConfirm">
                     @(IsBusy ? BusyText : ConfirmText)
                 </button>
@@ -33,6 +36,7 @@
     [Parameter] public bool IsOpen { get; set; }
     [Parameter] public bool IsBusy { get; set; }
     [Parameter] public bool ConfirmDisabled { get; set; }
+    [Parameter] public bool ShowCancel { get; set; } = true;
     [Parameter] public RenderFragment? ChildContent { get; set; }
     [Parameter] public string Title { get; set; } = "ยืนยันการทำรายการ";
     [Parameter] public string Message { get; set; } = "คุณต้องการดำเนินการต่อหรือไม่";

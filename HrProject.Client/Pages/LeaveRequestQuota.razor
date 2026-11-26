@@ -15,20 +15,24 @@
         </div>
     </header>
 
-    <section class="content-card criteria-card">
+    <section class="content-card criteria-card search-filter-card">
         <div class="content-card-header">ค้นหาคำขอ</div>
         <div class="content-card-body">
-            <div class="criteria-grid">
-                <label>คำค้นหา
-                    <input @bind="searchText" @bind:event="oninput" @bind:after="Filter"
-                           placeholder="เลขที่คำขอ ประเภท หรือเหตุผล" />
-                </label>
-                <div class="criteria-field"><span>ประเภทการลา</span><CriteriaMultiSelect Options="@LeaveTypeFilterOptions" Values="@selectedLeaveTypes" ValuesChanged="SetLeaveTypeFilters" /></div>
-                <div class="criteria-field"><span>สถานะ</span><CriteriaMultiSelect Options="@StatusFilterOptions" Values="@selectedStatuses" ValuesChanged="SetStatusFilters" /></div>
-            </div>
-            <div class="criteria-actions">
-                <button class="btn btn-reset" type="button" @onclick="Reset">ล้างข้อมูล</button>
-            </div>
+            <SearchFilterBar HasActiveFilters="@(selectedLeaveTypes.Count > 0 || selectedStatuses.Count > 0)">
+                <Primary>
+                    <input type="search" class="filter-keyword" aria-label="คำค้นหา" @bind="searchText" @bind:event="oninput" @bind:after="Filter"
+                                               placeholder="เลขที่คำขอ ประเภท หรือเหตุผล" />
+                </Primary>
+                <Filters>
+                    <div class="criteria-grid">
+                        <div class="criteria-field"><span>ประเภทการลา</span><CriteriaMultiSelect Options="@LeaveTypeFilterOptions" Values="@selectedLeaveTypes" ValuesChanged="SetLeaveTypeFilters" /></div>
+                        <div class="criteria-field"><span>สถานะ</span><CriteriaMultiSelect Options="@StatusFilterOptions" Values="@selectedStatuses" ValuesChanged="SetStatusFilters" /></div>
+                        <div class="criteria-actions">
+                            <button class="btn btn-reset" type="button" @onclick="Reset">ล้างข้อมูล</button>
+                        </div>
+                    </div>
+                </Filters>
+            </SearchFilterBar>
         </div>
     </section>
 
@@ -51,6 +55,10 @@
                 @if (CanApproveQuotaRequest || CanRejectQuotaRequest)
                 {
                     <div class="bulk-toolbar">
+                        <label class="bulk-select-all">
+                            <span>เลือกทั้งหมด</span>
+                            <input type="checkbox" aria-label="เลือกทั้งหมดในหน้านี้" checked="@AreAllPageItemsSelected" @onchange="ToggleCurrentPage" />
+                        </label>
                         @if (!string.IsNullOrWhiteSpace(bulkMessage))
                         {
                             <span class="bulk-message @(bulkSucceeded ? "success" : "error")">@bulkMessage</span>
@@ -66,12 +74,12 @@
                             <button class="btn btn-reject" type="button" disabled="@(selectedIds.Count == 0 || isBulkReviewing || string.IsNullOrWhiteSpace(bulkRejectRemark))" @onclick="BulkReject">
                                 @(isBulkReviewing ? "กำลังดำเนินการ..." : $"ไม่อนุมัติที่เลือก ({selectedIds.Count})")
                             </button>
+                            <input class="bulk-reason" @bind="bulkRejectRemark" disabled="@isBulkReviewing" placeholder="เหตุผลที่ไม่อนุมัติรายการที่เลือก" />
                         }
-                        <input class="bulk-reason" @bind="bulkRejectRemark" placeholder="เหตุผลที่ไม่อนุมัติรายการที่เลือก" />
                     </div>
                 }
                 <div class="table-responsive">
-                    <table class="table employee-table request-table">
+                    <table class="table employee-table request-table mobile-card-table">
                         <thead>
                             <tr>
                                 @if (CanApproveQuotaRequest || CanRejectQuotaRequest)
@@ -79,7 +87,7 @@
                                     <th class="select-column"><input type="checkbox" aria-label="เลือกทั้งหมดในหน้านี้" checked="@AreAllPageItemsSelected" @onchange="ToggleCurrentPage" /></th>
                                 }
                                 <th>เลขที่คำขอ</th>
-                                <th>ชื่อพนักงาน</th>
+                                <th class="person-name-column">ชื่อพนักงาน</th>
                                 <th>ประเภทการลา</th>
                                 <th>จำนวนที่ขอ</th>
                                 <th>จำนวนที่อนุมัติ</th>
@@ -98,22 +106,22 @@
                             {
                                 @foreach (var request in PagedRequests)
                                 {
-                                    <tr class="@(expandedCommentRequestId == request.Id ? "comment-row-open" : null)">
+                                    <tr class="quota-request-row @(CanApproveQuotaRequest || CanRejectQuotaRequest ? "has-selection" : null) @(expandedCommentRequestId == request.Id ? "comment-row-open" : null)">
                                         @if (CanApproveQuotaRequest || CanRejectQuotaRequest)
                                         {
-                                            <td class="select-column"><input type="checkbox" aria-label="เลือก @request.RequestNo" disabled="@(!CanReviewRequest(request))" checked="@selectedIds.Contains(request.Id)" @onchange="eventArgs => ToggleItem(request.Id, (bool?)eventArgs.Value == true)" /></td>
+                                            <td class="select-column quota-request-select"><input type="checkbox" aria-label="เลือก @request.RequestNo" disabled="@(!CanReviewRequest(request))" checked="@selectedIds.Contains(request.Id)" @onchange="eventArgs => ToggleItem(request.Id, (bool?)eventArgs.Value == true)" /></td>
                                         }
-                                        <td>
+                                        <td class="quota-request-number">
                                             <CommentToggleButton CommentCount="@request.CommentCount"
                                                                  IsExpanded="@(expandedCommentRequestId == request.Id)"
                                                                  AriaLabel="@($"ความคิดเห็นของ {request.RequestNo}")"
                                                                  OnToggle="() => ToggleComments(request.Id)" />
                                             <LeaveQuotaRequestHoverPreview Request="@request" EmployeeName="@EmployeeName(request.EmployeeId)" EmployeeDepartment="@EmployeeDepartment(request.EmployeeId)"><button class="request-number" type="button" @onclick="() => OpenRequest(request)">@request.RequestNo</button></LeaveQuotaRequestHoverPreview>
                                         </td>
-                                        <td>@EmployeeName(request.EmployeeId)</td>
-                                        <td>@request.LeaveTypeName</td>
-                                        <td>@request.RequestedHours.ToString("0.##") ชั่วโมง <small>(@HoursToDays(request.RequestedHours) วัน)</small></td>
-                                        <td>
+                                        <td class="person-name-column quota-request-employee">@EmployeeName(request.EmployeeId)</td>
+                                        <td class="quota-request-type">@request.LeaveTypeName</td>
+                                        <td class="quota-request-hours">@request.RequestedHours.ToString("0.##") ชั่วโมง <small>(@HoursToDays(request.RequestedHours) วัน)</small></td>
+                                        <td class="quota-request-approved">
                                             @if (request.Status == "PENDING")
                                             {
                                                 <span>@request.RequestedHours.ToString("0.##") ชั่วโมง <small>(@HoursToDays(request.RequestedHours) วัน)</small></span>
@@ -127,10 +135,10 @@
                                                 <span>-</span>
                                             }
                                         </td>
-                                        <td><span class="reason-cell" title="@request.RequestReason">@request.RequestReason</span></td>
-                                        <td>@request.RequestedAt.LocalDateTime.ToString("dd/MM/yyyy HH:mm")</td>
-                                        <td><span class="status-pill @StatusClass(request.Status)" data-status="@request.Status">@StatusText(request.Status)</span></td>
-                                        <td><button class="btn-view-request" type="button" @onclick="() => OpenRequest(request)">ดูรายละเอียด</button></td>
+                                        <td class="quota-request-reason"><span class="reason-cell" title="@request.RequestReason">@request.RequestReason</span></td>
+                                        <td class="quota-request-date">@request.RequestedAt.LocalDateTime.ToString("dd/MM/yyyy HH:mm")</td>
+                                        <td class="quota-request-status"><span class="status-pill @StatusClass(request.Status)" data-status="@request.Status">@StatusText(request.Status)</span></td>
+                                        <td class="quota-request-action"><button class="btn-view-request" type="button" @onclick="() => OpenRequest(request)">ดูรายละเอียด</button></td>
                                     </tr>
                                     @if (expandedCommentRequestId == request.Id)
                                     {
@@ -188,7 +196,7 @@
                             รายการพนักงาน <strong>@employeeRequests.Count คน</strong>
                         </div>
                         <div class="table-responsive">
-                            <table class="employee-request-table">
+                            <table class="employee-request-table mobile-form-table">
                                 <thead>
                                     <tr>
                                         <th>#</th>
@@ -272,6 +280,8 @@
 
 @if (selectedRequest is not null)
 {
+    var canApprove = CanApproveRequest(selectedRequest);
+    var canReject = CanRejectRequest(selectedRequest);
     <div class="request-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="review-quota-request-title">
         <section class="request-modal review-request-modal">
             <header class="request-modal-header">
@@ -293,15 +303,25 @@
                     <label>สถานะ<input value="@StatusText(selectedRequest.Status)" disabled /></label>
                     <label>
                         จำนวนที่อนุมัติ (ชั่วโมง)
-                        <input type="number" min="0.5" step="0.5" max="@selectedRequest.RequestedHours"
-                               disabled="@(selectedRequest.Status != "PENDING")"
-                               @bind="reviewApprovedHours" />
-                        <small class="approved-day-preview">เท่ากับ @HoursToDays(reviewApprovedHours) วัน</small>
+                        @if (canApprove)
+                        {
+                            <input type="number" min="0.5" step="0.5" max="@selectedRequest.RequestedHours"
+                                   disabled="@isReviewing" @bind="reviewApprovedHours" />
+                            <small class="approved-day-preview">เท่ากับ @HoursToDays(reviewApprovedHours) วัน</small>
+                        }
+                        else
+                        {
+                            <input value="@(selectedRequest.ApprovedHours?.ToString("0.##") ?? "–")" disabled />
+                            @if (selectedRequest.ApprovedHours is decimal approvedHours)
+                            {
+                                <small class="approved-day-preview">เท่ากับ @HoursToDays(approvedHours) วัน</small>
+                            }
+                        }
                     </label>
                     <label class="full-width">
                         หมายเหตุการพิจารณา
-                        <textarea rows="3" disabled="@(selectedRequest.Status != "PENDING")"
-                                  @bind="reviewRemark" placeholder="กรณีไม่อนุมัติ กรุณาระบุเหตุผล"></textarea>
+                        <textarea rows="3" disabled="@(!(canApprove || canReject) || isReviewing)"
+                                  @bind="reviewRemark" placeholder="@(canReject ? "กรณีไม่อนุมัติ กรุณาระบุเหตุผล" : null)"></textarea>
                     </label>
                 </div>
                 @if (!string.IsNullOrWhiteSpace(reviewError))
@@ -311,13 +331,13 @@
             </div>
             <footer class="request-modal-footer">
                 <button class="btn btn-reset" type="button" @onclick="CloseRequest">ปิด</button>
-                @if (CanRejectRequest(selectedRequest))
+                @if (canReject)
                 {
                     <button class="btn btn-reject" type="button" disabled="@isReviewing" @onclick="RejectRequest">
                         @(isReviewing ? "กำลังดำเนินการ..." : "ไม่อนุมัติ")
                     </button>
                 }
-                @if (CanApproveRequest(selectedRequest))
+                @if (canApprove)
                 {
                     <button class="btn btn-approve" type="button" disabled="@isReviewing" @onclick="ApproveRequest">
                         @(isReviewing ? "กำลังดำเนินการ..." : "อนุมัติ")
@@ -521,9 +541,7 @@
     private void OpenRequest(LeaveQuotaRequestDto request)
     {
         selectedRequest = request;
-        reviewApprovedHours = request.Status == "PENDING"
-            ? request.RequestedHours
-            : request.ApprovedHours ?? request.RequestedHours;
+        reviewApprovedHours = request.RequestedHours;
         reviewRemark = string.Empty;
         reviewError = null;
     }
@@ -534,9 +552,9 @@
             selectedRequest = null;
     }
 
-    private Task ApproveRequest() => ReviewRequest("approve", "อนุมัติ");
+    private Task ApproveRequest() => ReviewRequest(approve: true);
 
-    private Task RejectRequest() => ReviewRequest("reject", "ไม่อนุมัติ");
+    private Task RejectRequest() => ReviewRequest(approve: false);
 
     private void ToggleItem(long id, bool selected)
     {
@@ -605,19 +623,22 @@
         isBulkReviewing = false;
     }
 
-    private async Task ReviewRequest(string action, string actionText)
+    private async Task ReviewRequest(bool approve)
     {
-        if (selectedRequest is null || isReviewing || !CanReviewRequest(selectedRequest))
+        if (selectedRequest is null || isReviewing ||
+            !(approve ? CanApproveRequest(selectedRequest) : CanRejectRequest(selectedRequest)))
             return;
 
+        var action = approve ? "approve" : "reject";
+        var actionText = approve ? "อนุมัติ" : "ไม่อนุมัติ";
         reviewError = null;
-        if (action == "approve" &&
+        if (approve &&
             (reviewApprovedHours <= 0 || reviewApprovedHours > selectedRequest.RequestedHours))
         {
             reviewError = $"จำนวนที่อนุมัติต้องมากกว่า 0 และไม่เกิน {selectedRequest.RequestedHours:0.##} ชั่วโมง";
             return;
         }
-        if (action == "reject" && string.IsNullOrWhiteSpace(reviewRemark))
+        if (!approve && string.IsNullOrWhiteSpace(reviewRemark))
         {
             reviewError = "กรุณาระบุเหตุผลที่ไม่อนุมัติ";
             return;
@@ -627,7 +648,7 @@
         try
         {
             var payload = new ReviewLeaveQuotaRequest(
-                action == "approve" ? reviewApprovedHours : null,
+                approve ? reviewApprovedHours : null,
                 reviewRemark,
                 CurrentEmployeeId,
                 CurrentEmployeeName);

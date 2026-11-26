@@ -54,6 +54,10 @@ CREATE TABLE IF NOT EXISTS public.employee_personal_info
     emergency_contact_name          VARCHAR(300),
     emergency_contact_phone         VARCHAR(50),
     emergency_contact_address       TEXT,
+    emergency_contact_province      VARCHAR(150),
+    emergency_contact_district      VARCHAR(150),
+    emergency_contact_subdistrict   VARCHAR(150),
+    emergency_contact_postal_code   VARCHAR(20),
     updated_at                      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -61,6 +65,7 @@ CREATE TABLE IF NOT EXISTS public.employee_personal_info
 CREATE TABLE IF NOT EXISTS public.employee_company_info
 (
     employee_id                     BIGINT PRIMARY KEY REFERENCES public.employees(id) ON DELETE CASCADE,
+    email2                          VARCHAR(320),
     company_code                    VARCHAR(50),
     company_name                    VARCHAR(300),
     business_unit                   VARCHAR(200),

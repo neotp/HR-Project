@@ -22,10 +22,23 @@
         <article class="draft"><span>แบบร่าง</span><strong>@rows.Count(x => x.Id is not null && x.Status == "DRAFT")</strong></article>
     </section>
 
-    <section class="content-card report-filter">
-        <label>ค้นหา<input placeholder="รหัส ชื่อพนักงาน หรือแผนก" @bind="search" @bind:event="oninput" /></label>
-        <label>สถานะ<SearchableSelect><select @bind="status"><option value="ALL">ทั้งหมด</option><option value="CONFIRMED">ยืนยันแล้ว</option><option value="DRAFT">แบบร่าง</option></select></SearchableSelect></label>
-        <label>ปีภาษี<SearchableSelect><select @bind="selectedYear" @bind:after="Load"><option>@(DateTime.Today.Year + 1)</option><option>@DateTime.Today.Year</option>@for (var y=DateTime.Today.Year-1;y>=DateTime.Today.Year-5;y--){<option>@y</option>}</select></SearchableSelect></label>
+    <section class="content-card report-filter search-filter-card">
+        <div class="content-card-header">ค้นหารายงานค่าลดหย่อนภาษี</div>
+        <div class="content-card-body">
+            <SearchFilterBar HasActiveFilters="@(status != "ALL" || selectedYear != DateTime.Today.Year)">
+                <Primary>
+                    <RemoteEmployeeSearchSelect Value="@selectedEmployeeCode"
+                                                ValueChanged="SetEmployeeFilter"
+                                                AriaLabel="รหัสหรือชื่อพนักงาน" Placeholder="-- เลือกหรือพิมพ์ค้นหาพนักงาน --" />
+                </Primary>
+                <Filters>
+                    <div class="report-filter-fields">
+                        <label>สถานะ<SearchableSelect><select @bind="status"><option value="ALL">ทั้งหมด</option><option value="CONFIRMED">ยืนยันแล้ว</option><option value="DRAFT">แบบร่าง</option></select></SearchableSelect></label>
+                        <label>ปีภาษี<SearchableSelect><select @bind="selectedYear" @bind:after="Load"><option>@(DateTime.Today.Year + 1)</option><option>@DateTime.Today.Year</option>@for (var y=DateTime.Today.Year-1;y>=DateTime.Today.Year-5;y--){<option>@y</option>}</select></SearchableSelect></label>
+                    </div>
+                </Filters>
+            </SearchFilterBar>
+        </div>
     </section>
 
     <section class="content-card report-table-card">
@@ -41,15 +54,15 @@
         {
             <div class="report-count">@filtered.Count รายการ</div>
             <div class="report-table-scroll">
-                <table>
-                    <thead><tr><th>รหัสพนักงาน</th><th>พนักงาน</th><th>แผนก</th><th>ปีภาษี</th><th>สถานะ</th><th>แก้ไขล่าสุด</th><th></th></tr></thead>
+                <table class="mobile-card-table">
+                    <thead><tr><th>รหัสพนักงาน</th><th class="person-name-column">พนักงาน</th><th>แผนก</th><th>ปีภาษี</th><th>สถานะ</th><th>แก้ไขล่าสุด</th><th></th></tr></thead>
                     <tbody>
                     @if (filtered.Count == 0) { <tr><td colspan="7" class="empty">ไม่พบข้อมูลตามเงื่อนไข</td></tr> }
                     @foreach (var row in filtered)
                     {
                         <tr>
                             <td>@EmployeeCodeFormat.Display(row.EmployeeCode)</td>
-                            <td><button class="employee-link" @onclick="() => OpenDetail(row)">@row.EmployeeName</button></td>
+                            <td class="person-name-column"><button class="employee-link" @onclick="() => OpenDetail(row)">@row.EmployeeName</button></td>
                             <td>@Display(row.Department)</td><td>@row.TaxYear</td>
                             <td><span class="row-status @StatusClass(row)">@StatusText(row)</span></td>
                             <td>@FormatDate(row.UpdatedAt)</td>
@@ -91,10 +104,11 @@
 @code {
     private List<EmployeeTaxDeductionDto> rows=[];
     private List<EmployeeTaxDeductionDto> filtered => rows.Where(x =>
-        (string.IsNullOrWhiteSpace(search) || $"{x.EmployeeCode} {x.EmployeeName} {x.Department}".Contains(search.Trim(),StringComparison.OrdinalIgnoreCase)) &&
+        (string.IsNullOrWhiteSpace(selectedEmployeeCode) ||
+         string.Equals(EmployeeCodeFormat.NormalizeNew(x.EmployeeCode), EmployeeCodeFormat.NormalizeNew(selectedEmployeeCode), StringComparison.OrdinalIgnoreCase)) &&
         (status=="ALL" || x.Status==status)).ToList();
     private int selectedYear=DateTime.Today.Year;
-    private string search=string.Empty;
+    private string selectedEmployeeCode=string.Empty;
     private string status="ALL";
     private bool isLoading=true;
     private bool canExport;
@@ -125,6 +139,7 @@
     }
     private void OpenDetail(EmployeeTaxDeductionDto row)=>selected=row;
     private void CloseDetail()=>selected=null;
+    private void SetEmployeeFilter(string employeeCode)=>selectedEmployeeCode=employeeCode ?? string.Empty;
     private static string StatusText(EmployeeTaxDeductionDto x)=>x.Id is null?"ยังไม่บันทึก":x.Status=="CONFIRMED"?"ยืนยันแล้ว":"แบบร่าง";
     private static string StatusClass(EmployeeTaxDeductionDto x)=>x.Id is null?"missing":x.Status=="CONFIRMED"?"confirmed":"draft";
     private static string Display(string? value)=>string.IsNullOrWhiteSpace(value)?"-":value;

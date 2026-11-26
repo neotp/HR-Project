@@ -1,0 +1,610 @@
+@page "/leave/verify"
+@implements IDisposable
+@inject HrProject.Client.Services.PageAvailabilityState PageAvailability
+@inject HttpClient Http
+
+<PageTitle>การลารอVerify | HR Project</PageTitle>
+
+@if (!PageAvailability.IsEnabled("LEAVE_VERIFY"))
+{
+    <section class="maintenance-page" role="status">
+        <h1>หน้านี้ปิดปรับปรุงชั่วคราว</h1>
+    </section>
+}
+else if (!PageAvailability.HasAccess("LEAVE_VERIFY"))
+{
+    <section class="maintenance-page access-denied-page" role="alert">
+        <h1>ไม่มีสิทธิ์เข้าถึงหน้านี้</h1>
+    </section>
+}
+else
+{
+    <section class="manage-page">
+        <header class="page-header-card">
+            <div class="page-header-content">
+                <div class="page-header-text">
+                    <h1>การลารอVerify</h1>
+                    <p>ตรวจใบลาป่วยและใบลากิจไม่รับเงินเดือน</p>
+                </div>
+            </div>
+        </header>
+        <section class="content-card search-filter-card">
+            <div class="content-card-header">ค้นหาเอกสาร</div>
+            <div class="content-card-body">
+                <SearchFilterBar HasActiveFilters="@(selectedLeaveTypes.Count > 0 || selectedStatuses.Count > 0 || startDate.HasValue || endDate.HasValue)">
+                    <Primary>
+                        <input type="search" class="filter-keyword" maxlength="200" aria-label="คำค้นหา"
+                               placeholder="เลขที่เอกสาร พนักงาน แผนก หรือเหตุผล"
+                               @bind="searchText" @bind:event="oninput" @bind:after="Search" />
+                    </Primary>
+                    <Filters>
+                        <div class="verify-filter-grid">
+                            <div class="verify-filter-field">
+                                <span>ประเภทการลา</span>
+                                <CriteriaMultiSelect Options="@LeaveTypeOptions" Values="@selectedLeaveTypes" ValuesChanged="SetLeaveTypes" />
+                            </div>
+                            <div class="verify-filter-field">
+                                <span>สถานะใบลา</span>
+                                <CriteriaMultiSelect Options="@StatusOptions" Values="@selectedStatuses" ValuesChanged="SetStatuses" />
+                            </div>
+                            <label class="verify-filter-field">วันที่ลาเริ่มต้น
+                                <DateTimePicker @bind-Value="startDate" @bind-Value:after="ResetPage" AriaLabel="วันที่ลาเริ่มต้น" />
+                            </label>
+                            <label class="verify-filter-field">วันที่ลาสิ้นสุด
+                                <DateTimePicker @bind-Value="endDate" @bind-Value:after="ResetPage" AriaLabel="วันที่ลาสิ้นสุด" />
+                            </label>
+                            <div><button type="button" class="btn btn-outline-secondary" @onclick="ClearFilters">ล้างข้อมูล</button></div>
+                        </div>
+                    </Filters>
+                </SearchFilterBar>
+            </div>
+        </section>
+        <section class="content-card verify-results">
+            <div class="content-card-header">
+                <div class="btn-group" role="group" aria-label="สถานะการตรวจ">
+                    <button type="button" class="btn @(showVerified ? "btn-outline-primary" : "btn-primary")"
+                            aria-pressed="@(!showVerified ? "true" : "false")"
+                            @onclick="() => ChangeQueue(false)">รอ Verify</button>
+                    <button type="button" class="btn @(showVerified ? "btn-primary" : "btn-outline-primary")"
+                            aria-pressed="@(showVerified ? "true" : "false")"
+                            @onclick="() => ChangeQueue(true)">ตรวจแล้ว</button>
+                </div>
+                <span class="verify-result-count">@queue.TotalItems.ToString("N0") รายการ</span>
+            </div>
+            <div class="content-card-body">
+                @if (!showVerified && (queue.Items.Count > 0 || bulkMessage is not null))
+                {
+                    <div class="verify-bulk-actions">
+                        <button type="button" class="btn btn-outline-secondary"
+                                disabled="@(selectedDocuments.Count == 0 || isBulkSaving || selectionLoad is not null)"
+                                @onclick="ClearSelection">ล้างที่เลือก</button>
+                        <button type="button" class="btn btn-primary"
+                                disabled="@(selectedDocuments.Count == 0 || isLoading || isBulkSaving || isSaving || selectionLoad is not null)"
+                                @onclick="() => confirmBulkOpen = true">
+                            Verify ที่เลือก (@selectedDocuments.Count.ToString("N0"))
+                        </button>
+                    </div>
+                    @if (selectionLoad is not null)
+                    {
+                        <p role="status">กำลังเลือกรายการทุกหน้า...</p>
+                    }
+                    @if (bulkMessage is not null)
+                    {
+                        <p role="status" class="@(bulkHasFailures ? "text-danger" : "text-success")">@bulkMessage</p>
+                    }
+                }
+                @if (isLoading)
+                {
+                    <p role="status">กำลังโหลดรายการ...</p>
+                }
+                else if (loadError is not null)
+                {
+                    <p role="alert" class="text-danger">@loadError</p>
+                    <button type="button" class="btn btn-outline-primary" @onclick="() => LoadQueue()">ลองใหม่</button>
+                }
+                else if (queue.Items.Count == 0)
+                {
+                    <p role="status">@(showVerified ? "ไม่พบใบลาที่ตรวจแล้ว" : "ไม่พบใบลารอ Verify")</p>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table employee-table verify-table">
+                            <thead>
+                                <tr>
+                                    @if (!showVerified)
+                                    {
+                                        <th scope="col" class="verify-select-column">
+                                            <input type="checkbox" aria-label="เลือกทั้งหมดทุกหน้าตามตัวกรอง"
+                                                   title="เลือกทั้งหมดทุกหน้าตามตัวกรอง"
+                                                   checked="@AreAllItemsSelected" disabled="@(isBulkSaving || selectionLoad is not null)"
+                                                   @onchange="ToggleAllMatching" />
+                                        </th>
+                                    }
+                                    <th scope="col">เลขที่เอกสาร</th>
+                                    <th scope="col">พนักงาน</th>
+                                    <th scope="col">แผนก</th>
+                                    <th scope="col">ประเภทการลา</th>
+                                    <th scope="col">วันที่ลา</th>
+                                    <th scope="col">เวลาเริ่มต้น</th>
+                                    <th scope="col">จำนวนชั่วโมง</th>
+                                    <th scope="col">เหตุผล</th>
+                                    <th scope="col">สถานะใบลา</th>
+                                    @if (showVerified)
+                                    {
+                                        <th scope="col">ผู้ตรวจ</th>
+                                        <th scope="col">วันเวลาที่ตรวจ</th>
+                                    }
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var entry in queue.Items)
+                                {
+                                    <tr @key="entry.DocumentId" class="@(expandedCommentId == entry.DocumentId ? "verify-comment-open" : null)">
+                                        @if (!showVerified)
+                                        {
+                                            <td class="verify-select-column">
+                                                <input type="checkbox" aria-label="@($"เลือก {entry.DocumentNo}")"
+                                                       checked="@selectedDocuments.ContainsKey(entry.DocumentId)" disabled="@(isBulkSaving || selectionLoad is not null)"
+                                                       @onchange="args => SetSelected(entry, args.Value is true)" />
+                                            </td>
+                                        }
+                                        <td>
+                                            <div class="verify-document-cell">
+                                                <CommentToggleButton CommentCount="@entry.CommentCount"
+                                                                     IsExpanded="@(expandedCommentId == entry.DocumentId)"
+                                                                     AriaLabel="@($"ความคิดเห็นของ {entry.DocumentNo}")"
+                                                                     OnToggle="() => ToggleComments(entry.DocumentId)" />
+                                                <button type="button" class="verify-document-number" @onclick="() => OpenDocument(entry)">@entry.DocumentNo</button>
+                                            </div>
+                                        </td>
+                                        <td>@entry.EmployeeName <small class="d-block text-muted">@entry.EmployeeId</small></td>
+                                        <td>@entry.Department</td>
+                                        <td>@entry.LeaveTypeName</td>
+                                        <td class="verify-nowrap">@entry.LeaveDate.ToString("dd/MM/yyyy")</td>
+                                        <td class="verify-nowrap">@entry.StartTime.ToString("HH:mm")</td>
+                                        <td class="verify-nowrap">@entry.LeaveHours.ToString("0.##") ชั่วโมง</td>
+                                        <td><span class="verify-reason-cell" title="@entry.LeaveReason">@entry.LeaveReason</span></td>
+                                        <td><span class="status-pill" data-status="@entry.DocumentStatus">@DocumentStatusText(entry.DocumentStatus)</span></td>
+                                        @if (showVerified)
+                                        {
+                                            <td>@entry.Verification?.EmployeeName</td>
+                                            <td>@FormatVerificationTime(entry.Verification?.VerifiedAt)</td>
+                                        }
+                                    </tr>
+                                    @if (expandedCommentId == entry.DocumentId)
+                                    {
+                                        <tr class="verify-comment-row">
+                                            <td colspan="@(showVerified ? 11 : 10)">
+                                                <LeaveCommentThread @key="entry.DocumentId" LeaveDocumentId="@entry.DocumentId"
+                                                                    DocumentLabel="@entry.DocumentNo" CurrentEmployeeId="@currentEmployeeId"
+                                                                    CommentCountChanged="count => UpdateCommentCount(entry.DocumentId, count)" />
+                                            </td>
+                                        </tr>
+                                    }
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <Pagination TotalItems="@queue.TotalItems" CurrentPage="@currentPage" CurrentPageChanged="ChangePage"
+                                PageSize="@pageSize" PageSizeChanged="@(size => pageSize = size)" />
+                }
+            </div>
+        </section>
+    </section>
+
+    <ConfirmActionDialog IsOpen="@confirmBulkOpen" IsBusy="@isBulkSaving"
+                         Title="ยืนยัน Verify หลายรายการ"
+                         Message="@($"ต้องการ Verify ใบลาที่เลือก {selectedDocuments.Count:N0} รายการใช่หรือไม่")"
+                         ConfirmText="ยืนยัน Verify" CancelText="ยกเลิก" BusyText="กำลัง Verify..."
+                         OnConfirm="VerifySelectedDocuments" OnCancel="() => confirmBulkOpen = false" />
+
+    @if (selectedDocument is { } document)
+    {
+        <div class="verify-overlay" role="dialog" aria-modal="true" aria-labelledby="verify-title"
+             @onkeydown="HandleDialogKey">
+            <section class="verify-modal">
+                <header class="verify-modal-header">
+                    <h2 id="verify-title">รายละเอียดใบลา @document.DocumentNo</h2>
+                    @if (document.Verification is null)
+                    {
+                        <span class="status-pill pending">รอ Verify</span>
+                    }
+                    else
+                    {
+                        <span class="status-pill approved">ตรวจแล้ว</span>
+                    }
+                </header>
+                <div class="verify-modal-body">
+                    <dl class="verify-details">
+                        <div><dt>ผู้ขอลา</dt><dd>@document.EmployeeName (@document.EmployeeId)</dd></div>
+                        <div><dt>แผนก</dt><dd>@document.Department</dd></div>
+                        <div><dt>ประเภทการลา</dt><dd>@document.LeaveTypeName</dd></div>
+                        <div><dt>สถานะใบลา</dt><dd>@DocumentStatusText(document.DocumentStatus)</dd></div>
+                        <div><dt>วันที่ลา</dt><dd>@document.LeaveDate.ToString("dd/MM/yyyy")</dd></div>
+                        <div><dt>เวลาเริ่มต้นและจำนวนชั่วโมง</dt><dd>@document.StartTime.ToString("HH:mm") · @document.LeaveHours.ToString("0.##") ชั่วโมง</dd></div>
+                        @if (document.HasMedicalCertificate is bool hasCertificate)
+                        {
+                            <div><dt>ใบรับรองแพทย์</dt><dd>@(hasCertificate ? "มี" : "ไม่มี")</dd></div>
+                        }
+                        <div class="verify-reason"><dt>เหตุผลในการลา</dt><dd>@document.LeaveReason</dd></div>
+                        @if (document.Verification is { } verification)
+                        {
+                            <div><dt>ผู้ตรวจ</dt><dd>@verification.EmployeeName (@verification.EmployeeId)</dd></div>
+                            <div><dt>วันเวลาที่ตรวจ</dt><dd>@FormatVerificationTime(verification.VerifiedAt)</dd></div>
+                        }
+                    </dl>
+                    <LeaveAttachmentViewer @key="document.DocumentId" DocumentId="@document.DocumentId" ForVerification="true" />
+                </div>
+                <footer class="verify-modal-footer">
+                    @if (actionError is not null)
+                    {
+                        <span role="alert" class="text-danger">@actionError</span>
+                    }
+                    <button type="button" class="btn btn-outline-secondary" disabled="@isSaving" @onclick="CloseDocument">ปิด</button>
+                    @if (document.Verification is null)
+                    {
+                        <button type="button" class="btn btn-primary" disabled="@(isSaving || isBulkSaving)" @onclick="VerifyDocument">
+                            @(isSaving ? "กำลังบันทึก..." : "Verify")
+                        </button>
+                    }
+                </footer>
+            </section>
+        </div>
+    }
+}
+
+@code {
+    private LeaveVerificationPageDto queue = new([], 0);
+    private LeaveVerificationEntryDto? selectedDocument;
+    private string searchText = string.Empty;
+    private string currentEmployeeId = string.Empty;
+    private IReadOnlyCollection<string> selectedLeaveTypes = [];
+    private IReadOnlyCollection<string> selectedStatuses = [];
+    private DateTime? startDate;
+    private DateTime? endDate;
+    private long? expandedCommentId;
+    private CancellationTokenSource? queueLoad;
+    private CancellationTokenSource? selectionLoad;
+    private string? loadError;
+    private string? actionError;
+    private bool showVerified;
+    private bool isLoading;
+    private bool isSaving;
+    private readonly Dictionary<long, string> selectedDocuments = [];
+    private bool confirmBulkOpen;
+    private bool isBulkSaving;
+    private bool bulkHasFailures;
+    private string? bulkMessage;
+    private int currentPage = 1;
+    private int pageSize = 10;
+    private bool AreAllItemsSelected => queue.TotalItems > 0 && selectedDocuments.Count == queue.TotalItems &&
+        queue.Items.All(entry => selectedDocuments.ContainsKey(entry.DocumentId));
+
+    private static readonly CriteriaFilterOption[] LeaveTypeOptions =
+    [
+        new("SICK", "ลาป่วย"),
+        new("PERSONAL", "ลากิจไม่รับเงินเดือน")
+    ];
+
+    private static readonly CriteriaFilterOption[] StatusOptions =
+        new[] { "PENDING_APPROVAL", "APPROVED", "REJECTED", "EDIT_REQUESTED", "CANCELLED" }
+            .Select(status => new CriteriaFilterOption(status, DocumentStatusText(status))).ToArray();
+
+    protected override Task OnInitializedAsync() =>
+        PageAvailability.HasAccess("LEAVE_VERIFY")
+            ? Task.WhenAll(LoadQueue(), LoadCurrentEmployee())
+            : Task.CompletedTask;
+
+    private async Task LoadCurrentEmployee()
+    {
+        try
+        {
+            currentEmployeeId = (await Http.GetFromJsonAsync<CurrentMicrosoftUserDto>("api/auth/me"))?.EmployeeId ?? string.Empty;
+        }
+        catch (HttpRequestException)
+        {
+            // The comment API independently resolves and authorizes the actor.
+        }
+    }
+
+    private async Task LoadQueue(bool debounce = false)
+    {
+        queueLoad?.Cancel();
+        using var request = new CancellationTokenSource();
+        queueLoad = request;
+        var token = request.Token;
+        isLoading = true;
+        loadError = null;
+        try
+        {
+            if (debounce)
+                await Task.Delay(300, token);
+
+            var query = $"api/leave-documents/verification?verified={showVerified}&pageSize={pageSize}&{BuildFilterQuery()}";
+
+            var result = await Http.GetFromJsonAsync<LeaveVerificationPageDto>($"{query}&page={currentPage}", token) ?? new([], 0);
+            token.ThrowIfCancellationRequested();
+            var lastPage = Math.Max(1, (int)Math.Ceiling(result.TotalItems / (double)pageSize));
+            if (currentPage > lastPage)
+            {
+                currentPage = lastPage;
+                result = await Http.GetFromJsonAsync<LeaveVerificationPageDto>($"{query}&page={currentPage}", token) ?? new([], 0);
+                token.ThrowIfCancellationRequested();
+            }
+            queue = result;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (HttpRequestException exception) when (exception.StatusCode == System.Net.HttpStatusCode.Forbidden)
+        {
+            if (!token.IsCancellationRequested)
+                loadError = "ไม่มีสิทธิ์เข้าถึงรายการ Verify";
+        }
+        catch (Exception)
+        {
+            if (!token.IsCancellationRequested)
+                loadError = "โหลดรายการ Verify ไม่สำเร็จ";
+        }
+        finally
+        {
+            if (queueLoad == request)
+            {
+                queueLoad = null;
+                isLoading = false;
+            }
+        }
+    }
+
+    private string BuildFilterQuery()
+    {
+        var query = $"search={Uri.EscapeDataString(searchText.Trim())}";
+        foreach (var type in selectedLeaveTypes)
+            query += $"&leaveTypes={Uri.EscapeDataString(type)}";
+        foreach (var status in selectedStatuses)
+            query += $"&statuses={Uri.EscapeDataString(status)}";
+        if (startDate is { } from)
+            query += "&startDate=" + from.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        if (endDate is { } to)
+            query += "&endDate=" + to.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        return query;
+    }
+
+    private Task ChangeQueue(bool verified)
+    {
+        showVerified = verified;
+        return ResetPage();
+    }
+
+    private Task ResetPage()
+    {
+        ClearSelection();
+        return ChangePage(1);
+    }
+
+    private Task Search()
+    {
+        ClearSelection();
+        currentPage = 1;
+        expandedCommentId = null;
+        return LoadQueue(debounce: true);
+    }
+
+    private Task SetLeaveTypes(IReadOnlyCollection<string> values)
+    {
+        selectedLeaveTypes = values;
+        return ResetPage();
+    }
+
+    private Task SetStatuses(IReadOnlyCollection<string> values)
+    {
+        selectedStatuses = values;
+        return ResetPage();
+    }
+
+    private Task ClearFilters()
+    {
+        searchText = string.Empty;
+        selectedLeaveTypes = [];
+        selectedStatuses = [];
+        startDate = endDate = null;
+        return ResetPage();
+    }
+
+    private Task ChangePage(int page)
+    {
+        currentPage = page;
+        expandedCommentId = null;
+        return LoadQueue();
+    }
+
+    private void ToggleComments(long id) =>
+        expandedCommentId = expandedCommentId == id ? null : id;
+
+    private void UpdateCommentCount(long id, int count) =>
+        queue = queue with { Items = queue.Items.Select(item => item.DocumentId == id ? item with { CommentCount = count } : item).ToList() };
+
+    private void ClearSelection()
+    {
+        selectionLoad?.Cancel();
+        selectedDocuments.Clear();
+        bulkMessage = null;
+    }
+
+    private void SetSelected(LeaveVerificationEntryDto entry, bool selected)
+    {
+        if (selected)
+            selectedDocuments[entry.DocumentId] = entry.DocumentNo;
+        else
+            selectedDocuments.Remove(entry.DocumentId);
+        bulkMessage = null;
+    }
+
+    private async Task ToggleAllMatching(ChangeEventArgs args)
+    {
+        if (showVerified || isLoading || isBulkSaving || selectionLoad is not null)
+            return;
+        if (args.Value is not true)
+        {
+            ClearSelection();
+            return;
+        }
+
+        using var request = new CancellationTokenSource();
+        selectionLoad = request;
+        bulkMessage = null;
+        try
+        {
+            var matches = await Http.GetFromJsonAsync<List<LeaveVerificationSelectionDto>>(
+                $"api/leave-documents/verification/selection?{BuildFilterQuery()}", request.Token) ?? [];
+            request.Token.ThrowIfCancellationRequested();
+            selectedDocuments.Clear();
+            foreach (var entry in matches)
+                selectedDocuments[entry.DocumentId] = entry.DocumentNo;
+            if (matches.Count != queue.TotalItems)
+                await LoadQueue();
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+        }
+        catch (Exception) when (!request.IsCancellationRequested)
+        {
+            bulkHasFailures = true;
+            bulkMessage = "เลือกรายการทุกหน้าไม่สำเร็จ กรุณาลองใหม่";
+        }
+        finally
+        {
+            selectionLoad = null;
+        }
+    }
+
+    private async Task VerifySelectedDocuments()
+    {
+        if (showVerified || isBulkSaving || isSaving || selectedDocuments.Count == 0)
+            return;
+
+        var selection = selectedDocuments.ToArray();
+        var verified = new HashSet<long>();
+        isBulkSaving = true;
+        bulkMessage = null;
+        try
+        {
+            foreach (var batch in selection.Chunk(200))
+            {
+                try
+                {
+                    using var response = await Http.PostAsJsonAsync("api/leave-documents/verification/bulk",
+                        batch.Select(entry => entry.Key).ToArray());
+                    if (response.IsSuccessStatusCode)
+                    {
+                        var saved = await response.Content.ReadFromJsonAsync<long[]>() ?? [];
+                        verified.UnionWith(saved);
+                        foreach (var id in saved)
+                            selectedDocuments.Remove(id);
+                    }
+                }
+                catch (HttpRequestException)
+                {
+                    // Keep this document selected for retry.
+                }
+                catch (OperationCanceledException)
+                {
+                    // A timed-out verification can be retried without recording it twice.
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                    // Keep the batch selected when the server response cannot be confirmed.
+                }
+            }
+
+            var failed = selection.Where(entry => !verified.Contains(entry.Key)).ToArray();
+            bulkHasFailures = failed.Length > 0;
+            bulkMessage = $"Verify สำเร็จ {selection.Length - failed.Length:N0} รายการ";
+            if (bulkHasFailures)
+                bulkMessage += $" · ไม่สำเร็จ {failed.Length:N0} รายการ ({string.Join(", ", failed.Take(5).Select(entry => entry.Value))}{(failed.Length > 5 ? ", …" : "")})";
+            await LoadQueue();
+        }
+        finally
+        {
+            isBulkSaving = false;
+            confirmBulkOpen = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        selectionLoad?.Cancel();
+        queueLoad?.Cancel();
+    }
+
+    private void OpenDocument(LeaveVerificationEntryDto entry)
+    {
+        actionError = null;
+        selectedDocument = entry;
+    }
+
+    private void CloseDocument()
+    {
+        if (!isSaving)
+            selectedDocument = null;
+    }
+
+    private void HandleDialogKey(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape")
+            CloseDocument();
+    }
+
+    private async Task VerifyDocument()
+    {
+        if (selectedDocument is not { Verification: null } document || isSaving || isBulkSaving)
+            return;
+
+        isSaving = true;
+        actionError = null;
+        try
+        {
+            using var response = await PostVerification(document.DocumentId);
+            if (!response.IsSuccessStatusCode)
+            {
+                actionError = response.StatusCode switch
+                {
+                    System.Net.HttpStatusCode.Forbidden => "ไม่มีสิทธิ์ Verify ใบลานี้",
+                    System.Net.HttpStatusCode.NotFound => "ไม่พบใบลานี้ในรายการที่ต้อง Verify",
+                    _ => "บันทึกผล Verify ไม่สำเร็จ"
+                };
+                return;
+            }
+
+            var receipt = await response.Content.ReadFromJsonAsync<LeaveVerificationReceiptDto>();
+            selectedDocument = document with { Verification = receipt };
+            selectedDocuments.Remove(document.DocumentId);
+            await LoadQueue();
+        }
+        catch (Exception)
+        {
+            actionError = "บันทึกผล Verify ไม่สำเร็จ";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private Task<HttpResponseMessage> PostVerification(long documentId) =>
+        Http.PostAsync($"api/leave-documents/{documentId}/verification", null);
+
+    private static string FormatVerificationTime(DateTimeOffset? value) =>
+        value?.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm") ?? "–";
+
+    private static string DocumentStatusText(string status) => status switch
+    {
+        "PENDING_APPROVAL" => "รออนุมัติ",
+        "APPROVED" => "อนุมัติแล้ว",
+        "REJECTED" => "ไม่อนุมัติ",
+        "EDIT_REQUESTED" => "ขอแก้ไข",
+        "CANCELLED" => "ยกเลิก",
+        _ => status
+    };
+}

@@ -41,18 +41,23 @@
             else
             {
                 <div class="form-grid">
-                    <label class="full-width"><span class="field-label">เลือกลูกน้อง<span class="required">*</span></span>
+                    <div class="full-width dropdown-field">
+                        <label class="field-label" for="leave-team-recipient">เลือกลูกน้อง<span class="required">*</span></label>
+                        <DropdownFocusBoundary OnLeave="CloseRecipientDropdown">
                         <div class="recipient-combobox">
-                            <input type="text"
+                            <input id="leave-team-recipient" type="text"
                                    value="@recipientSearchText"
                                    placeholder="-- เลือกหรือพิมพ์ค้นหาพนักงาน --"
                                    autocomplete="off"
                                    role="combobox"
-                                   aria-expanded="@isRecipientDropdownOpen"
+                                   aria-expanded="@(isRecipientDropdownOpen ? "true" : "false")"
+                                   aria-controls="@(isRecipientDropdownOpen ? "leave-team-recipient-options" : null)"
+                                   aria-activedescendant="@(isRecipientDropdownOpen && activeRecipientIndex >= 0 ? $"leave-team-recipient-option-{activeRecipientIndex}" : null)"
                                    aria-autocomplete="list"
                                    @onfocus="OpenRecipientDropdown"
-                                   @onblur="CloseRecipientDropdown"
-                                   @oninput="SearchRecipient" />
+                                   @onclick="OpenRecipientDropdown"
+                                   @oninput="SearchRecipient"
+                                   @onkeydown="HandleRecipientKeyDown" />
                             <button class="recipient-combobox-toggle" type="button"
                                     tabindex="-1" aria-label="แสดงรายชื่อพนักงาน"
                                     @onmousedown:preventDefault="true"
@@ -60,16 +65,21 @@
 
                             @if (isRecipientDropdownOpen)
                             {
-                                <div class="recipient-options" role="listbox">
-                                    @if (!FilteredRecipients.Any())
+                                var options = FilteredRecipients.ToList();
+                                <div id="leave-team-recipient-options" class="recipient-options" role="listbox" aria-label="รายชื่อลูกน้อง">
+                                    @if (options.Count == 0)
                                     {
                                         <div class="recipient-option-empty">ไม่พบพนักงานที่ค้นหา</div>
                                     }
                                     else
                                     {
-                                        @foreach (var recipient in FilteredRecipients)
+                                        @for (var index = 0; index < options.Count; index++)
                                         {
-                                            <button type="button" class="recipient-option" role="option"
+                                            var recipient = options[index];
+                                            <button id="leave-team-recipient-option-@index" type="button"
+                                                    class="recipient-option @(index == activeRecipientIndex ? "active" : "")"
+                                                    role="option" tabindex="-1"
+                                                    aria-selected="@(recipient.EmployeeId == recipientEmployeeId ? "true" : "false")"
                                                     @onmousedown:preventDefault="true"
                                                     @onclick="() => SelectRecipient(recipient)">
                                                 <strong>@recipient.EmployeeName (@EmployeeCodeFormat.Display(recipient.EmployeeId))</strong>
@@ -80,7 +90,8 @@
                                 </div>
                             }
                         </div>
-                    </label>
+                        </DropdownFocusBoundary>
+                    </div>
 
                     @if (SelectedRecipient is not null)
                     {
@@ -104,15 +115,16 @@
                         </div>
                     }
 
-                    <label class="full-width"><span class="field-label">ประเภทการลา<span class="required">*</span></span>
-                        <SearchableSelect><select @bind="leaveTypeId">
+                    <div class="full-width dropdown-field">
+                        <label class="field-label" for="leave-team-type">ประเภทการลา<span class="required">*</span></label>
+                        <SearchableSelect InputId="leave-team-type"><select tabindex="-1" @bind="leaveTypeId">
                             <option value="0">-- เลือกประเภทการลา --</option>
                             @foreach (var leaveType in leaveTypes)
                             {
                                 <option value="@leaveType.Id">@leaveType.NameTh</option>
                             }
                         </select></SearchableSelect>
-                    </label>
+                    </div>
                     <label class="full-width"><span class="field-label">วันที่ขอลา<span class="required">*</span></span>
                         <input value="@leaveDate.ToString("dd/MM/yyyy")" disabled />
                         <small>กำหนดเป็นวันที่บันทึกรายการและไม่สามารถแก้ไขได้</small>
@@ -149,7 +161,7 @@
         </div>
         <div class="content-card-body">
             <div class="table-responsive">
-                <table class="notification-table">
+                <table class="notification-table mobile-card-table">
                     <thead>
                         <tr>
                             <th>เลขที่รายการ</th>
@@ -207,7 +219,9 @@
     private string successMessage = string.Empty;
     private string recipientEmployeeId = string.Empty;
     private string recipientSearchText = string.Empty;
+    private string recipientFilterText = string.Empty;
     private bool isRecipientDropdownOpen;
+    private int activeRecipientIndex = -1;
     private long leaveTypeId;
     private DateOnly leaveDate = DateOnly.FromDateTime(DateTime.Today);
     private string note = string.Empty;
@@ -221,7 +235,7 @@
     {
         get
         {
-            var term = recipientSearchText.Trim();
+            var term = recipientFilterText.Trim();
             return recipients.Where(recipient =>
                     term.Length == 0 ||
                     recipient.EmployeeName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
@@ -266,30 +280,64 @@
         successMessage = string.Empty;
     }
 
-    private void OpenRecipientDropdown() => isRecipientDropdownOpen = true;
-
-    private void ToggleRecipientDropdown() => isRecipientDropdownOpen = !isRecipientDropdownOpen;
-
-    private async Task CloseRecipientDropdown()
+    private void OpenRecipientDropdown()
     {
-        await Task.Delay(150);
+        if (isRecipientDropdownOpen) return;
+        recipientFilterText = string.Empty;
+        isRecipientDropdownOpen = true;
+    }
+
+    private void ToggleRecipientDropdown()
+    {
+        if (isRecipientDropdownOpen) CloseRecipientDropdown();
+        else OpenRecipientDropdown();
+    }
+
+    private void CloseRecipientDropdown()
+    {
+        if (!isRecipientDropdownOpen) return;
         isRecipientDropdownOpen = false;
+        activeRecipientIndex = -1;
+        recipientFilterText = string.Empty;
+        recipientSearchText = SelectedRecipient is { } recipient ? RecipientDisplayText(recipient) : string.Empty;
     }
 
     private void SearchRecipient(ChangeEventArgs args)
     {
         recipientSearchText = args.Value?.ToString() ?? string.Empty;
-        recipientEmployeeId = string.Empty;
+        recipientFilterText = recipientSearchText;
         isRecipientDropdownOpen = true;
-        RecipientChanged();
+        activeRecipientIndex = FilteredRecipients.Any() ? 0 : -1;
     }
 
     private void SelectRecipient(ManagerNotificationRecipientDto recipient)
     {
         recipientEmployeeId = recipient.EmployeeId;
-        recipientSearchText = $"{recipient.EmployeeName} ({EmployeeCodeFormat.Display(recipient.EmployeeId)}) — {recipient.Department}";
-        isRecipientDropdownOpen = false;
+        CloseRecipientDropdown();
         RecipientChanged();
+    }
+
+    private static string RecipientDisplayText(ManagerNotificationRecipientDto recipient) =>
+        $"{recipient.EmployeeName} ({EmployeeCodeFormat.Display(recipient.EmployeeId)}) — {recipient.Department}";
+
+    private void HandleRecipientKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key is "Escape" or "Tab")
+        {
+            CloseRecipientDropdown();
+            return;
+        }
+        if (args.Key is "ArrowDown" or "ArrowUp") OpenRecipientDropdown();
+        if (!isRecipientDropdownOpen) return;
+
+        var options = FilteredRecipients.ToList();
+        if (options.Count == 0) return;
+        if (args.Key == "ArrowDown")
+            activeRecipientIndex = (activeRecipientIndex + 1) % options.Count;
+        else if (args.Key == "ArrowUp")
+            activeRecipientIndex = activeRecipientIndex <= 0 ? options.Count - 1 : activeRecipientIndex - 1;
+        else if (args.Key == "Enter" && activeRecipientIndex >= 0 && activeRecipientIndex < options.Count)
+            SelectRecipient(options[activeRecipientIndex]);
     }
 
     private async Task SendNotification()
@@ -341,7 +389,9 @@
     {
         recipientEmployeeId = string.Empty;
         recipientSearchText = string.Empty;
+        recipientFilterText = string.Empty;
         isRecipientDropdownOpen = false;
+        activeRecipientIndex = -1;
         leaveTypeId = 0;
         leaveDate = DateOnly.FromDateTime(DateTime.Today);
         note = string.Empty;

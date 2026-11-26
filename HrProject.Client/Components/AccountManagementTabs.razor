@@ -1,0 +1,58 @@
+@implements IDisposable
+@inject PageAvailabilityState PageAvailability
+
+@if (PageAvailability.IsLoaded &&
+    (PageAvailability.HasAccess("LOCAL_ACCOUNTS") || PageAvailability.HasAccess("API_CLIENTS")))
+{
+    <nav class="account-management-tabs" aria-label="ประเภทบัญชี">
+        @if (PageAvailability.HasAccess("LOCAL_ACCOUNTS"))
+        {
+            <NavLink href="local-accounts" Match="NavLinkMatch.All" class="account-management-tab">
+                บัญชี Local พนักงาน
+            </NavLink>
+        }
+        else
+        {
+            <span class="account-management-tab unavailable" aria-disabled="true">บัญชี Local พนักงาน</span>
+        }
+        @if (PageAvailability.HasAccess("API_CLIENTS"))
+        {
+            <NavLink href="system/api-clients" Match="NavLinkMatch.All" class="account-management-tab">
+                บัญชีสำหรับ API
+            </NavLink>
+        }
+        else
+        {
+            <span class="account-management-tab unavailable" aria-disabled="true">บัญชีสำหรับ API 🔒</span>
+        }
+    </nav>
+    @if (!PageAvailability.HasAccess("API_CLIENTS"))
+    {
+        <p class="account-management-hint">
+            @if (PageAvailability.Pages.Any(page => string.Equals(page.PageKey, "API_CLIENTS", StringComparison.OrdinalIgnoreCase)))
+            {
+                <span>บัญชีสำหรับ API ยังไม่เปิดสิทธิ์ให้คุณ ต้องอนุญาตหน้า API Client และสิทธิ์เพิ่มเติมที่เกี่ยวข้องใน “จัดการสิทธิ์การเข้าถึง”</span>
+            }
+            else
+            {
+                <span>ยังไม่พบหน้า API Client ในฐานข้อมูล กรุณารัน migration 111_create_api_clients.sql ก่อนกำหนดสิทธิ์</span>
+            }
+            @if (PageAvailability.HasAccess("PERMISSIONS"))
+            {
+                <a href="permissions">ไปจัดการสิทธิ์</a>
+            }
+        </p>
+    }
+}
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        PageAvailability.Changed += HandleAvailabilityChanged;
+        await PageAvailability.EnsureLoadedAsync();
+    }
+
+    private void HandleAvailabilityChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => PageAvailability.Changed -= HandleAvailabilityChanged;
+}

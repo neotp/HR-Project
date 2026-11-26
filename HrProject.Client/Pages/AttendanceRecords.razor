@@ -12,62 +12,97 @@
     </div></div></header>
 
     <section class="issue-summary" aria-label="สรุปการมาทำงานของฉัน">
-        <article class="issue-summary-card late-summary"><span class="summary-icon">◷</span><div><span>มาสายทั้งหมด</span><strong>@LateCount</strong><small>วัน</small></div></article>
-        <article class="issue-summary-card absent-summary"><span class="summary-icon">!</span><div><span>ขาดงานทั้งหมด</span><strong>@AbsentCount</strong><small>วัน</small></div></article>
+        <article class="issue-summary-card late-summary"><span class="summary-icon">◷</span><div><span>มาสายทั้งหมด</span><strong>@LateCount.ToString("N0")</strong><small>วัน</small></div></article>
+        <article class="issue-summary-card absent-summary"><span class="summary-icon">!</span><div><span>ขาดงานทั้งหมด</span><strong>@AbsentCount.ToString("N0")</strong><small>วัน</small></div></article>
     </section>
 
-    <section class="content-card criteria-card">
-        <div class="content-card-header">ค้นหาประวัติการมาทำงาน</div>
-        <div class="content-card-body issue-criteria-grid">
-            <div class="criteria-multiselect-field">
-                <span>สถานะ</span>
-                <details class="status-multiselect">
-                    <summary><span>@StatusFilterSummary</span><span class="status-multiselect-chevron" aria-hidden="true">⌄</span></summary>
-                    <div class="status-multiselect-menu">
-                        <button class="status-filter-clear" type="button" @onclick="ClearStatusSelection">แสดงทั้งหมด</button>
-                        @foreach (var option in StatusFilterOptions)
-                        {
-                            <label class="status-multiselect-option">
-                                <input type="checkbox" checked="@selectedStatuses.Contains(option.Code)" @onchange="args => SetStatusFilter(option.Code, args.Value is true)" />
-                                <span class="issue-status @option.CssClass">@option.Label</span>
-                            </label>
-                        }
+    <section class="content-card criteria-card search-filter-card">
+        <div class="content-card-body">
+            <SearchFilterBar HasActiveFilters="@(selectedStatuses.Count > 0 || startDate.HasValue || endDate.HasValue)">
+                <Primary>
+                    <strong>ค้นหาประวัติการมาทำงาน</strong>
+                </Primary>
+                <Filters>
+                    <div class="issue-criteria-grid">
+                        <div class="criteria-multiselect-field">
+                            <span>สถานะ</span>
+                            <details class="status-multiselect">
+                                <summary><span>@StatusFilterSummary</span><span class="status-multiselect-chevron" aria-hidden="true">⌄</span></summary>
+                                <div class="status-multiselect-menu">
+                                    <button class="status-filter-clear" type="button" @onclick="ClearStatusSelection">แสดงทั้งหมด</button>
+                                    @foreach (var option in StatusFilterOptions)
+                                    {
+                                        <label class="status-multiselect-option">
+                                            <input type="checkbox" checked="@selectedStatuses.Contains(option.Code)" @onchange="args => SetStatusFilter(option.Code, args.Value is true)" />
+                                            <span class="issue-status @option.CssClass">@option.Label</span>
+                                        </label>
+                                    }
+                                </div>
+                            </details>
+                        </div>
+                        <label>วันที่เริ่มต้น<DateOnlyPicker @bind-Value="startDate" @bind-Value:after="ApplyFilter" AriaLabel="วันที่เริ่มต้น" /></label>
+                        <label>วันที่สิ้นสุด<DateOnlyPicker @bind-Value="endDate" @bind-Value:after="ApplyFilter" AriaLabel="วันที่สิ้นสุด" /></label>
+                        <button class="clear-filter-button" type="button" @onclick="ClearFilter">ล้างข้อมูล</button>
                     </div>
-                </details>
-            </div>
-            <label>วันที่เริ่มต้น<DateOnlyPicker @bind-Value="startDate" @bind-Value:after="ApplyFilter" AriaLabel="วันที่เริ่มต้น" /></label>
-            <label>วันที่สิ้นสุด<DateOnlyPicker @bind-Value="endDate" @bind-Value:after="ApplyFilter" AriaLabel="วันที่สิ้นสุด" /></label>
-            <button class="clear-filter-button" type="button" @onclick="ClearFilter">ล้างข้อมูล</button>
+                </Filters>
+            </SearchFilterBar>
         </div>
     </section>
 
     <section class="content-card records-card">
-        <div class="content-card-header records-card-header"><span>รายการการมาทำงานของฉัน</span><span class="record-count">@filteredRecords.Count รายการ</span></div>
-        <div class="records-table-scroll"><table class="records-table">
-            <thead><tr><th>วันที่</th><th>สถานะ</th><th>เวลาเข้า</th><th>เวลาออก</th><th>มาสาย</th><th>หมายเหตุ</th><th>ดำเนินการ</th></tr></thead>
+        <div class="content-card-header records-card-header"><span>รายการการมาทำงานของฉัน</span><span class="record-count">@filteredRecords.Count.ToString("N0") รายการ</span></div>
+        <div class="records-table-scroll"><table class="records-table mobile-card-table">
+            <thead>
+                <tr>
+                    <th>วันที่</th><th class="record-field-status">สถานะ</th><th>เวลาเข้า</th><th>เวลาออก</th><th>มาสาย</th>
+                    <th>ขาดงาน</th><th class="record-field-events">Event</th><th>หมายเหตุ</th><th>ดำเนินการ</th>
+                </tr>
+            </thead>
             <tbody>
-            @if (isLoading) { <tr><td colspan="7"><div class="records-loading"><span></span>กำลังโหลดข้อมูลการมาทำงาน...</div></td></tr> }
-            else if (!string.IsNullOrWhiteSpace(loadError)) { <tr><td colspan="7"><div class="records-load-error">@loadError</div></td></tr> }
-            else if (PagedRecords.Count == 0) { <tr><td colspan="7"><div class="records-empty-state"><span class="empty-icon">✓</span><strong>ไม่พบรายการการมาทำงาน</strong><span>ลองเปลี่ยนสถานะหรือช่วงวันที่ที่ใช้ค้นหา</span></div></td></tr> }
+            @if (isLoading) { <tr><td colspan="9"><div class="records-loading"><span></span>กำลังโหลดข้อมูลการมาทำงาน...</div></td></tr> }
+            else if (!string.IsNullOrWhiteSpace(loadError)) { <tr><td colspan="9"><div class="records-load-error">@loadError</div></td></tr> }
+            else if (PagedRecords.Count == 0) { <tr><td colspan="9"><div class="records-empty-state"><span class="empty-icon">✓</span><strong>ไม่พบรายการการมาทำงาน</strong><span>ลองเปลี่ยนสถานะหรือช่วงวันที่ที่ใช้ค้นหา</span></div></td></tr> }
             else
             {
                 @foreach (var record in PagedRecords)
                 {
-                    <tr class="@(expandedCommentDailyId == record.Id ? "comment-row-open" : null)">
-                        <td>
+                    var hasResponse = HasResponseHistory(record.Id);
+                    var needsReview = record.RequiresReview || responseHistory.Any(item =>
+                        item.Response.AttendanceDailyId == record.Id && item.Response.Status == "SUBMITTED");
+                    <tr class="attendance-record-row @(expandedCommentDailyId == record.Id ? "comment-row-open" : null)">
+                        <td class="record-field-date">
                             <CommentToggleButton CommentCount="@record.CommentCount"
                                                  IsExpanded="@(expandedCommentDailyId == record.Id)"
                                                  AriaLabel="@($"ความคิดเห็นวันที่ {record.WorkDate:dd/MM/yyyy}")"
                                                  OnToggle="() => ToggleComments(record.Id)" />
                             @record.WorkDate.ToString("dd/MM/yyyy")
                         </td>
-                        <td><div class="attendance-result-tags"><span class="issue-status @StatusClass(record)">@StatusText(record)</span>@if (record.IsWorkDayInProgress && record.FinalStatus != "IN_PROGRESS") { <span class="issue-status status-inprogress">อยู่ระหว่างวันทำงาน</span> }@if (record.RequiresReview) { <span class="issue-status status-reviewrequired">รอตรวจสอบ</span> }</div></td>
-                        <td>@DisplayTime(record.FirstScanAt)@if (record.FirstScanSource == "WIFI") { <small class="ms-1">Wi-Fi</small> }</td><td>@DisplayTime(record.LastScanAt)</td>
-                        <td>@(record.LateMinutes > 0 ? $"{record.LateMinutes} นาที" : "-")</td>
-                        <td>@(record.OverrideReason ?? record.ReviewReason ?? "-")</td>
-                        <td>
+                        <td class="record-field-status">
+                            <div class="attendance-result-tags">
+                                <span class="issue-status @StatusClass(record)">@StatusLabel(record)</span>
+                                @if (record.IsWorkDayInProgress && record.FinalStatus != "IN_PROGRESS") { <span class="issue-status status-inprogress">อยู่ระหว่างวันทำงาน</span> }
+                            </div>
+                        </td>
+                        <td class="record-field-in">@DisplayTime(record.FirstScanAt)@if (record.FirstScanSource == "WIFI") { <small class="ms-1">Wi-Fi</small> }</td><td class="record-field-out">@DisplayTime(record.LastScanAt)</td>
+                        <td class="record-field-late">@(record.LateMinutes > 0 ? $"{record.LateMinutes:N0} นาที" : "-")</td>
+                        <td class="record-field-missing">@(record.MissingMinutes > 0 ? $"{record.MissingMinutes:N0} นาที" : "–")</td>
+                        <td class="record-field-events">
+                            @if (record.CalendarItems.Count > 0)
+                            {
+                                <AttendanceCalendarItemTags @key="record.Id" Items="@record.CalendarItems" WorkDate="@record.WorkDate" Compact="true" />
+                            }
+                            else { <span>–</span> }
+                        </td>
+                        <td class="record-field-note">
+                            <div class="attendance-result-tags">
+                                @if (hasResponse) { <span class="issue-status status-response">มีข้อโต้แย้ง</span> }
+                                @if (needsReview) { <span class="issue-status status-reviewrequired">รอตรวจสอบ</span> }
+                                @if (!hasResponse && !needsReview) { <span>–</span> }
+                            </div>
+                        </td>
+                        <td class="record-field-actions">
                             <div class="record-actions">
-                                @if (HasResponseHistory(record.Id))
+                                @if (hasResponse)
                                 {
                                     <button class="history-button" type="button" @onclick="() => OpenHistory(record.Id)">ดูประวัติข้อโต้แย้ง</button>
                                 }
@@ -75,7 +110,7 @@
                                 {
                                     <button class="response-button" type="button" @onclick="() => OpenResponse(record)">ข้อโต้แย้ง</button>
                                 }
-                                else if (!HasResponseHistory(record.Id))
+                                else if (!hasResponse)
                                 {
                                     <span class="response-unavailable">@ResponseUnavailableText(record)</span>
                                 }
@@ -85,7 +120,7 @@
                     @if (expandedCommentDailyId == record.Id)
                     {
                         <tr class="comment-detail-row">
-                            <td colspan="7">
+                            <td colspan="9">
                                 <LeaveCommentThread EntityId="@record.Id" ApiPath="@($"api/attendance/{record.Id}/comments")" DocumentLabel="@($"รายการการมาทำงาน {record.WorkDate:dd/MM/yyyy}")" CurrentEmployeeId="@currentEmployeeId" CommentCountChanged="count => UpdateCommentCount(record.Id,count)" />
                             </td>
                         </tr>
@@ -126,7 +161,10 @@
                         }
                     </div></div>
                     <label class="response-field"><span class="field-label">ข้อโต้แย้ง <span class="required">*</span></span><textarea maxlength="4000" rows="5" @bind="responseText" placeholder="กรอกรายละเอียดหรือเหตุผลที่ต้องการโต้แย้ง"></textarea></label>
-                    <div class="response-field"><span>เอกสารแนบ</span><div class="attachment-picker"><InputFile class="attachment-input" @key="attachmentInputVersion" OnChange="SelectResponseAttachments" multiple accept=".pdf,.jpg,.jpeg,.png" /></div>
+                    <div class="response-field">
+                        <label for="attendance-attachments">เอกสารแนบ</label>
+                        <InputFile id="attendance-attachments" class="file-picker-input" @key="attachmentInputVersion"
+                                   OnChange="SelectResponseAttachments" multiple accept=".pdf,.jpg,.jpeg,.png" />
                         <small class="attachment-help">แนบได้หลายไฟล์ สูงสุด 10 ไฟล์ และแต่ละไฟล์ต้องไม่เกิน 10 MB (PDF, JPG หรือ PNG)</small>
                         @if (responseAttachments.Count > 0) { <div class="selected-attachments">@foreach (var attachment in responseAttachments) { <span title="@attachment.FileName">@attachment.FileName <button type="button" aria-label="ลบไฟล์" @onclick="() => RemoveAttachment(attachment)">×</button></span> }</div> }
                     </div>
@@ -144,7 +182,7 @@
 {
     <div class="response-overlay" role="dialog" aria-modal="true" aria-labelledby="history-title" @onclick="CloseHistory">
         <section class="response-modal history-modal" @onclick:stopPropagation="true">
-            <header class="response-modal-header"><div><h2 id="history-title">ประวัติข้อโต้แย้ง</h2><p>วันที่ทำงาน @SelectedHistoryItems[0].WorkDate.ToString("dd/MM/yyyy") · @SelectedHistoryItems.Count คำขอ</p></div><button type="button" aria-label="ปิด" @onclick="CloseHistory">×</button></header>
+            <header class="response-modal-header"><div><h2 id="history-title">ประวัติข้อโต้แย้ง</h2><p>วันที่ทำงาน @SelectedHistoryItems[0].WorkDate.ToString("dd/MM/yyyy") · @SelectedHistoryItems.Count.ToString("N0") คำขอ</p></div><button type="button" aria-label="ปิด" @onclick="CloseHistory">×</button></header>
             <div class="response-modal-body">
                 <section class="response-record-summary history-summary">
                     <div><span>เวลาเข้า</span><strong>@DisplayTime(SelectedHistoryItems[0].FirstScanAt)</strong></div>
@@ -261,7 +299,7 @@
                 : DateOnly.FromDateTime(DateTime.Today);
             var start = new DateOnly(targetDate.Year, 1, 1);
             var end = new DateOnly(targetDate.Year, 12, 31);
-            var recordsTask = Http.GetFromJsonAsync<List<AttendanceDailyDto>>($"api/attendance?employeeId={Uri.EscapeDataString(currentUser.EmployeeId)}&startDate={start:yyyy-MM-dd}&endDate={end:yyyy-MM-dd}");
+            var recordsTask = Http.GetFromJsonAsync<List<AttendanceDailyDto>>($"api/attendance?employeeId={Uri.EscapeDataString(currentUser.EmployeeId)}&startDate={start:yyyy-MM-dd}&endDate={end:yyyy-MM-dd}&includeCalendarItems=true");
             var historyTask = Http.GetFromJsonAsync<List<AttendanceResponseHistoryItemDto>>("api/attendance/responses/history");
             await Task.WhenAll(recordsTask, historyTask);
             records = recordsTask.Result ?? [];
@@ -381,17 +419,18 @@
     private static string StatusText(AttendanceDailyDto item)
     {
         var parts = new List<string>();
-        if (item.LateMinutes > 0) parts.Add($"มาสาย {item.LateMinutes} นาที");
-        if (item.MissingMinutes > 0) parts.Add($"ขาดงาน {item.MissingMinutes} นาที");
+        if (item.LateMinutes > 0) parts.Add($"มาสาย {item.LateMinutes:N0} นาที");
+        if (item.MissingMinutes > 0) parts.Add($"ขาดงาน {item.MissingMinutes:N0} นาที");
         if (parts.Count > 0) return string.Join(", ", parts);
-        return item.FinalStatus switch
-        {
-            "IN_PROGRESS" => "อยู่ในช่วงเวลาทำงาน",
-            "ABSENT" => "ขาดงาน",
-            "LATE" => "มาสาย",
-            _ => "มาปกติ"
-        };
+        return StatusLabel(item);
     }
+    private static string StatusLabel(AttendanceDailyDto item) => StatusClass(item) switch
+    {
+        "status-inprogress" => "อยู่ในช่วงเวลาทำงาน",
+        "status-absent" => "ขาดงาน",
+        "status-late" => "มาสาย",
+        _ => "มาปกติ"
+    };
     private static string StatusClass(AttendanceDailyDto item) => item.MissingMinutes > 0 || item.FinalStatus == "ABSENT"
         ? "status-absent"
         : item.LateMinutes > 0 || item.FinalStatus == "LATE"
@@ -422,8 +461,8 @@
     private static string HistoryAttendanceStatusText(AttendanceResponseHistoryItemDto item)
     {
         var parts = new List<string>();
-        if (item.CurrentLateMinutes > 0) parts.Add($"มาสาย {item.CurrentLateMinutes} นาที");
-        if (item.CurrentMissingMinutes > 0) parts.Add($"ขาดงาน {item.CurrentMissingMinutes} นาที");
+        if (item.CurrentLateMinutes > 0) parts.Add($"มาสาย {item.CurrentLateMinutes:N0} นาที");
+        if (item.CurrentMissingMinutes > 0) parts.Add($"ขาดงาน {item.CurrentMissingMinutes:N0} นาที");
         if (parts.Count > 0) return string.Join(", ", parts);
         return item.CurrentAttendanceStatus == "PRESENT" ? "มาปกติ" : item.CurrentAttendanceStatus;
     }

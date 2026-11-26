@@ -10,6 +10,7 @@
     padding: 0; color: #fff; background: #ff6b35; border: 0; border-radius: 50%; box-shadow: 0 2px 10px rgba(255,107,53,.35);
 }
 .navbar-toggler-icon { display: none; }
+.mobile-toggler { display: none; }
 .navbar-toggler::after { content: '‹'; font-size: 1.7rem; font-weight: 400; line-height: 1; transform: translateY(-1px); }
 .navbar-toggler:hover { background: #e85a2a; }
 
@@ -107,6 +108,8 @@
     .top-row { position: sticky; top: 0; z-index: 1200; min-height: 4.5rem; padding: calc(.75rem + env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) .75rem max(1rem, env(safe-area-inset-left)); }
     .brand-logo { width: 44px; height: 34px; }
     .navbar-brand { font-size: .82rem; }
+    .desktop-toggler { display: none; }
+    .mobile-toggler { display: flex; }
     .navbar-toggler { position: static; z-index: 1220; width: 36px; height: 36px; margin-left: auto; }
     .navbar-toggler::after { content: '☰'; font-size: 1.15rem; transform: none; }
     .nav-backdrop { position: fixed; inset: 0; z-index: 1180; display: block; padding: 0; background: rgba(15,23,42,.55); border: 0; }

@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using HrProject.Api.Services;
 using HrProject.Shared.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -8,7 +9,7 @@ namespace HrProject.Api.Controllers;
 
 [ApiController]
 [Route("api/auth")]
-[Authorize(Policy = "HrApiScope")]
+[Authorize(Policy = MicrosoftEmployeeAccess.IdentityPolicy)]
 public sealed class AuthenticationController(NpgsqlDataSource dataSource) : ControllerBase
 {
     [HttpGet("me")]
@@ -44,10 +45,7 @@ public sealed class AuthenticationController(NpgsqlDataSource dataSource) : Cont
 
         var tenantId = Claim("tid");
         var objectId = Claim("oid");
-        var email = Claim("preferred_username")
-            ?? Claim("upn")
-            ?? Claim("email")
-            ?? User.FindFirstValue(ClaimTypes.Email);
+        var email = MicrosoftEmployeeAccess.GetLoginEmail(User);
         var displayName = Claim("name")
             ?? User.Identity?.Name
             ?? email;
@@ -62,9 +60,9 @@ public sealed class AuthenticationController(NpgsqlDataSource dataSource) : Cont
         }
 
         var normalizedEmail = email.Trim().ToUpperInvariant();
-        var employee = await EmployeesController.FindByFullName(
+        var employee = await EmployeesController.FindByEmail(
             dataSource,
-            displayName ?? string.Empty,
+            email,
             cancellationToken);
 
         const string sql = """
@@ -97,18 +95,21 @@ public sealed class AuthenticationController(NpgsqlDataSource dataSource) : Cont
         command.Parameters.AddWithValue("principal_name", email.Trim());
         await command.ExecuteNonQueryAsync(cancellationToken);
 
+        if (employee is null)
+            return StatusCode(StatusCodes.Status403Forbidden, MicrosoftEmployeeAccess.UnlinkedMessage);
+
         return Ok(new CurrentMicrosoftUserDto(
             tenantId,
             objectId,
             email.Trim(),
-            displayName ?? employee?.FullName ?? email.Trim(),
-            employee?.EmployeeCode ?? string.Empty,
-            employee?.FullName ?? displayName ?? email.Trim(),
-            employee?.Department ?? string.Empty,
-            employee?.Position ?? string.Empty,
-            employee?.SupervisorName ?? string.Empty,
-            employee?.LeaveApproverName ?? string.Empty,
-            employee is not null));
+            displayName ?? employee.FullName,
+            employee.EmployeeCode,
+            employee.FullName,
+            employee.Department,
+            employee.Position,
+            employee.SupervisorName,
+            employee.LeaveApproverName,
+            true));
     }
 
     private string? Claim(string type) => User.FindFirstValue(type);

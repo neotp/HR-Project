@@ -7,4 +7,5 @@ public sealed record NavigationPendingCountsDto(
     int AttendanceReviews,
     int EmployeeEditRequests,
     int PreEmployees,
-    int LocalPasswordResetRequests);
+    int LocalPasswordResetRequests,
+    int? LeaveVerify = null);

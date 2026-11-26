@@ -12,6 +12,7 @@ public sealed class HikvisionAttendanceWorker(
     NpgsqlDataSource dataSource,
     AttendanceProcessor processor,
     WifiAttendanceImporter wifiImporter,
+    HistoricalAttendanceSources historicalSources,
     ILogger<HikvisionAttendanceWorker> logger) : BackgroundService
 {
     private const string SourceSystem = "HIKVISION";
@@ -21,6 +22,8 @@ public sealed class HikvisionAttendanceWorker(
     {
         if (!settings.Enabled) return;
         var interval = TimeSpan.FromSeconds(Math.Clamp(settings.PollIntervalSeconds, 15, 3600));
+        DateTime? lastReconciliationAt = null;
+        DateOnly? lastCleanupDate = null;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -36,8 +39,29 @@ public sealed class HikvisionAttendanceWorker(
                     await SaveSyncError(exception.Message, stoppingToken);
                     affected = [];
                 }
+                if (lastReconciliationAt is null ||
+                    DateTime.UtcNow - lastReconciliationAt >=
+                    TimeSpan.FromMinutes(Math.Clamp(settings.ReconciliationIntervalMinutes, 5, 1440)))
+                {
+                    try
+                    {
+                        affected.UnionWith(await ReconcileRecentScansAsync(stoppingToken));
+                        lastReconciliationAt = DateTime.UtcNow;
+                    }
+                    catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+                    {
+                        logger.LogError(exception, "Hikvision attendance reconciliation failed");
+                        await SaveSyncError(exception.Message, stoppingToken);
+                    }
+                }
                 affected.UnionWith(await wifiImporter.ImportAsync(stoppingToken));
                 await processor.RecalculateAsync(affected, stoppingToken);
+                var today = DateOnly.FromDateTime(LocalNow());
+                if (lastCleanupDate != today && settings.RawScanCutoff(today) is { } cutoff)
+                {
+                    await historicalSources.PruneAsync(cutoff, stoppingToken);
+                    lastCleanupDate = today;
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -59,30 +83,61 @@ public sealed class HikvisionAttendanceWorker(
         await using var source = new SqlConnection(sourceConnectionString);
         await source.OpenAsync(token);
 
-        var sourceTable = await ResolveSourceTable(source, token);
+        var sourceTable = await ResolveSourceTable(source, settings, token);
         var lastCapturedAt = await LoadLastCapturedAt(token);
         var cursor = lastCapturedAt?.AddMinutes(-5)
             ?? LocalNow().Date.AddDays(-Math.Clamp(settings.InitialLookbackDays, 1, 3650));
-        var latest = lastCapturedAt;
+        var retentionStart = settings.RawScanCutoff(DateOnly.FromDateTime(LocalNow()))?.ToDateTime(TimeOnly.MinValue);
+        var includeStart = retentionStart is not null && retentionStart.Value > cursor;
+        if (includeStart) cursor = retentionStart.GetValueOrDefault();
         var affected = new HashSet<AttendanceKey>();
-        var batchSize = Math.Clamp(settings.BatchSize, 100, 20000);
-
-        while (true)
-        {
-            var scans = await ReadSourceBatch(source, sourceTable, cursor, batchSize, token);
-            if (scans.Count == 0) break;
-            await SaveRawScans(scans, affected, token);
-            var batchLatest = scans.Max(x => x.CapturedAt);
-            latest = !latest.HasValue || batchLatest > latest ? batchLatest : latest;
-            if (scans.Count < batchSize) break;
-            cursor = batchLatest;
-        }
-
+        var (_, newest) = await ImportSourceRangeAsync(source, sourceTable, cursor, null,
+            includeStart, affected, token);
+        var latest = newest is not null && (lastCapturedAt is null || newest > lastCapturedAt)
+            ? newest : lastCapturedAt;
         await SaveSyncSuccess(sourceTable, latest, token);
         return affected;
     }
 
-    private async Task<SourceTable> ResolveSourceTable(SqlConnection source, CancellationToken token)
+    private async Task<HashSet<AttendanceKey>> ReconcileRecentScansAsync(CancellationToken token)
+    {
+        var sourceConnectionString = configuration.GetConnectionString("HikvisionDatabase")
+            ?? throw new InvalidOperationException("Connection string 'HikvisionDatabase' is not configured.");
+        await using var source = new SqlConnection(sourceConnectionString);
+        await source.OpenAsync(token);
+        var sourceTable = await ResolveSourceTable(source, settings, token);
+        var lookbackDays = Math.Clamp(settings.ReconciliationLookbackDays, 1, 30);
+        var start = LocalNow().Date.AddDays(1 - lookbackDays);
+        if (settings.RawScanCutoff(DateOnly.FromDateTime(LocalNow())) is { } cutoff &&
+            cutoff.ToDateTime(TimeOnly.MinValue) > start)
+            start = cutoff.ToDateTime(TimeOnly.MinValue);
+        var end = LocalNow().Date.AddDays(1);
+        var affected = new HashSet<AttendanceKey>();
+        var (sourceRows, _) = await ImportSourceRangeAsync(source, sourceTable, start, end,
+            includeStart: true, affected, token);
+        logger.LogInformation(
+            "Reconciled Hikvision scans from {Start} to {End}: source rows={SourceRows}, changed employee-days={AffectedKeys}",
+            start, end, sourceRows, affected.Count);
+        return affected;
+    }
+
+    public async Task ImportDateOnlyAsync(DateOnly workDate, CancellationToken token)
+    {
+        var sourceConnectionString = configuration.GetConnectionString("HikvisionDatabase")
+            ?? throw new InvalidOperationException("Connection string 'HikvisionDatabase' is not configured.");
+        await using var source = new SqlConnection(sourceConnectionString);
+        await source.OpenAsync(token);
+        var sourceTable = await ResolveSourceTable(source, settings, token);
+        var affected = new HashSet<AttendanceKey>();
+        var (sourceRows, _) = await ImportSourceRangeAsync(
+            source, sourceTable, workDate.ToDateTime(TimeOnly.MinValue),
+            workDate.AddDays(1).ToDateTime(TimeOnly.MinValue), true, affected, token);
+        logger.LogInformation("Imported Hikvision source scans for {WorkDate}: source rows={SourceRows}, affected keys={AffectedKeys}",
+            workDate, sourceRows, affected.Count);
+    }
+
+    internal static async Task<SourceTable> ResolveSourceTable(
+        SqlConnection source, AttendanceWorkerOptions settings, CancellationToken token)
     {
         if (!string.IsNullOrWhiteSpace(settings.SourceTable))
             return new SourceTable(settings.SourceSchema ?? "dbo", settings.SourceTable);
@@ -105,34 +160,46 @@ public sealed class HikvisionAttendanceWorker(
         return new SourceTable(reader.GetString(0), reader.GetString(1));
     }
 
-    private static async Task<List<SourceScan>> ReadSourceBatch(
-        SqlConnection source, SourceTable table, DateTime cursor, int batchSize, CancellationToken token)
+    private async Task<(long SourceRows, DateTime? Latest)> ImportSourceRangeAsync(
+        SqlConnection source, SourceTable table, DateTime start, DateTime? end,
+        bool includeStart, HashSet<AttendanceKey> affected, CancellationToken token)
     {
         var qualifiedTable = $"{Quote(table.Schema)}.{Quote(table.Table)}";
+        var startOperator = includeStart ? ">=" : ">";
+        var endPredicate = end is null ? "" : "AND [datetime] < @end";
         var sql = $"""
-            SELECT TOP (@limit)
-                   CONVERT(nvarchar(50), [ID]), CONVERT(datetime2, [datetime]),
+            SELECT CONVERT(nvarchar(50), [ID]), CONVERT(datetime2, [datetime]),
                    CONVERT(nvarchar(50), [Status]), CONVERT(nvarchar(200), [Device]),
                    CONVERT(nvarchar(300), [DeviceNo])
             FROM {qualifiedTable}
-            WHERE [datetime] > @cursor
+            WHERE [datetime] {startOperator} @start {endPredicate}
             ORDER BY [datetime], [ID]
             """;
-        await using var command = new SqlCommand(sql, source) { CommandTimeout = 120 };
-        command.Parameters.AddWithValue("limit", batchSize);
-        command.Parameters.AddWithValue("cursor", cursor);
-        var result = new List<SourceScan>();
+        await using var command = new SqlCommand(sql, source) { CommandTimeout = 600 };
+        command.Parameters.AddWithValue("start", start);
+        if (end is not null) command.Parameters.AddWithValue("end", end.Value);
+        var batch = new List<SourceScan>(Math.Clamp(settings.BatchSize, 100, 20000));
+        var batchSize = Math.Clamp(settings.BatchSize, 100, 20000);
+        long sourceRows = 0;
+        DateTime? latest = null;
         await using var reader = await command.ExecuteReaderAsync(token);
         while (await reader.ReadAsync(token))
         {
             if (reader.IsDBNull(0) || reader.IsDBNull(1)) continue;
-            result.Add(new SourceScan(
+            var scan = new SourceScan(
                 reader.GetString(0).Trim(), reader.GetDateTime(1),
                 reader.IsDBNull(2) ? null : reader.GetString(2),
                 reader.IsDBNull(3) ? null : reader.GetString(3),
-                reader.IsDBNull(4) ? null : reader.GetString(4)));
+                reader.IsDBNull(4) ? null : reader.GetString(4));
+            batch.Add(scan);
+            sourceRows++;
+            latest = scan.CapturedAt;
+            if (batch.Count < batchSize) continue;
+            await SaveRawScans(batch, affected, token);
+            batch.Clear();
         }
-        return result;
+        if (batch.Count > 0) await SaveRawScans(batch, affected, token);
+        return (sourceRows, latest);
     }
 
     private async Task SaveRawScans(
@@ -172,7 +239,6 @@ public sealed class HikvisionAttendanceWorker(
                 if (scan.DeviceNo is null) await importer.WriteNullAsync(token);
                 else await importer.WriteAsync(scan.DeviceNo, NpgsqlDbType.Varchar, token);
                 await importer.WriteAsync(JsonSerializer.Serialize(scan), NpgsqlDbType.Jsonb, token);
-                affected.Add(new AttendanceKey(scan.EmployeeId, DateOnly.FromDateTime(scan.CapturedAt)));
             }
             await importer.CompleteAsync(token);
         }
@@ -185,9 +251,13 @@ public sealed class HikvisionAttendanceWorker(
                    device_name, device_no, source_payload
             FROM attendance_import_stage
             ON CONFLICT DO NOTHING
+            RETURNING source_employee_id, captured_at
             """;
         await using var merge = new NpgsqlCommand(mergeSql, connection, transaction);
-        await merge.ExecuteNonQueryAsync(token);
+        await using (var reader = await merge.ExecuteReaderAsync(token))
+            while (await reader.ReadAsync(token))
+                affected.Add(new AttendanceKey(reader.GetString(0),
+                    DateOnly.FromDateTime(reader.GetDateTime(1))));
         await transaction.CommitAsync(token);
     }
 
@@ -243,8 +313,8 @@ public sealed class HikvisionAttendanceWorker(
         catch { return DateTime.UtcNow.AddHours(7); }
     }
 
-    private static string Quote(string identifier) => $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";
-    private sealed record SourceTable(string Schema, string Table);
+    internal static string Quote(string identifier) => $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]";
+    internal sealed record SourceTable(string Schema, string Table);
     private sealed record SourceScan(string EmployeeId, DateTime CapturedAt, string? Status, string? Device, string? DeviceNo);
 }
 

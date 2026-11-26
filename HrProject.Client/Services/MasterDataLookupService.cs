@@ -13,7 +13,8 @@ public sealed class MasterDataLookupService(IHttpClientFactory httpClientFactory
 
     public async Task<IReadOnlyList<MasterDataItemDto>> GetCategoriesAsync(
         IEnumerable<string> categoryCodes,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool showPageLoading = true)
     {
         var requested = categoryCodes
             .Where(code => !string.IsNullOrWhiteSpace(code))
@@ -27,7 +28,7 @@ public sealed class MasterDataLookupService(IHttpClientFactory httpClientFactory
             var missing = requested.Where(code => !categoryCache.ContainsKey(code)).ToArray();
             if (missing.Length > 0)
             {
-                var client = httpClientFactory.CreateClient("HrApi");
+                using var client = httpClientFactory.CreateClient(showPageLoading ? "HrApi" : "HrApiBackground");
                 var query = Uri.EscapeDataString(string.Join(',', missing));
                 var result = await client.GetFromJsonAsync<List<MasterDataItemDto>>(
                     $"api/system-master-data/items/all?categories={query}", cancellationToken) ?? [];
@@ -62,7 +63,7 @@ public sealed class MasterDataLookupService(IHttpClientFactory httpClientFactory
             if (childCache.TryGetValue(key, out var cached))
                 return cached;
 
-            var client = httpClientFactory.CreateClient("HrApiBackground");
+            using var client = httpClientFactory.CreateClient("HrApiBackground");
             var result = await client.GetFromJsonAsync<List<MasterDataItemDto>>(
                 $"api/system-master-data/items?category={Uri.EscapeDataString(category)}&includeInactive=false&parentItemId={parentItemId}",
                 cancellationToken) ?? [];

@@ -1,12 +1,13 @@
-.master-category-card { margin-bottom: 1.25rem; }
+.master-category-card { position: relative; z-index: 2; overflow: visible; margin-bottom: 1.25rem; }
+.master-category-card .content-card-body { overflow: visible; }
 .master-add-button { padding: .65rem 1rem; color: #fff; background: #ff6b35; border: 0; border-radius: .5rem; font-weight: 700; cursor: pointer; }
 .master-add-button:hover:not(:disabled) { background: #e85a2a; }
-.master-tabs { display: flex; flex-wrap: wrap; gap: .55rem; }
-.master-tabs button { padding: .55rem .85rem; color: #475569; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 999px; cursor: pointer; }
-.master-tabs button.active { color: #fff; background: #1a2848; border-color: #1a2848; }
+.master-category-picker { display: grid; gap: .4rem; width: min(100%, 420px); }
+.master-category-picker label { color: #475569; font-size: .8rem; font-weight: 700; }
 .master-list-header { display: flex; align-items: center; }
 .master-count { margin-left: auto; color: #64748b; font-size: .8rem; font-weight: 500; }
-.master-search { display: grid; grid-template-columns: minmax(240px,2fr) minmax(180px,1fr); gap: 1rem; margin-bottom: 1rem; }
+.master-search-disclosure { position:relative; z-index:2; margin-bottom:1rem; }
+.master-search { display:grid; grid-template-columns:minmax(0,24rem); gap:1rem; }
 .master-list-card { overflow:visible; }
 .master-search label { display: grid; gap: .4rem; color: #475569; font-size: .8rem; font-weight: 700; }
 .master-search .active-filter { display:grid; gap:.4rem; color:#475569; font-size:.8rem; font-weight:700; }
@@ -55,4 +56,4 @@
 .schedule-day-row input:disabled,.schedule-day-row select:disabled { color: #94a3b8; background: #f1f5f9; }
 .schedule-rule-note { margin-top: .8rem; }
 @media (max-width: 720px) { .work-schedule-heading { align-items: stretch; flex-direction: column; }.schedule-day-row { grid-template-columns: repeat(2,minmax(0,1fr)); }.schedule-day-row .schedule-day-toggle { grid-column: 1/-1; } }
-@media (max-width: 700px) { .master-search, .master-form-grid { grid-template-columns: 1fr; }.master-form-grid .master-active-check { grid-column: auto; }.master-add-button { width: 100%; }.master-tabs { flex-wrap: nowrap; overflow-x: auto; padding-bottom: .35rem; }.master-tabs button { flex: 0 0 auto; } }
+@media (max-width: 700px) { .master-search, .master-form-grid { grid-template-columns: 1fr; }.master-form-grid .master-active-check { grid-column: auto; }.master-add-button { width: 100%; } }

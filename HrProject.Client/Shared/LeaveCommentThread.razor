@@ -2,6 +2,7 @@
 @using HrProject.Shared.Models
 @implements IAsyncDisposable
 @inject HttpClient Http
+@inject IHttpClientFactory HttpClientFactory
 @inject IJSRuntime JS
 @inject HrProject.Client.Services.LoadingState LoadingState
 
@@ -72,12 +73,9 @@
                           placeholder="พิมพ์ความคิดเห็นหรือข้อความตอบกลับ..."></textarea>
 
                 <div class="comment-attachment-tools">
-                    <label class="comment-file-button">
-                        <span class="comment-file-icon" aria-hidden="true">＋</span>
-                        <span>เลือกไฟล์รูป</span>
-                        <InputFile class="comment-file-input" @key="attachmentInputVersion" OnChange="SelectImages" multiple
-                                   accept="image/png,image/jpeg,image/webp" />
-                    </label>
+                    <InputFile class="file-picker-input compact-file-picker" aria-label="แนบรูปในความคิดเห็น"
+                               @key="attachmentInputVersion" OnChange="SelectImages" multiple
+                               accept="image/png,image/jpeg,image/webp" />
                     <small><strong>หรือวางภาพด้วย Ctrl+V</strong><span>สูงสุด 5 รูป</span><span>รูปละไม่เกิน 3 MB</span></small>
                 </div>
                 @if (commentAttachments.Count > 0)
@@ -222,17 +220,19 @@
 
 @code {
     [Parameter] public LeaveDocumentDto? Document { get; set; }
+    [Parameter] public long? LeaveDocumentId { get; set; }
     [Parameter] public long EntityId { get; set; }
     [Parameter] public string ApiPath { get; set; } = string.Empty;
     [Parameter] public string DocumentLabel { get; set; } = string.Empty;
     [Parameter] public bool CanComment { get; set; } = true;
     [Parameter] public string CurrentEmployeeId { get; set; } = string.Empty;
+    [Parameter] public bool InlineLoading { get; set; }
     [Parameter] public EventCallback<int> CommentCountChanged { get; set; }
 
-    private bool IsLeaveMode => Document is not null;
-    private long EffectiveId => Document?.Id ?? EntityId;
-    private string EffectiveApiPath => IsLeaveMode ? $"api/leave-documents/{Document!.Id}/comments" : ApiPath;
-    private string EffectiveLabel => IsLeaveMode ? Document!.DocumentNo : DocumentLabel;
+    private bool IsLeaveMode => Document is not null || LeaveDocumentId.HasValue;
+    private long EffectiveId => Document?.Id ?? LeaveDocumentId ?? EntityId;
+    private string EffectiveApiPath => IsLeaveMode ? $"api/leave-documents/{EffectiveId}/comments" : ApiPath;
+    private string EffectiveLabel => Document?.DocumentNo ?? DocumentLabel;
 
     private List<LeaveDocumentCommentDto> comments=[];
     private List<LeaveCommentRecipientDto> mandatoryRecipients=[];
@@ -332,23 +332,25 @@
 
     private async Task Load()
     {
-        using var loading=LoadingState.BeginRequest();
+        using var loading=InlineLoading ? null : LoadingState.BeginRequest();
+        using var backgroundHttp=InlineLoading ? HttpClientFactory.CreateClient("HrApiBackground") : null;
+        var http=backgroundHttp??Http;
         isLoading=true;loadError=null;
         try
         {
             if(IsLeaveMode)
             {
-                var context=await Http.GetFromJsonAsync<LeaveCommentContextDto>(EffectiveApiPath);
+                var context=await http.GetFromJsonAsync<LeaveCommentContextDto>(EffectiveApiPath);
                 comments=context?.Comments.ToList()??[];
                 mandatoryRecipients=context?.DefaultRecipients.Where(value=>value.IsDefault).ToList()??[];
                 persistentRecipients.Clear();
                 persistentRecipients.AddRange(context?.DefaultRecipients.Where(value=>!value.IsDefault)??[]);
                 canComment=context?.CanComment??false;
-                employees=canComment ? await Http.GetFromJsonAsync<List<Employee>>("api/employees")??[] : [];
+                employees=canComment ? await http.GetFromJsonAsync<List<Employee>>("api/employees")??[] : [];
             }
             else
             {
-                var values=await Http.GetFromJsonAsync<List<GenericCommentDto>>(EffectiveApiPath)??[];
+                var values=await http.GetFromJsonAsync<List<GenericCommentDto>>(EffectiveApiPath)??[];
                 comments=values.Select(value=>new LeaveDocumentCommentDto(
                     value.Id,EffectiveId,value.CommentedBy,value.CommentedByName,null,value.CommentText,
                     value.CommentedAt,[],value.Attachments??[])).ToList();

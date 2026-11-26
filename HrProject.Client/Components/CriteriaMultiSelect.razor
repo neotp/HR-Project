@@ -1,6 +1,6 @@
 <div class="criteria-multi-select">
     <details>
-        <summary><span>@Summary</span><span class="chevron" aria-hidden="true">⌄</span></summary>
+        <summary @onclick="ResetSearch"><span>@Summary</span><span class="chevron" aria-hidden="true">⌄</span></summary>
         <div class="menu">
             <input class="criteria-search"
                    type="text"
@@ -56,4 +56,6 @@
     private Task Clear() => ValuesChanged.InvokeAsync(Array.Empty<string>());
 
     private void Search(ChangeEventArgs args) => searchText = args.Value?.ToString() ?? string.Empty;
+
+    private void ResetSearch() => searchText = string.Empty;
 }

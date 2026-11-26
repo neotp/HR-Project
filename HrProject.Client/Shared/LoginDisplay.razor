@@ -60,7 +60,7 @@
 
     private void OpenAccountSecurity()
     {
-        if (isLocal) Navigation.NavigateTo("/account/security");
+        if (isLocal) Navigation.NavigateToApp("account/security");
     }
 
     private async Task Logout()
@@ -69,7 +69,7 @@
         if (state.User.HasClaim("auth_source", "LOCAL"))
         {
             await LocalSession.LogoutAsync();
-            Navigation.NavigateTo("/local-login", replace: true);
+            Navigation.NavigateToApp("local-login", replace: true);
             return;
         }
 

@@ -18,7 +18,21 @@ public sealed record AttendanceDailyDto(
     bool IsWorkDayInProgress,
     bool IsResponseWindowOpen,
     int CommentCount = 0,
-    string? FirstScanSource = null);
+    string? FirstScanSource = null)
+{
+    public IReadOnlyList<AttendanceCalendarItemDto> CalendarItems { get; init; } = [];
+}
+
+public sealed record AttendanceCalendarItemDto(
+    bool IsLeave,
+    string Title,
+    string Status,
+    TimeOnly StartTime,
+    TimeOnly EndTime,
+    decimal? LeaveHours,
+    long? LeaveDocumentId,
+    string? DocumentNo,
+    bool OpenAllLeaveDocuments);
 
 public sealed record AttendanceWorkScheduleDayDto(
     DateOnly WorkDate,
@@ -125,7 +139,20 @@ public sealed record AttendanceReviewItemDto(
     bool RequiresReview,
     string? ReviewReason,
     AttendanceResponseDto? LatestResponse,
-    int CommentCount = 0);
+    int CommentCount = 0,
+    bool CanAdjustAttendance = false,
+    TimeOnly? AdjustedStartTime = null,
+    TimeOnly? AdjustedEndTime = null,
+    bool TimeAdjustmentPending = false)
+{
+    public IReadOnlyList<AttendanceCalendarItemDto> CalendarItems { get; init; } = [];
+}
+
+public sealed record AdjustAttendanceRequest(
+    IReadOnlyList<string> IssueTypes,
+    string Reason,
+    TimeOnly? StartTime = null,
+    TimeOnly? EndTime = null);
 
 public sealed record ReviewAttendanceResponseRequest(
     string Decision,

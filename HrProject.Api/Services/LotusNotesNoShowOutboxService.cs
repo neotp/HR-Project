@@ -21,11 +21,11 @@ public static class LotusNotesNoShowOutboxService
         var nationalId = employee.NationalId?.Trim() ?? string.Empty;
         if (nationalId.Length != 13 || nationalId.Any(character => !char.IsDigit(character)))
             throw new ArgumentException(
-                "ต้องระบุเลขบัตรประชาชน 13 หลักก่อนยืนยันไม่มาทำงาน เพื่อใช้เป็น Key ของ Lotus Notes");
+                "ต้องระบุเลขบัตรประชาชน 13 หลักก่อนยืนยันการปฏิเสธการมาทำงาน เพื่อใช้เป็น Key ของ Lotus Notes");
         if (string.IsNullOrWhiteSpace(reason))
-            throw new ArgumentException("กรุณาระบุเหตุผลที่ไม่มาทำงาน");
+            throw new ArgumentException("กรุณาระบุเหตุผลที่ปฏิเสธการมาทำงาน");
         if (string.IsNullOrWhiteSpace(actorName))
-            throw new ArgumentException("ไม่พบชื่อผู้ยืนยันรายการไม่มาทำงาน");
+            throw new ArgumentException("ไม่พบชื่อผู้ยืนยันการปฏิเสธการมาทำงาน");
 
         // A pre-employee may be incomplete. Only update the cancellation fields;
         // sending the entire create payload could replace valid Notes data with a draft.

@@ -61,7 +61,10 @@ public static class LotusNotesEmployeePayloadBuilder
         Add(data, "WorkExp", employee.WorkExperienceType);
         Add(data, "Reference", employee.EmergencyContactName);
         Add(data, "RefTel", employee.EmergencyContactPhone);
-        Add(data, "RefAddress", employee.EmergencyContactAddress);
+        Add(data, "RefAddress", Join(
+            employee.EmergencyContactAddress, employee.EmergencyContactSubdistrict,
+            employee.EmergencyContactDistrict, employee.EmergencyContactProvince,
+            employee.EmergencyContactPostalCode));
         Add(data, "Status", employee.MaritalStatus);
         Add(data, "Law", employee.IsMarriageRegistered);
         Add(data, "name_marry", Join(employee.SpouseTitle, employee.SpouseName));
@@ -85,7 +88,8 @@ public static class LotusNotesEmployeePayloadBuilder
 
     public static string? BuildApprovedChanges(
         IReadOnlyCollection<EmployeeFieldChangeDto> changes,
-        string resolvedThaiFullName)
+        string resolvedThaiFullName,
+        string resolvedEmergencyContactAddress)
     {
         var data = new Dictionary<string, object?>();
         foreach (var change in changes)
@@ -106,6 +110,7 @@ public static class LotusNotesEmployeePayloadBuilder
                 case "personal.birthDate": Set(data, "Birthday", value); break;
                 case "personal.religion": Set(data, "Religion", value); break;
                 case "personal.bloodType": Set(data, "BloodGr", value); break;
+                case "internal.residenceProvince":
                 case "personal.residenceProvince":
                     Set(data, "Province", value);
                     Set(data, "WorkPlace", value);
@@ -118,7 +123,13 @@ public static class LotusNotesEmployeePayloadBuilder
                 case "personal.houseRegistrationAddress": Set(data, "CardAddress", value); break;
                 case "personal.emergencyContactName": Set(data, "Reference", value); break;
                 case "personal.emergencyContactPhone": Set(data, "RefTel", value); break;
-                case "personal.emergencyContactAddress": Set(data, "RefAddress", value); break;
+                case "personal.emergencyContactAddress":
+                case "personal.emergencyContactProvince":
+                case "personal.emergencyContactDistrict":
+                case "personal.emergencyContactSubdistrict":
+                case "personal.emergencyContactPostalCode":
+                    Set(data, "RefAddress", resolvedEmergencyContactAddress);
+                    break;
                 case "internal.businessUnit": Set(data, "BU", value); break;
                 case "internal.department": Set(data, "Department", value); break;
                 case "internal.position": Set(data, "Position", value); break;

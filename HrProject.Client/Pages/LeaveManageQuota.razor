@@ -19,15 +19,21 @@
 
     @if (selectedEmployee is null)
     {
-        <section class="content-card quota-criteria-card">
+        <section class="content-card quota-criteria-card search-filter-card">
             <div class="content-card-header">ค้นหาพนักงาน</div>
-            <div class="content-card-body quota-search-grid">
-                <label>รหัสหรือชื่อพนักงาน
-                    <EmployeeSearchSelect Items="employees" @bind-Value="EmployeeSearch" Placeholder="-- เลือกหรือพิมพ์ค้นหาพนักงาน --" />
-                </label>
-                <label>แผนก
-                    <StringSearchSelect Items="@DepartmentSearchOptions" @bind-Value="DepartmentSearch" Placeholder="-- เลือกหรือพิมพ์ค้นหาแผนก --" />
-                </label>
+            <div class="content-card-body">
+                <SearchFilterBar HasActiveFilters="@(DepartmentSearch.Length > 0)">
+                    <Primary>
+                        <EmployeeSearchSelect Items="employees" @bind-Value="EmployeeSearch" AriaLabel="รหัสหรือชื่อพนักงาน" Placeholder="-- เลือกหรือพิมพ์ค้นหาพนักงาน --" />
+                    </Primary>
+                    <Filters>
+                        <div class="quota-search-grid">
+                            <label>แผนก
+                                <StringSearchSelect Items="@DepartmentSearchOptions" @bind-Value="DepartmentSearch" Placeholder="-- เลือกหรือพิมพ์ค้นหาแผนก --" />
+                            </label>
+                        </div>
+                    </Filters>
+                </SearchFilterBar>
             </div>
         </section>
 
@@ -45,8 +51,8 @@
                 else
                 {
                     <div class="table-responsive">
-                        <table class="table employee-table quota-employee-table">
-                            <thead><tr><th>รหัสพนักงาน</th><th>ชื่อพนักงาน</th><th>แผนก</th><th>ตำแหน่ง</th><th>ประเภทลา</th><th>โควต้ารวม (ชั่วโมง)</th><th>คงเหลือ (ชั่วโมง)</th><th></th></tr></thead>
+                        <table class="table employee-table quota-employee-table mobile-card-table">
+                            <thead><tr><th>รหัสพนักงาน</th><th class="person-name-column">ชื่อพนักงาน</th><th>แผนก</th><th>ตำแหน่ง</th><th>ประเภทลา</th><th>โควต้ารวม (ชั่วโมง)</th><th>คงเหลือ (ชั่วโมง)</th><th></th></tr></thead>
                             <tbody>
                                 @if (filteredEmployees.Count == 0)
                                 {
@@ -56,7 +62,7 @@
                                 {
                                     var employeeQuotas = QuotasFor(employee.EmployeeCode).ToList();
                                     <tr class="quota-employee-row" tabindex="0" @onclick="() => OpenEmployee(employee)" @onkeydown="args => HandleEmployeeRowKey(args, employee)">
-                                        <td>@EmployeeCodeFormat.Display(employee.EmployeeCode)</td><td><strong>@employee.FullName</strong></td>
+                                        <td>@EmployeeCodeFormat.Display(employee.EmployeeCode)</td><td class="person-name-column"><strong>@employee.FullName</strong></td>
                                         <td>@Display(employee.Department)</td><td>@Display(employee.Position)</td>
                                         <td>@employeeQuotas.Count</td><td>@employeeQuotas.Sum(x => x.QuotaHours).ToString("0.##")</td>
                                         <td><strong class="remaining">@employeeQuotas.Sum(x => x.RemainingHours).ToString("0.##")</strong></td>
@@ -81,7 +87,7 @@
             </div>
         </section>
 
-        <section class="content-card quota-criteria-card">
+        <section class="content-card quota-criteria-card search-filter-card">
             <div class="content-card-header">ค้นหาโควต้า</div>
             <div class="content-card-body quota-detail-search">
                 <label>ประเภทการลา
@@ -94,7 +100,7 @@
             <div class="content-card-header">โควต้าวันลาของ @selectedEmployee.FullName <span class="result-count">@filteredQuotas.Count รายการ</span></div>
             <div class="content-card-body">
                 <div class="table-responsive">
-                    <table class="table employee-table quota-table">
+                    <table class="table employee-table quota-table mobile-card-table">
                         <thead><tr><th>ประเภทการลา</th><th>โควต้ารวม (ชั่วโมง)</th><th>ใช้ไปแล้ว (ชั่วโมง)</th><th>จำนวนคงเหลือ (ชั่วโมง)</th><th></th></tr></thead>
                         <tbody>
                             @if (filteredQuotas.Count == 0)

@@ -20,6 +20,21 @@
 .account-state.error { color: #b91c1c; }
 .account-list-header { display: flex; align-items: center; justify-content: space-between; }
 .account-list-header small { color: #64748b; font-weight: 500; }
+.account-search { display: grid; gap: .4rem; max-width: 38rem; margin-bottom: 1rem; }
+.account-search label { color: #334155; font-size: .875rem; font-weight: 700; }
+.account-search-controls { display: flex; flex-wrap: wrap; gap: .5rem; }
+.account-search-controls input {
+    flex: 1 1 16rem;
+    min-width: 0;
+    min-height: 42px;
+    padding: .55rem .75rem;
+    border: 1px solid #cbd5e1;
+    border-radius: .5rem;
+    background: #fff;
+    color: #172641;
+    font: inherit;
+}
+.account-search-controls input:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
 .account-table { width: 100%; border-collapse: collapse; }
 .account-table th,.account-table td { padding: .8rem .75rem; border-bottom: 1px solid #e2e8f0; text-align: left; vertical-align: middle; }
 .account-table th { color: #475569; background: #f8fafc; font-size: .9rem; }
@@ -44,3 +59,8 @@
 .account-modal-footer .primary { color:#fff; background:#ff6b35; }
 .account-modal-footer .modal-cancel { color:#334155; background:#fff; border:1px solid #cbd5e1; }
 @media(max-width:720px) { .account-form { grid-template-columns: 1fr; } .page-header-card { align-items:flex-start; flex-direction:column; } .create-account-button { align-self:stretch; } }
+
+@media (min-width: 768px) {
+    .account-table { min-width: 900px; }
+    .account-table th, .account-table td { white-space: nowrap; }
+}

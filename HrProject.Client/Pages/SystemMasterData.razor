@@ -18,13 +18,19 @@
     <section class="content-card master-category-card">
         <div class="content-card-header">หมวดข้อมูล</div>
         <div class="content-card-body">
-            <nav class="master-tabs" aria-label="หมวดข้อมูลพื้นฐาน">
-                @foreach (var category in categories)
-                {
-                    <button type="button" class="@(selectedCategory?.Code == category.Code ? "active" : null)"
-                            @onclick="() => SelectCategory(category)">@category.Name</button>
-                }
-            </nav>
+            <div class="master-category-picker">
+                <label for="master-category-select">เลือกหมวดข้อมูล</label>
+                <SearchableSelect Placeholder="-- พิมพ์ค้นหาหมวดข้อมูล --">
+                    <select id="master-category-select" value="@(selectedCategory?.Code ?? string.Empty)"
+                            @onchange="CategoryChanged" disabled="@isLoading">
+                        <option value="">-- พิมพ์ค้นหาหมวดข้อมูล --</option>
+                        @foreach (var category in categories)
+                        {
+                            <option value="@category.Code">@category.Name</option>
+                        }
+                    </select>
+                </SearchableSelect>
+            </div>
         </div>
     </section>
 
@@ -34,14 +40,21 @@
             <span class="master-count">@FilteredCount รายการ</span>
         </div>
         <div class="content-card-body">
-            <div class="master-search">
-                <label>ค้นหา
-                    <input type="search" @bind="searchText" @bind:event="oninput" @bind:after="ResetPaging"
-                           placeholder="ค้นหารหัสหรือชื่อ" />
-                </label>
-                <div class="active-filter"><span>สถานะ</span>
-                    <CriteriaMultiSelect Options="@StatusFilterOptions" Values="@selectedStatuses" ValuesChanged="SetStatusFilters" />
-                </div>
+            <div class="master-search-disclosure">
+                <SearchFilterBar HasActiveFilters="@(selectedStatuses.Count > 0)">
+                    <Primary>
+                        <input class="filter-keyword" aria-label="ค้นหาข้อมูลพื้นฐาน" type="search"
+                               @bind="searchText" @bind:event="oninput" @bind:after="ResetPaging" placeholder="ค้นหารหัสหรือชื่อ" />
+                    </Primary>
+                    <Filters>
+                        <div class="master-search">
+                            <div class="active-filter">
+                                <span>สถานะ</span>
+                                <CriteriaMultiSelect Options="@StatusFilterOptions" Values="@selectedStatuses" ValuesChanged="SetStatusFilters" />
+                            </div>
+                        </div>
+                    </Filters>
+                </SearchFilterBar>
             </div>
 
             @if (isLoading)
@@ -57,7 +70,7 @@
                 <div class="table-responsive">
                     @if (IsLeaveType)
                     {
-                        <table class="table master-table">
+                        <table class="table master-table mobile-card-table">
                             <thead><tr><th>รหัส</th><th>ชื่อประเภทการลา</th><th>โควต้าเริ่มต้น</th><th>หักโบนัสเริ่มต้น</th><th>สถานะ</th><th></th></tr></thead>
                             <tbody>
                                 @if (!PagedLeaveTypes.Any())
@@ -89,12 +102,12 @@
                     }
                     else if (IsAttendanceEventType)
                     {
-                        <table class="table master-table">
-                            <thead><tr><th>รหัส</th><th>ชื่อภาษาไทย</th><th>ชื่อภาษาอังกฤษ</th><th>นำไปคำนวณการมาทำงาน</th><th>ลำดับ</th><th>สถานะ</th><th></th></tr></thead>
+                        <table class="table master-table mobile-card-table">
+                            <thead><tr><th>รหัส</th><th>ชื่อภาษาไทย</th><th>ชื่อภาษาอังกฤษ</th><th>นำไปคำนวณการมาทำงาน</th><th>ชดเชยแม้มีสแกนที่บริษัท</th><th>ลำดับ</th><th>สถานะ</th><th></th></tr></thead>
                             <tbody>
                                 @if (!PagedAttendanceEventTypes.Any())
                                 {
-                                    <tr><td colspan="7" class="master-state">ไม่พบข้อมูล</td></tr>
+                                    <tr><td colspan="8" class="master-state">ไม่พบข้อมูล</td></tr>
                                 }
                                 @foreach (var item in PagedAttendanceEventTypes)
                                 {
@@ -103,6 +116,13 @@
                                         <td><strong>@item.NameTh</strong></td>
                                         <td>@(item.NameEn ?? "-")</td>
                                         <td><span class="status-pill @(item.CountsAsWorkTime ? "active" : "inactive")">@(item.CountsAsWorkTime ? "นำไปคำนวณ" : "ไม่คำนวณ")</span></td>
+                                        <td>
+                                            @if (item.CountsAsWorkTime)
+                                            {
+                                                <span class="status-pill @(item.AllowCoverageWithOfficeScan ? "active" : "inactive")">@(item.AllowCoverageWithOfficeScan ? "เปิด" : "ปิด")</span>
+                                            }
+                                            else { <span>–</span> }
+                                        </td>
                                         <td>@item.DisplayOrder</td>
                                         <td><span class="status-pill @(item.IsActive ? "active" : "inactive")">@(item.IsActive ? "ใช้งาน" : "ปิดใช้งาน")</span></td>
                                         <td><button class="master-edit-button" type="button" @onclick="() => StartEditAttendanceEventType(item)">แก้ไข</button></td>
@@ -113,7 +133,7 @@
                     }
                     else if (IsWorkSchedule)
                     {
-                        <table class="table master-table work-schedule-table">
+                        <table class="table master-table work-schedule-table mobile-card-table">
                             <thead><tr><th>รหัส</th><th>ประเภทตารางงาน</th><th>วันและเวลาทำงาน</th><th>มีผลตั้งแต่</th><th>สถานะ</th><th></th></tr></thead>
                             <tbody>
                                 @if (!PagedWorkSchedules.Any())
@@ -141,7 +161,7 @@
                     }
                     else
                     {
-                        <table class="table master-table">
+                        <table class="table master-table mobile-card-table">
                             <thead>
                                 <tr>
                                     <th>@(IsPostalCode ? "รหัสไปรษณีย์" : "รหัส")</th>
@@ -192,6 +212,10 @@
             }
         </div>
     </section>
+    @if (IsLeaveType)
+    {
+        <QBonusMasterPanel />
+    }
 </section>
 
 @if (isEditorOpen)
@@ -246,6 +270,10 @@
                         <label class="master-active-check">
                             <input type="checkbox" @bind="editCountsAsWorkTime" />
                             นำช่วงเวลา Event ไปคำนวณการมาทำงาน
+                        </label>
+                        <label class="master-active-check">
+                            <input type="checkbox" @bind="editAllowCoverageWithOfficeScan" disabled="@(!editCountsAsWorkTime)" />
+                            ชดเชยช่วงมาสายหรือขาดงานที่ทับกับ Event แม้มีสแกนที่บริษัทในช่วงนั้น
                         </label>
                     }
                     else
@@ -353,6 +381,7 @@
     private bool editDefaultBonusDeductionEnabled;
     private decimal editDefaultBonusDeductionPercent;
     private bool editCountsAsWorkTime;
+    private bool editAllowCoverageWithOfficeScan;
     private bool editIsActive = true;
     private string editParentItemId = string.Empty;
     private string editBusinessUnitItemId = string.Empty;
@@ -462,6 +491,15 @@
         await LoadData();
     }
 
+    private async Task CategoryChanged(ChangeEventArgs args)
+    {
+        var code = args.Value?.ToString();
+        var category = categories.FirstOrDefault(item =>
+            string.Equals(item.Code, code, StringComparison.OrdinalIgnoreCase));
+        if (category is not null && category.Code != selectedCategory?.Code)
+            await SelectCategory(category);
+    }
+
     private async Task LoadData()
     {
         if (selectedCategory is null) return;
@@ -504,6 +542,7 @@
         editDefaultBonusDeductionEnabled = false;
         editDefaultBonusDeductionPercent = 0;
         editCountsAsWorkTime = false;
+        editAllowCoverageWithOfficeScan = false;
         editIsActive = true;
         editParentItemId = string.Empty;
         editBusinessUnitItemId = string.Empty;
@@ -574,6 +613,7 @@
         editNameTh = item.NameTh;
         editNameEn = item.NameEn ?? string.Empty;
         editCountsAsWorkTime = item.CountsAsWorkTime;
+        editAllowCoverageWithOfficeScan = item.AllowCoverageWithOfficeScan;
         editDisplayOrder = item.DisplayOrder;
         editIsActive = item.IsActive;
         saveError = null;
@@ -642,7 +682,7 @@
             {
                 var request = new SaveAttendanceEventTypeMasterRequest(
                     editCode, editNameTh, editNameEn, editCountsAsWorkTime,
-                    editDisplayOrder, editIsActive);
+                    editDisplayOrder, editIsActive, editAllowCoverageWithOfficeScan);
                 response = editingId.HasValue
                     ? await Http.PutAsJsonAsync($"api/system-master-data/attendance-event-types/{editingId.Value}", request)
                     : await Http.PostAsJsonAsync("api/system-master-data/attendance-event-types", request);

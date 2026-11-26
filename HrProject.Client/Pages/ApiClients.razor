@@ -1,0 +1,287 @@
+@page "/system/api-clients"
+@using System.Net.Http.Json
+@using HrProject.Shared.Models
+@inject HttpClient Http
+
+<PageTitle>จัดการบัญชี | HR Project</PageTitle>
+
+<section class="manage-page api-clients-page">
+    <header class="page-header-card">
+        <div class="page-header-content">
+            <div class="page-header-text">
+                <h1>จัดการบัญชี</h1>
+                <p>จัดการบัญชี Local ของพนักงานและบัญชีสำหรับระบบที่เชื่อมต่อ API</p>
+            </div>
+        </div>
+        @if (!loading && string.IsNullOrWhiteSpace(loadError) && CanCreate)
+        {
+            <button type="button" class="create-client-button" @onclick="OpenCreateDialog">+ สร้างบัญชี API</button>
+        }
+    </header>
+
+    <AccountManagementTabs />
+
+    @if (!string.IsNullOrWhiteSpace(message))
+    {
+        <div class="client-message @(isError ? "error" : "success")" role="status">@message</div>
+    }
+
+    @if (loading)
+    {
+        <section class="content-card"><div class="content-card-body">กำลังโหลดข้อมูล...</div></section>
+    }
+    else if (!string.IsNullOrWhiteSpace(loadError))
+    {
+        <section class="content-card"><div class="content-card-body client-message error">@loadError</div></section>
+    }
+    else
+    {
+        @if (!CanCreate)
+        {
+            <section class="content-card">
+                <div class="content-card-header">สร้างบัญชีสำหรับ API</div>
+                <div class="content-card-body client-permission-hint">
+                    <strong>ยังไม่มีสิทธิ์สร้างบัญชีสำหรับ API</strong>
+                    <p>กรุณาเปิดสิทธิ์ <code>CREATE_CLIENT</code> ของหน้า “จัดการ API Client” ในเมนู “จัดการสิทธิ์การเข้าถึง”</p>
+                    @if (!CanView)
+                    {
+                        <p>หากต้องการดูบัญชีที่สร้างไว้ด้วย ให้เปิดสิทธิ์ <code>VIEW_CLIENTS</code> เพิ่มเติม</p>
+                    }
+                </div>
+            </section>
+        }
+        @if (CanView)
+        {
+            <section class="content-card">
+                <div class="content-card-header">รายการ API Client <span class="client-count">@clients.Count รายการ</span></div>
+                <div class="content-card-body client-list">
+                    @if (clients.Count == 0)
+                    {
+                        <p>ยังไม่มี API Client</p>
+                    }
+                    @foreach (var client in clients)
+                    {
+                        <article class="client-card">
+                            <div class="client-card-heading">
+                                <strong>@client.DisplayName</strong>
+                                <span class="client-status @(client.IsActive ? "active" : "inactive")">
+                                    @(client.IsActive ? "ใช้งาน" : "ระงับ")
+                                </span>
+                            </div>
+                            <dl>
+                                <div><dt>Client ID</dt><dd class="client-id">@client.ClientId</dd></div>
+                                <div><dt>สร้างเมื่อ</dt><dd>@FormatTime(client.CreatedAt)</dd></div>
+                                <div><dt>เปลี่ยน Secret ล่าสุด</dt><dd>@FormatTime(client.SecretRotatedAt)</dd></div>
+                                <div><dt>ขอ Token ล่าสุด</dt><dd>@(client.LastAuthenticatedAt is { } last ? FormatTime(last) : "ยังไม่เคย")</dd></div>
+                            </dl>
+                            <div class="client-actions">
+                                @if (CanRotate)
+                                {
+                                    <button type="button" class="btn btn-reset" disabled="@busy"
+                                            @onclick="() => ConfirmRotate(client)">เปลี่ยน Secret</button>
+                                }
+                                @if (CanSetStatus)
+                                {
+                                    <button type="button" class="btn @(client.IsActive ? "btn-danger" : "primary")"
+                                            disabled="@busy" @onclick="() => ConfirmStatus(client)">
+                                        @(client.IsActive ? "ระงับบัญชี" : "เปิดใช้งาน")
+                                    </button>
+                                }
+                            </div>
+                        </article>
+                    }
+                </div>
+            </section>
+        }
+    }
+</section>
+
+@if (isCreateDialogOpen)
+{
+    <div class="create-client-backdrop" role="presentation">
+        <section class="create-client-dialog" role="dialog" aria-modal="true" aria-labelledby="create-client-title">
+            <header>
+                <div>
+                    <h2 id="create-client-title">สร้างบัญชีสำหรับ API</h2>
+                    <p>ระบุชื่อระบบที่จะใช้เชื่อมต่อและอ่านข้อมูลพนักงาน</p>
+                </div>
+                <button type="button" aria-label="ปิด" disabled="@busy" @onclick="CloseCreateDialog">×</button>
+            </header>
+            <form @onsubmit="CreateClient" @onsubmit:preventDefault>
+                <div class="create-client-dialog-body">
+                    <label for="client-name">ชื่อระบบที่เชื่อมต่อ</label>
+                    <input id="client-name" @bind="newClientName" @bind:event="oninput" maxlength="200"
+                           autocomplete="off" placeholder="เช่น ระบบรายงานภายใน" />
+                    <small>ระบบจะสร้าง Client ID และ Secret ให้อัตโนมัติ โดย Secret จะแสดงเพียงครั้งเดียวหลังสร้าง</small>
+                    @if (!string.IsNullOrWhiteSpace(createError))
+                    {
+                        <p class="create-client-error" role="alert">@createError</p>
+                    }
+                </div>
+                <footer>
+                    <button type="button" class="btn create-client-cancel" disabled="@busy" @onclick="CloseCreateDialog">ยกเลิก</button>
+                    <button type="submit" class="btn primary" disabled="@(busy || string.IsNullOrWhiteSpace(newClientName))">
+                        @(busy ? "กำลังสร้าง..." : "สร้างบัญชี")
+                    </button>
+                </footer>
+            </form>
+        </section>
+    </div>
+}
+
+@if (oneTimeCredential is not null)
+{
+    <div class="credential-backdrop" role="presentation">
+        <section class="credential-dialog" role="dialog" aria-modal="true" aria-labelledby="credential-title">
+            <h2 id="credential-title">ข้อมูลสำหรับเชื่อมต่อ API</h2>
+            <p>คัดลอก Secret ไปเก็บในที่ปลอดภัยก่อนปิดหน้าต่างนี้ ระบบจะไม่แสดงอีกครั้ง</p>
+            <label>Client ID<input value="@oneTimeCredential.Client.ClientId" readonly /></label>
+            <label>Client Secret<input value="@oneTimeCredential.ClientSecret" readonly /></label>
+            <button type="button" class="btn primary" @onclick="CloseCredential">บันทึกข้อมูลแล้ว ปิด</button>
+        </section>
+    </div>
+}
+
+<ConfirmActionDialog IsOpen="@(pendingClient is not null)"
+                     IsBusy="@busy"
+                     Title="@(pendingAction == "rotate" ? "ยืนยันเปลี่ยน Secret" : "ยืนยันเปลี่ยนสถานะ")"
+                     Message="@ConfirmationMessage"
+                     ConfirmText="ยืนยัน"
+                     OnConfirm="ExecutePendingAction"
+                     OnCancel="CancelPendingAction" />
+
+@code {
+    private readonly List<ApiClientDto> clients = [];
+    private HashSet<string> actions = new(StringComparer.OrdinalIgnoreCase);
+    private string newClientName = string.Empty;
+    private string? createError;
+    private string? message;
+    private string? loadError;
+    private string? pendingAction;
+    private ApiClientDto? pendingClient;
+    private ApiClientCredentialDto? oneTimeCredential;
+    private bool loading = true;
+    private bool busy;
+    private bool isError;
+    private bool isCreateDialogOpen;
+
+    private bool CanView => actions.Contains("VIEW_CLIENTS");
+    private bool CanCreate => actions.Contains("CREATE_CLIENT");
+    private bool CanRotate => actions.Contains("ROTATE_SECRET");
+    private bool CanSetStatus => actions.Contains("ENABLE_DISABLE_CLIENT");
+    private string ConfirmationMessage => pendingClient is null ? string.Empty
+        : pendingAction == "rotate"
+            ? $"Secret เดิมและ Token ที่ออกแล้วของ {pendingClient.DisplayName} จะใช้ไม่ได้ทันที ต้องนำ Secret ใหม่ไปตั้งค่าที่ระบบปลายทาง"
+            : pendingClient.IsActive
+                ? $"ระงับ {pendingClient.DisplayName} และยกเลิก Token ที่ออกแล้วทันที?"
+                : $"เปิดใช้งาน {pendingClient.DisplayName} อีกครั้ง?";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var user = await Http.GetFromJsonAsync<CurrentMicrosoftUserDto>("api/auth/me");
+            if (user is null || string.IsNullOrWhiteSpace(user.EmployeeId))
+                throw new InvalidOperationException("ไม่พบข้อมูลผู้ใช้งาน");
+            var permission = await Http.GetFromJsonAsync<CurrentPageActionPermissionsDto>(
+                $"api/page-permissions/current-actions?employeeId={Uri.EscapeDataString(user.EmployeeId)}&pageKey=API_CLIENTS");
+            actions = permission?.AllowedActions.ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
+            await LoadClients();
+        }
+        catch (Exception exception) { loadError = $"โหลดข้อมูลไม่สำเร็จ: {exception.Message}"; }
+        finally { loading = false; }
+    }
+
+    private async Task LoadClients()
+    {
+        if (!CanView) return;
+        clients.Clear();
+        clients.AddRange(await Http.GetFromJsonAsync<List<ApiClientDto>>("api/api-clients") ?? []);
+    }
+
+    private void OpenCreateDialog()
+    {
+        if (!CanCreate || busy) return;
+        newClientName = string.Empty;
+        createError = null;
+        isCreateDialogOpen = true;
+    }
+
+    private void CloseCreateDialog()
+    {
+        if (busy) return;
+        isCreateDialogOpen = false;
+        newClientName = string.Empty;
+        createError = null;
+    }
+
+    private async Task CreateClient()
+    {
+        if (!CanCreate || !isCreateDialogOpen || busy || string.IsNullOrWhiteSpace(newClientName)) return;
+        busy = true; message = null; createError = null;
+        try
+        {
+            var response = await Http.PostAsJsonAsync("api/api-clients", new CreateApiClientRequest(newClientName.Trim()));
+            if (!response.IsSuccessStatusCode) throw new InvalidOperationException(await response.Content.ReadAsStringAsync());
+            oneTimeCredential = await response.Content.ReadFromJsonAsync<ApiClientCredentialDto>()
+                ?? throw new InvalidOperationException("ไม่พบข้อมูลบัญชีที่สร้าง");
+            isCreateDialogOpen = false;
+            newClientName = string.Empty;
+            try { await LoadClients(); }
+            catch (Exception exception) { ShowError(exception); }
+        }
+        catch (Exception exception) { createError = $"สร้างบัญชีไม่สำเร็จ: {exception.Message}"; }
+        finally { busy = false; }
+    }
+
+    private void ConfirmRotate(ApiClientDto client) => Confirm(client, "rotate");
+    private void ConfirmStatus(ApiClientDto client) => Confirm(client, "status");
+
+    private void Confirm(ApiClientDto client, string action)
+    {
+        pendingClient = client;
+        pendingAction = action;
+        message = null;
+    }
+
+    private void CancelPendingAction() { pendingClient = null; pendingAction = null; }
+
+    private async Task ExecutePendingAction()
+    {
+        if (pendingClient is null || busy) return;
+        busy = true; message = null;
+        try
+        {
+            HttpResponseMessage response;
+            if (pendingAction == "rotate")
+            {
+                response = await Http.PostAsync($"api/api-clients/{pendingClient.Id}/rotate-secret", null);
+                if (!response.IsSuccessStatusCode) throw new InvalidOperationException(await response.Content.ReadAsStringAsync());
+                oneTimeCredential = await response.Content.ReadFromJsonAsync<ApiClientCredentialDto>()
+                    ?? throw new InvalidOperationException("ไม่พบ Secret ใหม่");
+            }
+            else
+            {
+                response = await Http.PutAsJsonAsync($"api/api-clients/{pendingClient.Id}/status",
+                    new SetApiClientStatusRequest(!pendingClient.IsActive));
+                if (!response.IsSuccessStatusCode) throw new InvalidOperationException(await response.Content.ReadAsStringAsync());
+                message = "บันทึกสถานะแล้ว";
+                isError = false;
+            }
+            CancelPendingAction();
+            await LoadClients();
+        }
+        catch (Exception exception) { ShowError(exception); }
+        finally { busy = false; }
+    }
+
+    private void CloseCredential()
+    {
+        oneTimeCredential = null;
+        message = "บันทึก API Client แล้ว";
+        isError = false;
+    }
+
+    private void ShowError(Exception exception) { message = exception.Message; isError = true; }
+    private static string FormatTime(DateTimeOffset value) => value.ToLocalTime().ToString("dd/MM/yyyy HH:mm");
+}

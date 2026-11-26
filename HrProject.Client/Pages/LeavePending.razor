@@ -15,30 +15,35 @@
         </div>
     </header>
 
-    <section class="content-card criteria-card">
-        <div class="content-card-header">Criteria ค้นหาเอกสาร</div>
+    <section class="content-card criteria-card search-filter-card">
+        <div class="content-card-header">ค้นหาเอกสาร</div>
         <div class="content-card-body">
-            <div class="criteria-grid">
-                <label>
-                    คำค้นหา
-                    <input @bind="searchText" placeholder="เลขที่เอกสาร ชื่อพนักงาน หรือแผนก" />
-                </label>
-                <div class="criteria-field"><span class="criteria-field-label">ประเภทการลา</span>
-                    <CriteriaMultiSelect Options="@LeaveTypeFilterOptions" Values="@selectedLeaveTypes" ValuesChanged="SetLeaveTypeFilters" />
-                </div>
-                <label>
-                    วันที่ลาเริ่มต้น
-                    <DateTimePicker @bind-Value="startDate" AriaLabel="วันที่ลาเริ่มต้น" />
-                </label>
-                <label>
-                    วันที่ลาสิ้นสุด
-                    <DateTimePicker @bind-Value="endDate" AriaLabel="วันที่ลาสิ้นสุด" />
-                </label>
-            </div>
-            <div class="criteria-actions">
-                <button class="btn btn-primary" type="button" @onclick="Search">ค้นหา</button>
-                <button class="btn btn-reset" type="button" @onclick="Reset">ล้างข้อมูล</button>
-            </div>
+            <SearchFilterBar HasActiveFilters="@(selectedLeaveTypes.Count > 0 || startDate.HasValue || endDate.HasValue)">
+                <Primary>
+                    <input type="search" class="filter-keyword" aria-label="คำค้นหา" @bind="searchText" @bind:event="oninput" @onkeydown="SearchOnEnter" placeholder="เลขที่เอกสาร ชื่อพนักงาน หรือแผนก" />
+                </Primary>
+                <Actions>
+                    <button class="btn btn-primary" type="button" @onclick="Search">ค้นหา</button>
+                </Actions>
+                <Filters>
+                    <div class="criteria-grid">
+                        <div class="criteria-field"><span class="criteria-field-label">ประเภทการลา</span>
+                            <CriteriaMultiSelect Options="@LeaveTypeFilterOptions" Values="@selectedLeaveTypes" ValuesChanged="SetLeaveTypeFilters" />
+                        </div>
+                        <label>
+                            วันที่ลาเริ่มต้น
+                            <DateTimePicker @bind-Value="startDate" AriaLabel="วันที่ลาเริ่มต้น" />
+                        </label>
+                        <label>
+                            วันที่ลาสิ้นสุด
+                            <DateTimePicker @bind-Value="endDate" AriaLabel="วันที่ลาสิ้นสุด" />
+                        </label>
+                        <div class="criteria-actions">
+                            <button class="btn btn-reset" type="button" @onclick="Reset">ล้างข้อมูล</button>
+                        </div>
+                    </div>
+                </Filters>
+            </SearchFilterBar>
         </div>
     </section>
 
@@ -59,6 +64,10 @@
             else
             {
                 <div class="bulk-toolbar">
+                    <label class="bulk-select-all">
+                        <span>เลือกทั้งหมด</span>
+                        <input type="checkbox" checked="@AreAllPageItemsSelected" @onchange="ToggleCurrentPage" />
+                    </label>
                     @if (!string.IsNullOrWhiteSpace(bulkMessage))
                     {
                         <span class="bulk-message @(bulkSucceeded ? "success" : "error")">@bulkMessage</span>
@@ -76,7 +85,7 @@
                     <input class="bulk-reason" @bind="bulkRejectRemark" placeholder="เหตุผลหรือหมายเหตุรายการที่เลือก (ไม่บังคับ)" />
                 </div>
                 <div class="table-responsive">
-                    <table class="table employee-table pending-table">
+                    <table class="table employee-table pending-table mobile-card-table">
                         <thead>
                             <tr>
                                 <th class="select-column">
@@ -84,26 +93,27 @@
                                            checked="@AreAllPageItemsSelected" @onchange="ToggleCurrentPage" />
                                 </th>
                                 <th>เลขที่เอกสาร</th>
-                                <th>ผู้ขอลา</th>
+                                <th class="person-name-column">ผู้ขอลา</th>
                                 <th>แผนก</th>
                                 <th>ประเภทการลา</th>
                                 <th>วันที่ลา</th>
                                 <th>เวลา</th>
                                 <th>จำนวนชั่วโมง</th>
                                 <th>วันที่สร้าง</th>
+                                <th>เหตุผล</th>
                                 <th>สถานะ</th>
                             </tr>
                         </thead>
                         <tbody>
                             @if (filteredDocuments.Count == 0)
                             {
-                                <tr><td colspan="10" class="no-results">ไม่มีเอกสารที่อยู่ในสถานะรออนุมัติ</td></tr>
+                                <tr><td colspan="11" class="no-results">ไม่มีเอกสารที่อยู่ในสถานะรออนุมัติ</td></tr>
                             }
                             else
                             {
                                 @foreach (var document in PagedDocuments)
                                 {
-                                    <tr class="@(expandedCommentDocumentId == document.Id ? "comment-row-open" : null)">
+                                    <tr class="pending-document-row @(expandedCommentDocumentId == document.Id ? "comment-row-open" : null)">
                                         <td class="select-column">
                                             <input type="checkbox" aria-label="เลือก @document.DocumentNo"
                                                    disabled="@(!CanApprove(document))"
@@ -117,19 +127,20 @@
                                                                  OnToggle="() => ToggleComments(document.Id)" />
                                             <LeaveDocumentHoverPreview Document="@document"><button class="document-number" type="button" @onclick="() => OpenDocument(document)">@document.DocumentNo</button></LeaveDocumentHoverPreview>
                                         </td>
-                                        <td>@document.CreatorName</td>
+                                        <td class="person-name-column">@document.CreatorName</td>
                                         <td>@document.CreatorDepartment</td>
                                         <td>@document.LeaveTypeName</td>
                                         <td>@document.LeaveDate.ToString("dd/MM/yyyy")</td>
                                         <td>@document.StartTime.ToString("HH:mm")</td>
                                         <td>@document.LeaveHours.ToString("0.##")</td>
                                         <td>@document.CreatedAt.LocalDateTime.ToString("dd/MM/yyyy HH:mm")</td>
+                                        <td><span class="reason-cell" title="@document.LeaveReason">@document.LeaveReason</span></td>
                                         <td><span class="status-pill pending" data-status="PENDING_APPROVAL">รออนุมัติ</span></td>
                                     </tr>
                                     @if (expandedCommentDocumentId == document.Id)
                                     {
                                         <tr class="comment-detail-row">
-                                            <td colspan="10">
+                                            <td colspan="11">
                                                 <LeaveCommentThread Document="document" CurrentEmployeeId="@(currentUser?.EmployeeId ?? string.Empty)"
                                                                     CommentCountChanged="count => UpdateCommentCount(document.Id, count)" />
                                             </td>
@@ -357,6 +368,11 @@
         {
             isLoading = false;
         }
+    }
+
+    private void SearchOnEnter(KeyboardEventArgs args)
+    {
+        if (args.Key == "Enter") Search();
     }
 
     private void Search()

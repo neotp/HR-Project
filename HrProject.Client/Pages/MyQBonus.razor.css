@@ -1,0 +1,72 @@
+.q-bonus-page .content-card { margin-top: 1rem; }
+.q-bonus-result .content-card-header { display: flex; justify-content: space-between; gap: 1rem; }
+.q-bonus-actions { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.q-bonus-actions label { display: grid; gap: .25rem; }
+.q-bonus-actions input, .q-bonus-actions select { padding: .45rem; border: 1px solid #cbd5e1; border-radius: .35rem; }
+.q-bonus-no-data { padding: .75rem 1rem; border: 1px solid #bfdbfe; border-radius: .5rem; background: #eff6ff; color: #1e3a5f; }
+.q-bonus-person { display: flex; flex-wrap: wrap; gap: .8rem 2rem; padding: .2rem 0 1.15rem; }
+.q-bonus-person > div { display: grid; gap: .2rem; min-width: 9rem; }
+.q-bonus-person span, .q-bonus-totals span { color: #64748b; font-size: .8rem; }
+.q-bonus-person strong { color: #172642; }
+.q-bonus-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; margin-bottom: 1.2rem; }
+.q-bonus-totals > div { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .85rem 1rem; border: 1px solid #dbe3ee; border-radius: .65rem; background: #f8fafc; }
+.q-bonus-totals strong { color: #172642; font-size: 1.25rem; white-space: nowrap; }
+.q-bonus-totals .q-bonus-total-net { border-color: #bfdbfe; background: #eff6ff; }
+.q-bonus-groups { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); align-items: start; gap: .85rem; margin-bottom: 1.25rem; }
+.q-bonus-metric-group { padding: 1rem 1.15rem; border: 1px solid #e2e8f0; border-radius: .65rem; }
+.q-bonus-metric-group h3 { margin: 0 0 .7rem; font-size: .95rem; color: #172642; }
+.q-bonus-summary { width: 100%; border-collapse: collapse; }
+.q-bonus-summary th, .q-bonus-summary td { padding: .5rem .4rem; vertical-align: middle; text-align: left; }
+.q-bonus-summary thead th { background: #f1f5f9; color: #334155; font-size: .82rem; }
+.q-bonus-summary tbody th, .q-bonus-summary td { border-top: 1px solid #e2e8f0; }
+.q-bonus-summary tbody th { color: #475569; font-weight: 500; }
+.q-bonus-summary th:not(:first-child), .q-bonus-summary td { text-align: right; }
+.q-bonus-summary td { color: #172642; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.q-bonus-summary-selected { background: #eff6ff; }
+.q-bonus-late-toggle {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: #172642;
+    font: inherit;
+    font-weight: 700;
+    text-align: left;
+    cursor: pointer;
+}
+.q-bonus-late-toggle:focus-visible { outline: 2px solid #2563eb; outline-offset: 3px; }
+.q-bonus-late-toggle small { font-weight: 500; }
+.q-bonus-late-chevron {
+    width: .4rem;
+    height: .4rem;
+    flex: 0 0 auto;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(-45deg);
+}
+.q-bonus-late-toggle[aria-expanded="true"] .q-bonus-late-chevron { transform: rotate(45deg); }
+.q-bonus-summary .q-bonus-late-details th { padding-inline-start: 1.4rem; }
+@media (max-width: 850px) {
+    .q-bonus-totals, .q-bonus-groups { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 767px) {
+    .q-bonus-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
+    .q-bonus-actions label { min-width: 0; font-size: .82rem; font-weight: 700; }
+    .q-bonus-actions input, .q-bonus-actions select { width: 100%; min-width: 0; min-height: 40px; font-size: .9rem; }
+    .q-bonus-person { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem 1rem; padding: 0 0 1rem; }
+    .q-bonus-person > div { min-width: 0; overflow-wrap: anywhere; }
+    .q-bonus-person .bonus-person-name { grid-column: 1 / -1; padding-bottom: .65rem; border-bottom: 1px solid #e2e8f0; }
+    .bonus-person-name strong { font-size: 1rem; }
+    .q-bonus-person .bonus-person-status { grid-column: 1 / -1; }
+    .q-bonus-result .q-bonus-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; margin-bottom: 1rem; }
+    .q-bonus-totals > div { min-width: 0; flex-direction: column; align-items: flex-start; gap: .3rem; padding: .65rem .7rem; }
+    .q-bonus-totals span { font-size: .72rem; }
+    .q-bonus-totals strong { font-size: 1.08rem; }
+    .q-bonus-totals .q-bonus-total-net { grid-column: 1 / -1; flex-direction: row; align-items: center; }
+    .q-bonus-metric-group { padding: .8rem; }
+    .q-bonus-summary th, .q-bonus-summary td { padding-inline: .3rem; }
+}

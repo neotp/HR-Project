@@ -1,5 +1,5 @@
 .quota-movement-page { display: flex; flex-direction: column; gap: 1.25rem; }
-.movement-criteria-card { overflow: visible; }
+.movement-criteria-card { overflow: visible; container-type: inline-size; }
 .movement-employee-row { cursor: pointer; transition: background-color .15s ease, box-shadow .15s ease; }
 .movement-employee-row:hover, .movement-employee-row:focus { background: #fff7ed !important; outline: none; }
 .movement-employee-row:focus { box-shadow: inset 3px 0 #ff6b35; }
@@ -22,7 +22,9 @@
 .movement-summary-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(230px,1fr)); gap: .9rem; }
 .movement-summary-card { padding: 1rem; border: 1px solid #dbe3ef; border-radius: .65rem; background: #fff; box-shadow: 0 4px 12px rgba(15,23,42,.06); }
 .movement-summary-card h3 { margin: 0 0 .75rem; color: #172554; }.movement-summary-card div { display: flex; justify-content: space-between; padding: .25rem 0; color: #64748b; }
-.movement-detail-criteria { display: grid; grid-template-columns: 1.2fr 1.2fr 1.4fr 1fr 1fr auto; gap: .8rem; align-items: end; }
+.movement-detail-criteria { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; align-items: end; }
+.movement-detail-criteria > * { min-width: 0; }
+.movement-detail-criteria .btn-reset { justify-self: end; }
 .movement-type-pill { display: inline-flex; padding: .25rem .55rem; border-radius: 999px; font-size: .75rem; font-weight: 800; white-space: nowrap; }
 .movement-credit { color: #047857; background: #d1fae5; }.movement-debit { color: #b91c1c; background: #fee2e2; }
 .movement-note { display: block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -38,3 +40,5 @@
 .movement-document-full { grid-column: 1 / -1; }.movement-document-modal footer { display: flex; justify-content: flex-end; padding: .85rem 1.2rem; border-top: 1px solid #e2e8f0; }
 @media (max-width: 1100px) { .movement-detail-criteria { grid-template-columns: repeat(3,1fr); } }
 @media (max-width: 720px) { .movement-criteria-grid, .movement-detail-criteria, .movement-document-grid { grid-template-columns: 1fr; }.movement-summary-grid { grid-template-columns: 1fr; }.movement-document-full { grid-column: auto; } }
+@container (max-width: 850px) { .movement-detail-criteria { grid-template-columns: repeat(2, minmax(0, 1fr)); }.movement-detail-criteria .btn-reset { grid-column: 1 / -1; } }
+@container (max-width: 550px) { .movement-detail-criteria { grid-template-columns: minmax(0, 1fr); }.movement-detail-criteria .btn-reset { justify-self: stretch; } }

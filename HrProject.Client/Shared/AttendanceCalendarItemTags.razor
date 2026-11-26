@@ -1,0 +1,84 @@
+@inject NavigationManager Navigation
+
+@if (Items.Count > 0)
+{
+    var first = Items[0];
+    <div class="calendar-item-tags @(Compact ? "compact" : null)">
+        <button type="button" class="calendar-item-tag @ItemClass(first)" popovertarget="@previewId"
+                aria-haspopup="dialog" title="@($"{first.Title} · {StatusText(first.Status)}")">
+            @first.Title <span>· @StatusText(first.Status)</span>
+        </button>
+        @if (Items.Count > 1)
+        {
+            <button type="button" class="calendar-item-tag calendar-item-more" popovertarget="@listId"
+                    aria-haspopup="dialog" aria-label="@($"ดูใบลาและ Event ทั้งหมด {Items.Count} รายการ")">+@(Items.Count - 1)</button>
+        }
+    </div>
+    @Preview(previewId, first.Title, [first])
+    @if (Items.Count > 1)
+    {
+        @Preview(listId, "ใบลาและ Event", Items)
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<AttendanceCalendarItemDto> Items { get; set; } = [];
+    [Parameter, EditorRequired] public DateOnly WorkDate { get; set; }
+    [Parameter] public bool Compact { get; set; }
+
+    private readonly string previewId = $"attendance-calendar-item-{Guid.NewGuid():N}";
+    private string listId => $"{previewId}-all";
+
+    private RenderFragment Preview(string id, string title, IReadOnlyList<AttendanceCalendarItemDto> items) =>
+        @<section id="@id" class="calendar-items-preview" popover="auto" role="dialog" aria-labelledby="@(id + "-title")">
+            <header>
+                <div><h3 id="@(id + "-title")">@title</h3><span>@WorkDate.ToString("dd/MM/yyyy")</span></div>
+                <button type="button" popovertarget="@id" popovertargetaction="hide" aria-label="ปิดพรีวิว" autofocus>×</button>
+            </header>
+            <ul>
+                @foreach (var item in items)
+                {
+                    <li class="@ItemClass(item)">
+                        @if (items.Count > 1)
+                        {
+                            <strong>@item.Title</strong>
+                        }
+                        <div class="calendar-item-time">
+                            <span>@item.StartTime.ToString("HH:mm")–@item.EndTime.ToString("HH:mm")</span>
+                            @if (item.LeaveHours is { } hours)
+                            {
+                                <span>@hours.ToString("0.##") ชั่วโมง</span>
+                            }
+                        </div>
+                        <span class="calendar-item-status">@StatusText(item.Status)</span>
+                        @if (item.LeaveDocumentId is long documentId)
+                        {
+                            var path = item.OpenAllLeaveDocuments ? "leave/all-documents" : "leave/documents";
+                            <div class="calendar-item-source">
+                                <span>@item.DocumentNo</span>
+                                <a href="@Navigation.ToAppUrl($"{path}?documentId={documentId}")">เปิดเอกสารต้นฉบับ</a>
+                            </div>
+                        }
+                    </li>
+                }
+            </ul>
+        </section>;
+
+    private static string ItemClass(AttendanceCalendarItemDto item) => item.Status switch
+    {
+        "PENDING_APPROVAL" or "PENDING_REVIEW" or "EDIT_REQUESTED" => "calendar-item-pending",
+        "REJECTED" or "CANCELLED" => "calendar-item-inactive",
+        _ => item.IsLeave ? "calendar-item-leave" : "calendar-item-event"
+    };
+
+    private static string StatusText(string status) => status switch
+    {
+        "APPROVED" => "อนุมัติแล้ว",
+        "PENDING_APPROVAL" => "รออนุมัติ",
+        "PENDING_REVIEW" => "รอตรวจสอบ",
+        "EDIT_REQUESTED" => "ขอแก้ไข",
+        "REJECTED" => "ไม่อนุมัติ",
+        "CANCELLED" => "ยกเลิก",
+        _ => status
+    };
+}

@@ -14,19 +14,23 @@
         </div>
     </header>
 
-    <section class="content-card criteria-card">
+    <section class="content-card criteria-card search-filter-card">
         <div class="content-card-header">ค้นหาเอกสาร</div>
         <div class="content-card-body">
-            <div class="request-criteria">
-                <label>คำค้นหา
-                    <input @bind="searchText" @bind:event="oninput" @bind:after="ResetPaging"
-                           placeholder="เลขที่เอกสาร พนักงาน เหตุผล หรือข้อมูลที่แก้ไข" />
-                </label>
-                <div class="criteria-filter"><span>สถานะ</span>
-                    <CriteriaMultiSelect Options="@StatusFilterOptions" Values="@selectedStatuses" ValuesChanged="SetStatusFilters" />
-                </div>
-                <button class="reset-filter" type="button" @onclick="ResetFilter">ล้างข้อมูล</button>
-            </div>
+            <SearchFilterBar HasActiveFilters="@(selectedStatuses.Count > 0)">
+                <Primary>
+                    <input type="search" class="filter-keyword" aria-label="คำค้นหา" @bind="searchText" @bind:event="oninput" @bind:after="ResetPaging"
+                                               placeholder="เลขที่เอกสาร พนักงาน เหตุผล หรือข้อมูลที่แก้ไข" />
+                </Primary>
+                <Filters>
+                    <div class="request-criteria">
+                        <div class="criteria-filter"><span>สถานะ</span>
+                            <CriteriaMultiSelect Options="@StatusFilterOptions" Values="@selectedStatuses" ValuesChanged="SetStatusFilters" />
+                        </div>
+                        <button class="reset-filter" type="button" @onclick="ResetFilter">ล้างข้อมูล</button>
+                    </div>
+                </Filters>
+            </SearchFilterBar>
         </div>
     </section>
 
@@ -48,7 +52,11 @@
             {
                 @if (CanBulkApprove || CanBulkReject)
                 {
-                    <div class="bulk-toolbar">
+                    <div class="bulk-toolbar @(CanBulkApprove && CanBulkReject ? "both-actions" : "single-action")">
+                        <label class="bulk-select-all">
+                            <span>เลือกทั้งหมด</span>
+                            <input type="checkbox" aria-label="เลือกทั้งหมดในหน้านี้" checked="@AreAllPageItemsSelected" @onchange="ToggleCurrentPage" />
+                        </label>
                         @if (!string.IsNullOrWhiteSpace(bulkMessage))
                         {
                             <span class="bulk-message @(bulkSucceeded ? "success" : "error")">@bulkMessage</span>
@@ -69,7 +77,7 @@
                     </div>
                 }
                 <div class="table-responsive">
-                    <table class="employee-edit-request-table">
+                    <table class="employee-edit-request-table mobile-card-table">
                         <thead>
                             <tr>
                                 <th class="comment-expand-column"></th>
@@ -78,10 +86,10 @@
                                     <th class="select-column"><input type="checkbox" aria-label="เลือกทั้งหมดในหน้านี้" checked="@AreAllPageItemsSelected" @onchange="ToggleCurrentPage" /></th>
                                 }
                                 <th>เลขที่เอกสาร</th>
-                                <th>พนักงาน</th>
+                                <th class="person-name-column">พนักงาน</th>
                                 <th>ข้อมูลที่ขอแก้ไข</th>
                                 <th>เหตุผล</th>
-                                <th>ผู้ขอ</th>
+                                <th class="person-name-column">ผู้ขอ</th>
                                 <th>วันที่ขอ</th>
                                 <th>สถานะ</th>
                             </tr>
@@ -97,23 +105,23 @@
                             {
                                 @foreach (var request in PagedRequests)
                                 {
-                                    <tr>
-                                        <td><CommentToggleButton CommentCount="@request.CommentCount" IsExpanded="@(expandedCommentRequestId == request.Id)" AriaLabel="@($"ความคิดเห็นของ {request.RequestNo}")" OnToggle="() => ToggleComments(request.Id)" /></td>
+                                    <tr class="edit-request-row @(CanBulkApprove || CanBulkReject ? "has-selection" : null)">
+                                        <td class="edit-request-expand"><CommentToggleButton CommentCount="@request.CommentCount" IsExpanded="@(expandedCommentRequestId == request.Id)" AriaLabel="@($"ความคิดเห็นของ {request.RequestNo}")" OnToggle="() => ToggleComments(request.Id)" /></td>
                                         @if (CanBulkApprove || CanBulkReject)
                                         {
-                                            <td class="select-column"><input type="checkbox" aria-label="เลือก @request.RequestNo" disabled="@(!CanReviewRequest(request))" checked="@selectedIds.Contains(request.Id)" @onchange="eventArgs => ToggleItem(request.Id, (bool?)eventArgs.Value == true)" /></td>
+                                            <td class="select-column edit-request-select"><input type="checkbox" aria-label="เลือก @request.RequestNo" disabled="@(!CanReviewRequest(request))" checked="@selectedIds.Contains(request.Id)" @onchange="eventArgs => ToggleItem(request.Id, (bool?)eventArgs.Value == true)" /></td>
                                         }
-                                        <td>
+                                        <td class="edit-request-number">
                                             <button class="request-number" type="button"
                                                     @onclick="() => OpenRequest(request)">
                                                 @request.RequestNo
                                             </button>
                                         </td>
-                                        <td>
+                                        <td class="person-name-column edit-request-employee">
                                             <strong>@request.EmployeeName</strong>
                                             <small>@EmployeeCodeFormat.Display(request.EmployeeId)</small>
                                         </td>
-                                        <td>
+                                        <td class="edit-request-changes">
                                             <div class="change-tags">
                                                 @foreach (var change in request.Changes)
                                                 {
@@ -121,10 +129,10 @@
                                                 }
                                             </div>
                                         </td>
-                                        <td><span class="reason-text" title="@request.RequestReason">@request.RequestReason</span></td>
-                                        <td>@request.RequestedByName</td>
-                                        <td>@request.RequestedAt.LocalDateTime.ToString("dd/MM/yyyy HH:mm")</td>
-                                        <td><span class="request-status @StatusClass(request.Status)" data-status="@request.Status">@StatusText(request.Status)</span></td>
+                                        <td class="edit-request-reason"><span class="reason-text" title="@request.RequestReason">@request.RequestReason</span></td>
+                                        <td class="person-name-column edit-request-requester">@request.RequestedByName</td>
+                                        <td class="edit-request-date">@request.RequestedAt.LocalDateTime.ToString("dd/MM/yyyy HH:mm")</td>
+                                        <td class="edit-request-status"><span class="request-status @StatusClass(request.Status)" data-status="@request.Status">@StatusText(request.Status)</span></td>
                                     </tr>
                                     @if (expandedCommentRequestId == request.Id)
                                     {

@@ -1,0 +1,170 @@
+@page "/user-guide"
+@implements IAsyncDisposable
+@inject IHttpClientFactory ClientFactory
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject PageAvailabilityState PageAvailability
+@inject LocalAuthSession LocalSession
+
+<PageTitle>คู่มือการใช้งาน | HR Project</PageTitle>
+<section class="manage-page user-guide-page" @ref="guideRoot">
+    <header class="page-header-card"><div class="page-header-content"><div class="page-header-text">
+        <h1>คู่มือการใช้งาน</h1><p>เลือกหน้าและหัวข้อ เพื่ออ่านขั้นตอนพร้อมภาพประกอบ</p>
+    </div></div></header>
+    <div class="guide-toolbar content-card">
+        <label for="guide-role">คู่มือสำหรับ
+            <select id="guide-role" value="@role" @onchange="ChangeRole">
+                <optgroup label="User"><option value="User">User · พนักงานทั่วไป</option><option value="Manager">User · หัวหน้า</option></optgroup><option value="HR">HR</option><option value="Admin">Admin</option>
+            </select>
+        </label>
+        <label class="guide-search" for="guide-search">ค้นหาในคู่มือ
+            <input id="guide-search" type="search" value="@search" @oninput="SearchChanged" placeholder="เช่น ใบลา เลขบัตร ภาษี ข้อโต้แย้ง" disabled="@(!IsUserGuide)" />
+        </label>
+        <button type="button" class="guide-reset" @onclick="ResetView">เปิดทุกส่วน</button>
+    </div>
+    @if (!IsUserGuide)
+    {
+        <section class="content-card guide-empty" role="status"><h2>คู่มือ @role ยังไม่พร้อมใช้งาน</h2><p>ขณะนี้มีคู่มือ User สำหรับพนักงานทั่วไป สามารถเลือกกลับไปอ่านได้</p>
+            <button class="btn btn-outline-primary" type="button" @onclick='() => SelectRole("User")'>อ่านคู่มือ User</button>
+        </section>
+    }
+    else if (loading) { <div class="content-card guide-empty" role="status">กำลังโหลดคู่มือ...</div> }
+    else if (loadError)
+    {
+        <div class="content-card guide-empty" role="alert"><h2>โหลดคู่มือไม่สำเร็จ</h2><p>กรุณาลองอีกครั้ง</p><button type="button" class="btn btn-outline-primary" @onclick="LoadGuide">ลองใหม่</button></div>
+    }
+    else
+    {
+        <div class="guide-layout @(pagesCollapsed ? "pages-collapsed" : null) @(tocCollapsed ? "toc-collapsed" : null)">
+            <aside class="guide-rail guide-pages" aria-label="เลือกหน้าคู่มือ">
+                <header class="guide-panel-header">
+                    @if (!pagesCollapsed) { <h2>หน้าในระบบ</h2> }
+                    <button type="button" class="guide-collapse" aria-label='@(pagesCollapsed ? "เปิดรายการหน้า" : "พับรายการหน้า")' title='@(pagesCollapsed ? "เปิดรายการหน้า" : "พับรายการหน้า")' aria-expanded="@(!pagesCollapsed)" aria-controls="guide-pages-body" @onclick="() => pagesCollapsed = !pagesCollapsed">@(pagesCollapsed ? "›" : "‹")</button>
+                </header>
+                @if (!pagesCollapsed)
+                {
+                    <nav id="guide-pages-body" class="guide-rail-body" aria-label="หน้าในคู่มือ @RoleLabel">
+                        @foreach (var group in FilteredPages.GroupBy(page => page.Group))
+                        {
+                            <details class="guide-page-group" open @key="group.Key"><summary>@group.Key</summary>
+                                @foreach (var page in group)
+                                {
+                                    <button type="button" class="guide-page-link @(page.Id == SelectedPage?.Id ? "active" : null)" aria-current='@(page.Id == SelectedPage?.Id ? "page" : null)' @onclick="() => SelectPage(page.Id)">@(page.Title)</button>
+                                }
+                            </details>
+                        }
+                        @if (!FilteredPages.Any()) { <p class="guide-muted">ไม่พบหน้าที่ตรงกับคำค้น</p> }
+                    </nav>
+                }
+            </aside>
+            <aside class="guide-rail guide-toc" aria-label="สารบัญคู่มือ">
+                <header class="guide-panel-header">
+                    @if (!tocCollapsed) { <h2>สารบัญ</h2> }
+                    <button type="button" class="guide-collapse" aria-label='@(tocCollapsed ? "เปิดสารบัญ" : "พับสารบัญ")' title='@(tocCollapsed ? "เปิดสารบัญ" : "พับสารบัญ")' aria-expanded="@(!tocCollapsed)" aria-controls="guide-toc-body" @onclick="() => tocCollapsed = !tocCollapsed">@(tocCollapsed ? "›" : "‹")</button>
+                </header>
+                @if (!tocCollapsed)
+                {
+                    <nav id="guide-toc-body" class="guide-rail-body" aria-label="หัวข้อของหน้าที่เลือก">
+                        <p class="guide-rail-title">@SelectedPage?.Title</p>
+                        @foreach (var chapter in VisibleChapters)
+                        {
+                            <button type="button" class="guide-chapter-link @(activeChapter == chapter.Id ? "active" : null)" @onclick="() => GoToChapter(chapter.Id)">@chapter.Title</button>
+                        }
+                        <p class="guide-muted">@VisibleChapters.Count หัวข้อ</p>
+                    </nav>
+                }
+            </aside>
+            <section class="guide-reader" aria-label="เนื้อหาคู่มือ">
+                <header class="guide-reader-header">
+                    <div><small>@RoleLabel</small><h2>@(SelectedPage?.Title ?? "ผลการค้นหา")</h2></div>
+                    <button type="button" class="guide-collapse" aria-expanded="@(!contentCollapsed)" aria-controls="guide-reader-body" @onclick="() => contentCollapsed = !contentCollapsed">@(contentCollapsed ? "ขยายเนื้อหา ⌄" : "พับเนื้อหา ⌃")</button>
+                </header>
+                @if (!contentCollapsed)
+                {
+                    <div id="guide-reader-body">
+                        <div class="guide-reader-tools"><span>ภาพใช้ข้อมูลตัวอย่าง · อัปเดต @catalog.UpdatedLabel</span>
+                            @if (CanOpenPage(SelectedPage)) { <a class="guide-open-page" href="@SelectedPage!.Route">เปิดหน้า@(SelectedPage.Title)</a> }
+                        </div>
+                        @if (VisibleChapters.Count == 0)
+                        {
+                            <div class="guide-empty" role="status"><h3>ไม่พบหัวข้อที่ค้นหา</h3><p>ลองคำค้นอื่น หรือกดล้างการค้นหา</p><button type="button" class="btn btn-outline-secondary" @onclick="ClearSearch">ล้างการค้นหา</button></div>
+                        }
+                        @foreach (var chapter in VisibleChapters)
+                        {
+                            <details id="guide-@chapter.Id" class="guide-article" open @key="chapter.Id">
+                                <summary>@chapter.Title<span aria-hidden="true">⌄</span></summary>
+                                <div class="guide-article-body">@((MarkupString)chapter.Html)</div>
+                            </details>
+                        }
+                    </div>
+                }
+            </section>
+        </div>
+    }
+    <dialog class="guide-lightbox" aria-label="ภาพประกอบขนาดเต็ม"><button type="button" data-guide-close>ปิดภาพ ×</button><img alt="" /><p></p></dialog>
+</section>
+
+@code {
+    private string role = "User", search = "", selectedPageId = "overview", activeChapter = "";
+    private bool loading = true, loadError, pagesCollapsed, tocCollapsed, contentCollapsed;
+    private ElementReference guideRoot;
+    private IJSObjectReference? module;
+    private string? pendingChapter;
+    private bool expandAllPending;
+    private UserGuideCatalog catalog = new();
+    private bool IsUserGuide => role is "User" or "Manager";
+    private string RoleLabel => role == "Manager" ? "User · หัวหน้า" : "User · พนักงานทั่วไป";
+    private IEnumerable<UserGuidePage> AvailablePages => role == "Manager" ? catalog.ManagerPages.Concat(catalog.Pages) : catalog.Pages;
+    private bool Matches(UserGuideChapter chapter) => string.IsNullOrWhiteSpace(search) || (chapter.Title + " " + chapter.SearchText).Contains(search.Trim(), StringComparison.OrdinalIgnoreCase);
+    private IEnumerable<UserGuidePage> FilteredPages => AvailablePages.Where(page => page.Chapters.Any(Matches));
+    private UserGuidePage? SelectedPage => FilteredPages.FirstOrDefault(page => page.Id == selectedPageId) ?? FilteredPages.FirstOrDefault();
+    private List<UserGuideChapter> VisibleChapters => SelectedPage?.Chapters.Where(Matches).ToList() ?? [];
+    protected override Task OnInitializedAsync() => LoadGuide();
+    private async Task LoadGuide()
+    {
+        loading = true; loadError = false;
+        try
+        {
+            using var client = ClientFactory.CreateClient();
+            catalog = await client.GetFromJsonAsync(Navigation.ToAbsoluteUri("guides/user/guide.json?v=20261117-manager-1"), UserGuideJsonContext.Default.UserGuideCatalog) ?? throw new InvalidOperationException("Empty guide");
+        }
+        catch (Exception exception) when (exception is HttpRequestException or System.Text.Json.JsonException or InvalidOperationException or TaskCanceledException) { loadError = true; }
+        finally { loading = false; }
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            module = await JS.InvokeAsync<IJSObjectReference>("import", Navigation.ToAbsoluteUri("js/user-guide.js?v=20261117-2").ToString());
+            await module.InvokeVoidAsync("initialize", guideRoot);
+        }
+        if (module is not null && expandAllPending)
+        {
+            expandAllPending = false;
+            await module.InvokeVoidAsync("expandAll", guideRoot);
+        }
+        if (module is not null && pendingChapter is not null)
+        {
+            var chapter = pendingChapter; pendingChapter = null;
+            await module.InvokeVoidAsync("scrollToChapter", "guide-" + chapter);
+        }
+    }
+    private bool CanOpenPage(UserGuidePage? page) => page?.Route is not null &&
+        (page.Route != "account/security" || LocalSession.IsAuthenticated) &&
+        (page.PageKey is null || (PageAvailability.HasAccess(page.PageKey) && PageAvailability.IsEnabled(page.PageKey)));
+    private void SearchChanged(ChangeEventArgs e) { search = e.Value?.ToString() ?? ""; activeChapter = ""; contentCollapsed = false; expandAllPending = true; }
+    private void ClearSearch() { search = ""; activeChapter = ""; }
+    private void ChangeRole(ChangeEventArgs e) => SelectRole(e.Value?.ToString() ?? "User");
+    private void SelectRole(string value) { role = value; ClearSearch(); selectedPageId = role == "Manager" ? "manager-overview" : "overview"; contentCollapsed = false; }
+    private void ResetView() { pagesCollapsed = tocCollapsed = contentCollapsed = false; expandAllPending = true; }
+    private void SelectPage(string id) { selectedPageId = id; activeChapter = ""; contentCollapsed = false; }
+    private void GoToChapter(string id)
+    {
+        activeChapter = id; contentCollapsed = false; pendingChapter = id;
+    }
+    public async ValueTask DisposeAsync()
+    {
+        if (module is null) return;
+        try { await module.InvokeVoidAsync("dispose", guideRoot); await module.DisposeAsync(); } catch (JSDisconnectedException) { }
+    }
+}

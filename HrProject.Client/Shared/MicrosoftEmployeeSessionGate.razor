@@ -1,0 +1,78 @@
+@implements IDisposable
+@inject HttpClient Http
+@inject NavigationManager Navigation
+
+@if (isLinked)
+{
+    @ChildContent
+}
+else if (loadFailed)
+{
+    <main class="loading-dialog" role="alert">
+        <p>ตรวจสอบข้อมูลพนักงานไม่สำเร็จ กรุณาลองอีกครั้ง</p>
+        <button type="button" class="btn btn-primary" @onclick="CheckEmployee">ลองอีกครั้ง</button>
+    </main>
+}
+else
+{
+    <div class="loading-overlay" role="status">
+        <div class="loading-dialog">
+            <span class="loading-dialog-title">กำลังตรวจสอบข้อมูลพนักงาน</span>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public RenderFragment? ChildContent { get; set; }
+
+    private readonly CancellationTokenSource cancellation = new();
+    private bool isLinked;
+    private bool loadFailed;
+
+    protected override Task OnInitializedAsync() => CheckEmployee();
+
+    private async Task CheckEmployee()
+    {
+        loadFailed = false;
+        var token = cancellation.Token;
+        try
+        {
+            using var response = await Http.GetAsync("api/auth/me", token);
+            if (token.IsCancellationRequested) return;
+            if (response.StatusCode == System.Net.HttpStatusCode.Forbidden)
+            {
+                ReturnToLogin();
+                return;
+            }
+
+            response.EnsureSuccessStatusCode();
+            var user = await response.Content.ReadFromJsonAsync<CurrentMicrosoftUserDto>(token);
+            if (token.IsCancellationRequested) return;
+            isLinked = user is { IsEmployeeLinked: true } && !string.IsNullOrWhiteSpace(user.EmployeeId);
+            if (!isLinked) ReturnToLogin();
+        }
+        catch (AccessTokenNotAvailableException exception) when (!token.IsCancellationRequested)
+        {
+            exception.Redirect();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception) when (!token.IsCancellationRequested)
+        {
+            loadFailed = true;
+        }
+    }
+
+    private void ReturnToLogin()
+    {
+        var path = "/" + Navigation.ToBaseRelativePath(Navigation.Uri);
+        Navigation.NavigateToApp($"login?returnUrl={Uri.EscapeDataString(path)}", replace: true);
+    }
+
+    public void Dispose()
+    {
+        cancellation.Cancel();
+        cancellation.Dispose();
+    }
+}

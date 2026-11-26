@@ -84,7 +84,7 @@ public sealed class LeaveQuotaAnnualReportsController(
             LEFT JOIN LATERAL
             (
                 SELECT COALESCE(SUM(allocation.allocated_hours), 0) AS used_hours
-                FROM public.leave_document_quota_allocations allocation
+                FROM public.leave_quota_effective_allocations allocation
                 WHERE allocation.employee_id = key.employee_id
                   AND allocation.leave_type_id = key.leave_type_id
                   AND (allocation.source_quota_year = key.quota_year OR allocation.leave_year = key.quota_year)

@@ -58,7 +58,8 @@ public sealed record AttendanceEventTypeMasterDto(
     bool CountsAsWorkTime,
     int DisplayOrder,
     bool IsActive,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    bool AllowCoverageWithOfficeScan = false);
 
 public sealed record SaveAttendanceEventTypeMasterRequest(
     string Code,
@@ -66,7 +67,8 @@ public sealed record SaveAttendanceEventTypeMasterRequest(
     string? NameEn,
     bool CountsAsWorkTime,
     int DisplayOrder,
-    bool IsActive);
+    bool IsActive,
+    bool? AllowCoverageWithOfficeScan = null);
 
 public sealed record WorkScheduleDayDto(
     int IsoDayOfWeek,

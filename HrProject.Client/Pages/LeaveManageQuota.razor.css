@@ -60,3 +60,10 @@
 .btn-danger { color: #fff; background: #dc2626; border: 1px solid #dc2626; }
 .btn-danger:hover:not(:disabled) { background: #b91c1c; }
 @media (max-width: 640px) { .form-grid, .quota-search-grid { grid-template-columns: 1fr; }.full-width { grid-column: auto; } }
+
+@media (min-width: 768px) {
+    .quota-table th, .quota-employee-table th,
+    .quota-table td, .quota-employee-table td:nth-child(5),
+    .quota-employee-table td:nth-child(6),
+    .quota-employee-table td:nth-child(7) { white-space: nowrap; }
+}

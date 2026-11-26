@@ -17,23 +17,24 @@
         </div>
     </header>
 
-    <section class="annual-summary-grid">
-        <article><span>เหลือจากปีก่อน</span><strong>@FormatHours(DisplayItems.Sum(x => x.PreviousYearRemainingHours))</strong></article>
-        <article><span>เพิ่มใหม่</span><strong>@FormatHours(DisplayItems.Sum(x => x.NewlyAddedHours))</strong></article>
-        <article><span>คงเหลือปัจจุบัน</span><strong>@FormatHours(DisplayItems.Sum(x => x.CurrentRemainingHours))</strong></article>
-        <article class="excess"><span>ส่วนเกิน</span><strong>@FormatHours(DisplayItems.Sum(x => x.ExcessHours))</strong></article>
-    </section>
-
     @if (selectedEmployee is null)
     {
-        <section class="content-card annual-criteria-card">
+        <section class="content-card annual-criteria-card search-filter-card">
             <div class="content-card-header">ค้นหารายงาน</div>
-            <div class="content-card-body annual-criteria-grid">
-                <label>คำค้นหา<input type="search" placeholder="รหัส ชื่อพนักงาน หรือแผนก" @bind="searchText" @bind:event="oninput" @bind:after="ApplyFilters" /></label>
-                <label>ประเภทการลา<SearchableSelect><select @bind="selectedLeaveTypeId" @bind:after="ApplyFilters"><option value="">ทั้งหมด</option>@foreach (var leaveType in LeaveTypeOptions) { <option value="@leaveType.Id">@leaveType.Name</option> }</select></SearchableSelect></label>
-                <label>ปีโควต้า<SearchableSelect><select @bind="selectedYear" @bind:after="LoadReport">@foreach (var year in Years) { <option value="@year">@year</option> }</select></SearchableSelect></label>
-                <label class="annual-check"><input type="checkbox" @bind="showExcessOnly" @bind:after="ApplyFilters" />แสดงเฉพาะรายการที่มีส่วนเกิน</label>
-                <button class="btn btn-reset" type="button" @onclick="ResetFilters">ล้างข้อมูล</button>
+            <div class="content-card-body">
+                <SearchFilterBar HasActiveFilters="@(selectedLeaveTypeId.Length > 0 || selectedYear != DateTime.Today.Year || showExcessOnly)">
+                    <Primary>
+                        <input class="filter-keyword" aria-label="คำค้นหา" type="search" placeholder="รหัส ชื่อพนักงาน หรือแผนก" @bind="searchText" @bind:event="oninput" @bind:after="ApplyFilters" />
+                    </Primary>
+                    <Filters>
+                        <div class="annual-criteria-grid">
+                            <label>ประเภทการลา<SearchableSelect><select @bind="selectedLeaveTypeId" @bind:after="ApplyFilters"><option value="">ทั้งหมด</option>@foreach (var leaveType in LeaveTypeOptions) { <option value="@leaveType.Id">@leaveType.Name</option> }</select></SearchableSelect></label>
+                            <label>ปีโควต้า<SearchableSelect><select @bind="selectedYear" @bind:after="LoadReport">@foreach (var year in Years) { <option value="@year">@year</option> }</select></SearchableSelect></label>
+                            <label class="annual-check"><input type="checkbox" @bind="showExcessOnly" @bind:after="ApplyFilters" />แสดงเฉพาะรายการที่มีส่วนเกิน</label>
+                            <button class="btn btn-reset" type="button" @onclick="ResetFilters">ล้างข้อมูล</button>
+                        </div>
+                    </Filters>
+                </SearchFilterBar>
             </div>
         </section>
 
@@ -45,14 +46,14 @@
                 else
                 {
                     <div class="table-responsive">
-                        <table class="table employee-table annual-report-table">
-                            <thead><tr><th>รหัสพนักงาน</th><th>พนักงาน</th><th>แผนก</th><th>เหลือจากปีก่อน (ชั่วโมง)</th><th>เพิ่มใหม่ (ชั่วโมง)</th><th>คงเหลือปัจจุบัน (ชั่วโมง)</th><th>ส่วนเกิน (ชั่วโมง)</th><th>วันที่ประมวลผล</th><th></th></tr></thead>
+                        <table class="table employee-table annual-report-table mobile-card-table">
+                            <thead><tr><th>รหัสพนักงาน</th><th class="person-name-column">พนักงาน</th><th>แผนก</th><th>เหลือจากปีก่อน (ชั่วโมง)</th><th>เพิ่มใหม่ (ชั่วโมง)</th><th>คงเหลือปัจจุบัน (ชั่วโมง)</th><th>ส่วนเกิน (ชั่วโมง)</th><th>วันที่ประมวลผล</th><th></th></tr></thead>
                             <tbody>
                                 @if (filteredEmployees.Count == 0) { <tr><td colspan="9" class="no-results">ไม่พบข้อมูลตามเงื่อนไข</td></tr> }
                                 @foreach (var employee in PagedEmployees)
                                 {
                                     <tr class="annual-employee-row" tabindex="0" @onclick="() => OpenEmployee(employee)" @onkeydown="args => HandleEmployeeRowKey(args, employee)">
-                                        <td>@EmployeeCodeFormat.Display(employee.EmployeeId)</td><td><strong>@employee.EmployeeName</strong></td><td>@Display(employee.Department)</td>
+                                        <td>@EmployeeCodeFormat.Display(employee.EmployeeId)</td><td class="person-name-column"><strong>@employee.EmployeeName</strong></td><td>@Display(employee.Department)</td>
                                         <td>@employee.PreviousYearRemainingHours.ToString("0.##")</td><td class="annual-added">@employee.NewlyAddedHours.ToString("0.##")</td><td class="annual-current">@employee.CurrentRemainingHours.ToString("0.##")</td>
                                         <td><span class="annual-excess-pill @(employee.ExcessHours > 0 ? "has-excess" : null)">@employee.ExcessHours.ToString("0.##")</span></td><td>@(employee.ProcessedAt?.LocalDateTime.ToString("dd/MM/yyyy HH:mm") ?? "-")</td><td><span class="annual-view-link">ดูรายละเอียด ›</span></td>
                                     </tr>
@@ -75,7 +76,7 @@
             <div class="content-card-header">รายละเอียดแยกตามประเภทการลา <span class="result-count">@SelectedEmployeeItems.Count รายการ</span></div>
             <div class="content-card-body">
                 <div class="table-responsive">
-                    <table class="table employee-table annual-report-table">
+                    <table class="table employee-table annual-report-table mobile-card-table">
                         <thead><tr><th>ประเภทการลา</th><th>เหลือจากปีก่อน (ชั่วโมง)</th><th>เพิ่มใหม่ (ชั่วโมง)</th><th>คงเหลือปัจจุบัน (ชั่วโมง)</th><th>ส่วนเกิน (ชั่วโมง)</th><th>วันที่ประมวลผล</th></tr></thead>
                         <tbody>@foreach (var item in SelectedEmployeeItems) { <tr><td><strong>@item.LeaveTypeName</strong></td><td>@item.PreviousYearRemainingHours.ToString("0.##")</td><td class="annual-added">@item.NewlyAddedHours.ToString("0.##")</td><td class="annual-current">@item.CurrentRemainingHours.ToString("0.##")</td><td><span class="annual-excess-pill @(item.ExcessHours > 0 ? "has-excess" : null)">@item.ExcessHours.ToString("0.##")</span></td><td>@(item.ProcessedAt?.LocalDateTime.ToString("dd/MM/yyyy HH:mm") ?? "-")</td></tr> }</tbody>
                     </table>
@@ -108,21 +109,6 @@
             .Where(item => string.Equals(item.EmployeeId, selectedEmployee.EmployeeId, StringComparison.OrdinalIgnoreCase))
             .OrderBy(item => item.LeaveTypeName)
             .ToList();
-    private IEnumerable<LeaveQuotaAnnualReportDto> DisplayItems
-    {
-        get
-        {
-            if (selectedEmployee is not null)
-            {
-                return SelectedEmployeeItems;
-            }
-
-            var employeeIds = filteredEmployees
-                .Select(employee => employee.EmployeeId)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            return filteredItems.Where(item => employeeIds.Contains(item.EmployeeId));
-        }
-    }
     private string EmployeeInitial => string.IsNullOrWhiteSpace(selectedEmployee?.EmployeeName)
         ? "?"
         : selectedEmployee.EmployeeName.Trim()[0].ToString();
@@ -228,7 +214,6 @@
     }
 
     private static string Display(string? value) => string.IsNullOrWhiteSpace(value) ? "-" : value;
-    private static string FormatHours(decimal value) => $"{value:0.##} ชั่วโมง";
     private static string Csv(string? value) => "\"" + (value ?? string.Empty).Replace("\"", "\"\"") + "\"";
     private static int EmployeeSortKey(string value) => int.TryParse(value, out var result) ? result : int.MaxValue;
 

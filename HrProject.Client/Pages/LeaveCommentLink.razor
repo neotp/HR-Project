@@ -18,11 +18,11 @@
         {
             var destination = await Http.GetFromJsonAsync<LeaveCommentLinkDestinationDto>(
                 $"api/leave-comment-links/{CommentId}");
-            Navigation.NavigateTo(destination?.Url ?? "/leave/all-documents", replace: true);
+            Navigation.NavigateToApp(destination?.Url ?? "leave/all-documents", replace: true);
         }
         catch
         {
-            Navigation.NavigateTo("/leave/all-documents", replace: true);
+            Navigation.NavigateToApp("leave/all-documents", replace: true);
         }
     }
 }

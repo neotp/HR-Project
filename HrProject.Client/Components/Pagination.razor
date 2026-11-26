@@ -2,13 +2,13 @@
 {
     <div class="paging-bar" aria-label="การแบ่งหน้า">
         <div class="paging-summary">
-            แสดง @StartItem-@EndItem จาก @TotalItems รายการ
+            แสดง @StartItem.ToString("N0")-@EndItem.ToString("N0") จาก @TotalItems.ToString("N0") รายการ
             <label>
                 ต่อหน้า
                 <SearchableSelect><select value="@PageSize" @onchange="ChangePageSize">
                     @foreach (var size in PageSizeOptions)
                     {
-                        <option value="@size">@size</option>
+                        <option value="@size">@size.ToString("N0")</option>
                     }
                 </select></SearchableSelect>
             </label>
@@ -18,7 +18,7 @@
             <button type="button" disabled="@(SafePage <= 1)" @onclick="() => GoToPage(SafePage - 1)" aria-label="หน้าก่อนหน้า">‹</button>
             @foreach (var pageNumber in VisiblePages)
             {
-                <button type="button" class="@(pageNumber == SafePage ? "active" : null)" @onclick="() => GoToPage(pageNumber)">@pageNumber</button>
+                <button type="button" class="@(pageNumber == SafePage ? "active" : null)" @onclick="() => GoToPage(pageNumber)">@pageNumber.ToString("N0")</button>
             }
             <button type="button" disabled="@(SafePage >= TotalPages)" @onclick="() => GoToPage(SafePage + 1)" aria-label="หน้าถัดไป">›</button>
             <button type="button" disabled="@(SafePage >= TotalPages)" @onclick="() => GoToPage(TotalPages)" aria-label="หน้าสุดท้าย">»</button>

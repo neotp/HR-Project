@@ -11,6 +11,8 @@ public sealed class LocalOrMicrosoftAuthorizationMessageHandler(
         HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var localToken = await localSession.GetAccessTokenAsync(cancellationToken);
+        if (localSession.SessionExpired)
+            return new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized) { RequestMessage = request };
         HttpRequestMessage? retryRequest = null;
         if (!string.IsNullOrWhiteSpace(localToken))
         {
