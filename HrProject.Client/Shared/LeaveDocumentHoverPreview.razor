@@ -81,6 +81,7 @@
         "APPROVED" => "อนุมัติแล้ว",
         "REJECTED" => "ไม่อนุมัติ",
         "EDIT_REQUESTED" => "ขอแก้ไข",
+        "CANCEL_REQUESTED" => "ขอยกเลิก",
         "CANCELLED" => "ยกเลิก",
         _ => status
     };
@@ -89,7 +90,7 @@
         "APPROVED" => "approved",
         "REJECTED" => "rejected",
         "EDIT_REQUESTED" => "editing",
-        "CANCELLED" => "cancelled",
+        "CANCELLED" or "CANCEL_REQUESTED" => "cancelled",
         _ => "pending"
     };
 }

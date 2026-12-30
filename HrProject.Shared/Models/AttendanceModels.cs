@@ -79,6 +79,12 @@ public sealed record AttendanceResponseRequest(
     IReadOnlyList<AttendanceAttachmentUploadDto>? Attachments,
     IReadOnlyList<string>? IssueTypes = null);
 
+public sealed record UpdateAttendanceResponseRequest(
+    string ResponseText,
+    string OriginalResponseText,
+    IReadOnlyList<AttendanceAttachmentUploadDto>? Attachments = null,
+    int? OriginalAttachmentCount = null);
+
 public sealed record AttendanceAttachmentUploadDto(
     string FileName,
     string ContentType,
@@ -146,13 +152,19 @@ public sealed record AttendanceReviewItemDto(
     bool TimeAdjustmentPending = false)
 {
     public IReadOnlyList<AttendanceCalendarItemDto> CalendarItems { get; init; } = [];
+    public string EmployeeEnglishName { get; init; } = string.Empty;
 }
 
 public sealed record AdjustAttendanceRequest(
     IReadOnlyList<string> IssueTypes,
     string Reason,
     TimeOnly? StartTime = null,
-    TimeOnly? EndTime = null);
+    TimeOnly? EndTime = null,
+    int? LateMinutes = null,
+    int? MissingMinutes = null)
+{
+    public const int MaxMinutesPerDay = 24 * 60;
+}
 
 public sealed record ReviewAttendanceResponseRequest(
     string Decision,

@@ -1,8 +1,9 @@
 @page "/leave/request-quota"
 @inject HttpClient Http
+@inject IJSRuntime JS
 @inject HrProject.Client.Services.LoadingState LoadingState
 
-<PageTitle>ขอวันลาเพิ่ม | HR Project</PageTitle>
+<PageTitle>ขอวันลาเพิ่ม | HR Management</PageTitle>
 
 <section class="manage-page quota-request-page">
     <header class="page-header-card">
@@ -21,7 +22,7 @@
             <SearchFilterBar HasActiveFilters="@(selectedLeaveTypes.Count > 0 || selectedStatuses.Count > 0)">
                 <Primary>
                     <input type="search" class="filter-keyword" aria-label="คำค้นหา" @bind="searchText" @bind:event="oninput" @bind:after="Filter"
-                                               placeholder="เลขที่คำขอ ประเภท หรือเหตุผล" />
+                                               placeholder="เลขที่คำขอ ชื่อพนักงาน ผู้สร้าง หรือเหตุผล" />
                 </Primary>
                 <Filters>
                     <div class="criteria-grid">
@@ -56,8 +57,8 @@
                 {
                     <div class="bulk-toolbar">
                         <label class="bulk-select-all">
-                            <span>เลือกทั้งหมด</span>
-                            <input type="checkbox" aria-label="เลือกทั้งหมดในหน้านี้" checked="@AreAllPageItemsSelected" @onchange="ToggleCurrentPage" />
+                            <span>เลือกทั้งหมดทุกหน้า</span>
+                            <input type="checkbox" aria-label="เลือกทั้งหมดทุกหน้าตามตัวกรอง" checked="@AreAllMatchingItemsSelected" disabled="@(isBulkReviewing || SelectableRequestIds.Count == 0)" @onchange="ToggleAllMatching" />
                         </label>
                         @if (!string.IsNullOrWhiteSpace(bulkMessage))
                         {
@@ -78,72 +79,76 @@
                         }
                     </div>
                 }
-                <div class="table-responsive">
-                    <table class="table employee-table request-table mobile-card-table">
+                <div class="table-responsive horizontal-data-table" tabindex="0" role="region" aria-label="ตารางคำขอเพิ่มโควต้าวันลา">
+                    <table class="table employee-table request-table">
                         <thead>
                             <tr>
                                 @if (CanApproveQuotaRequest || CanRejectQuotaRequest)
                                 {
-                                    <th class="select-column"><input type="checkbox" aria-label="เลือกทั้งหมดในหน้านี้" checked="@AreAllPageItemsSelected" @onchange="ToggleCurrentPage" /></th>
+                                    <th class="select-column"><input type="checkbox" aria-label="เลือกทั้งหมดทุกหน้าตามตัวกรอง" checked="@AreAllMatchingItemsSelected" disabled="@(isBulkReviewing || SelectableRequestIds.Count == 0)" @onchange="ToggleAllMatching" /></th>
                                 }
                                 <th>เลขที่คำขอ</th>
-                                <th class="person-name-column">ชื่อพนักงาน</th>
-                                <th>ประเภทการลา</th>
-                                <th>จำนวนที่ขอ</th>
-                                <th>จำนวนที่อนุมัติ</th>
-                                <th>เหตุผล</th>
+                                <th>ผู้สร้างคำขอ</th>
+                                <th>จำนวนผู้ขอ</th>
                                 <th>วันที่ขอ</th>
                                 <th>สถานะ</th>
-                                <th></th>
+                                @if (CanViewCheckerColumn)
+                                {
+                                    <th>Checker</th>
+                                }
                             </tr>
                         </thead>
                         <tbody>
                             @if (filteredRequests.Count == 0)
                             {
-                                <tr><td colspan="@(CanApproveQuotaRequest || CanRejectQuotaRequest ? 10 : 9)" class="no-results">ไม่พบคำขอเพิ่มโควต้าวันลา</td></tr>
+                                <tr><td colspan="@RequestColumnCount" class="no-results">ไม่พบคำขอเพิ่มโควต้าวันลา</td></tr>
                             }
                             else
                             {
                                 @foreach (var request in PagedRequests)
                                 {
-                                    <tr class="quota-request-row @(CanApproveQuotaRequest || CanRejectQuotaRequest ? "has-selection" : null) @(expandedCommentRequestId == request.Id ? "comment-row-open" : null)">
+                                    <tr class="quota-request-row @(expandedCommentRequestId == request.Id ? "comment-row-open" : null)">
                                         @if (CanApproveQuotaRequest || CanRejectQuotaRequest)
                                         {
-                                            <td class="select-column quota-request-select"><input type="checkbox" aria-label="เลือก @request.RequestNo" disabled="@(!CanReviewRequest(request))" checked="@selectedIds.Contains(request.Id)" @onchange="eventArgs => ToggleItem(request.Id, (bool?)eventArgs.Value == true)" /></td>
+                                            <td class="select-column quota-request-select"><input type="checkbox" aria-label="เลือก @request.RequestNo" disabled="@(isBulkReviewing || !CanReviewRequest(request))" checked="@selectedIds.Contains(request.Id)" @onchange="eventArgs => ToggleItem(request.Id, (bool?)eventArgs.Value == true)" /></td>
                                         }
-                                        <td class="quota-request-number">
+                                        <td class="quota-request-number" data-mobile-label="เลขที่คำขอ">
                                             <CommentToggleButton CommentCount="@request.CommentCount"
                                                                  IsExpanded="@(expandedCommentRequestId == request.Id)"
                                                                  AriaLabel="@($"ความคิดเห็นของ {request.RequestNo}")"
                                                                  OnToggle="() => ToggleComments(request.Id)" />
-                                            <LeaveQuotaRequestHoverPreview Request="@request" EmployeeName="@EmployeeName(request.EmployeeId)" EmployeeDepartment="@EmployeeDepartment(request.EmployeeId)"><button class="request-number" type="button" @onclick="() => OpenRequest(request)">@request.RequestNo</button></LeaveQuotaRequestHoverPreview>
-                                        </td>
-                                        <td class="person-name-column quota-request-employee">@EmployeeName(request.EmployeeId)</td>
-                                        <td class="quota-request-type">@request.LeaveTypeName</td>
-                                        <td class="quota-request-hours">@request.RequestedHours.ToString("0.##") ชั่วโมง <small>(@HoursToDays(request.RequestedHours) วัน)</small></td>
-                                        <td class="quota-request-approved">
-                                            @if (request.Status == "PENDING")
+                                            @if (request.Items.Count > 0)
                                             {
-                                                <span>@request.RequestedHours.ToString("0.##") ชั่วโมง <small>(@HoursToDays(request.RequestedHours) วัน)</small></span>
-                                            }
-                                            else if (request.ApprovedHours.HasValue)
-                                            {
-                                                <span>@request.ApprovedHours.Value.ToString("0.##") ชั่วโมง <small>(@HoursToDays(request.ApprovedHours.Value) วัน)</small></span>
+                                                <button class="request-number" type="button" @onclick="() => OpenRequest(request)">@request.RequestNo</button>
                                             }
                                             else
                                             {
-                                                <span>-</span>
+                                                <LeaveQuotaRequestHoverPreview Request="@request" EmployeeName="@EmployeeName(request.EmployeeId)" EmployeeDepartment="@EmployeeDepartment(request.EmployeeId)"><button class="request-number" type="button" @onclick="() => OpenRequest(request)">@request.RequestNo</button></LeaveQuotaRequestHoverPreview>
                                             }
                                         </td>
-                                        <td class="quota-request-reason"><span class="reason-cell" title="@request.RequestReason">@request.RequestReason</span></td>
-                                        <td class="quota-request-date">@request.RequestedAt.LocalDateTime.ToString("dd/MM/yyyy HH:mm")</td>
-                                        <td class="quota-request-status"><span class="status-pill @StatusClass(request.Status)" data-status="@request.Status">@StatusText(request.Status)</span></td>
-                                        <td class="quota-request-action"><button class="btn-view-request" type="button" @onclick="() => OpenRequest(request)">ดูรายละเอียด</button></td>
+                                        <td class="quota-request-creator" data-mobile-label="ผู้สร้างคำขอ">@request.RequestedByName</td>
+                                        <td class="quota-request-count" data-mobile-label="จำนวนผู้ขอ">@Math.Max(1, request.Items.Count) คน</td>
+                                        <td class="quota-request-date" data-mobile-label="วันที่ขอ">@request.RequestedAt.LocalDateTime.ToString("dd/MM/yyyy HH:mm")</td>
+                                        <td class="quota-request-status" data-mobile-label="สถานะ"><span class="status-pill @StatusClass(request.Status)" data-status="@request.Status">@StatusText(request.Status)</span></td>
+                                        @if (CanViewCheckerColumn)
+                                        {
+                                            <td class="quota-request-checker" data-mobile-label="Checker">
+                                                @if (request.Check is { } check)
+                                                {
+                                                    <span class="status-pill approved">ตรวจแล้ว</span>
+                                                    <small class="checker-details">@check.CheckedByName · @FormatCheckTime(check.CheckedAt)</small>
+                                                }
+                                                else
+                                                {
+                                                    <span class="status-pill pending">ยังไม่ตรวจ</span>
+                                                }
+                                            </td>
+                                        }
                                     </tr>
                                     @if (expandedCommentRequestId == request.Id)
                                     {
                                         <tr class="comment-detail-row">
-                                            <td colspan="@(CanApproveQuotaRequest || CanRejectQuotaRequest ? 10 : 9)">
+                                            <td colspan="@RequestColumnCount">
                                                 <LeaveCommentThread EntityId="@request.Id"
                                                                     ApiPath="@($"api/leave-quota-requests/{request.Id}/comments")"
                                                                     DocumentLabel="@request.RequestNo"
@@ -166,7 +171,7 @@
 
 @if (isCreating)
 {
-    <div class="request-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="create-quota-request-title">
+    <div class="request-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="create-quota-request-title" inert="@(previewFileName is not null)">
         <section class="request-modal create-request-modal">
             <header class="request-modal-header">
                 <div>
@@ -176,7 +181,7 @@
                 <button class="modal-close" type="button" aria-label="ปิด" @onclick="CloseCreate">×</button>
             </header>
             <div class="request-modal-body">
-                <div class="form-grid readonly-grid">
+                <div class="form-grid">
                     <label>
                         ปีโควต้า
                         <SearchableSelect><select @bind="createQuotaYear">
@@ -205,7 +210,7 @@
                                         <th>ประเภทการลา</th>
                                         <th>จำนวนที่ขอ (ชั่วโมง)</th>
                                         <th>จำนวนวัน</th>
-                                        <th>เหตุผล</th>
+                                        <th>เหตุผล (ไม่บังคับ)</th>
                                         <th></th>
                                     </tr>
                                 </thead>
@@ -248,7 +253,7 @@
                                                 <td>@HoursToDays(row.RequestedHours) วัน</td>
                                                 <td>
                                                     <input class="row-reason" @bind="row.RequestReason"
-                                                           placeholder="เหตุผล" />
+                                                           placeholder="เหตุผล (ไม่บังคับ)" />
                                                 </td>
                                                 <td>
                                                     <button class="remove-employee" type="button"
@@ -263,6 +268,38 @@
                         </div>
                     </div>
                 </div>
+                <div class="quota-attachment">
+                    <label for="quota-attachment-file">แนบไฟล์ (ไม่บังคับ)</label>
+                    <InputFile id="quota-attachment-file" class="file-picker-input" @key="attachmentInputVersion"
+                               OnChange="SelectAttachments" accept="@LeaveQuotaRequestAttachment.Accept" multiple
+                               disabled="@(isSaving || isReadingAttachments)"
+                               aria-describedby="quota-attachment-hint" />
+                    <small id="quota-attachment-hint">@LeaveQuotaRequestAttachment.LimitsMessage รองรับ @LeaveQuotaRequestAttachment.SupportedTypesDescription</small>
+                    @if (isReadingAttachments)
+                    {
+                        <small role="status">กำลังอ่านไฟล์แนบ…</small>
+                    }
+                    @if (selectedAttachments.Count > 0)
+                    {
+                        <ul class="quota-attachment-list">
+                            @foreach (var file in selectedAttachments)
+                            {
+                                <li @key="file">
+                                    <span>@file.FileName</span>
+                                    <div class="quota-attachment-actions">
+                                        <button class="btn-view-request" type="button" @onclick="() => OpenAttachmentPreview(file)">ดูตัวอย่าง</button>
+                                        <button class="btn btn-reset" type="button" disabled="@(isSaving || isReadingAttachments)"
+                                                aria-label="@($"นำ {file.FileName} ออก")" @onclick="() => RemoveAttachment(file)">นำออก</button>
+                                    </div>
+                                </li>
+                            }
+                        </ul>
+                    }
+                    @if (attachmentError is not null)
+                    {
+                        <div class="save-error" role="alert">@attachmentError</div>
+                    }
+                </div>
                 @if (!string.IsNullOrWhiteSpace(saveError))
                 {
                     <div class="save-error" role="alert">@saveError</div>
@@ -270,7 +307,7 @@
             </div>
             <footer class="request-modal-footer">
                 <button class="btn btn-reset" type="button" @onclick="CloseCreate">ปิด</button>
-                <button class="btn btn-create" type="button" disabled="@isSaving" @onclick="SaveRequest">
+                <button class="btn btn-create" type="button" disabled="@(isSaving || isReadingAttachments)" @onclick="SaveRequest">
                     @(isSaving ? "กำลังส่งคำขอ..." : "ส่งคำขอ")
                 </button>
             </footer>
@@ -282,7 +319,8 @@
 {
     var canApprove = CanApproveRequest(selectedRequest);
     var canReject = CanRejectRequest(selectedRequest);
-    <div class="request-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="review-quota-request-title">
+    <div class="request-modal-overlay" role="dialog" aria-labelledby="review-quota-request-title"
+         aria-modal="@(calendarEmployee is null && previewFileName is null ? "true" : "false")">
         <section class="request-modal review-request-modal">
             <header class="request-modal-header">
                 <div>
@@ -292,20 +330,68 @@
                 <button class="modal-close" type="button" aria-label="ปิด" @onclick="CloseRequest">×</button>
             </header>
             <div class="request-modal-body">
+                @if (selectedRequest.Items.Count > 0)
+                {
+                    <div class="form-grid review-detail-grid">
+                        <label>ปีโควต้า<input value="@selectedRequest.QuotaYear" disabled /></label>
+                        <label>วันที่ขอ<input value="@selectedRequest.RequestedAt.LocalDateTime.ToString("dd/MM/yyyy HH:mm")" disabled /></label>
+                        <label>ผู้สร้างคำขอ<input value="@selectedRequest.RequestedByName" disabled /></label>
+                        <label>สถานะ<input value="@StatusText(selectedRequest.Status)" disabled /></label>
+                    </div>
+                    <div class="quota-review-items">
+                        <table>
+                            <thead>
+                                <tr><th>พนักงาน</th><th>ประเภทการลา</th><th>ชั่วโมงที่ขอ</th><th>เหตุผล</th><th>ชั่วโมงที่อนุมัติ</th></tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var item in selectedRequest.Items)
+                                {
+                                    <tr @key="item.Id">
+                                        <td>
+                                            @CalendarButton(item)
+                                            @EmployeeName(item.EmployeeId) <small>(@EmployeeCodeFormat.Display(item.EmployeeId))</small>
+                                        </td>
+                                        <td>@item.LeaveTypeName</td>
+                                        <td>@item.RequestedHours.ToString("0.##")</td>
+                                        <td>@item.RequestReason</td>
+                                        <td>
+                                            @if (canApprove)
+                                            {
+                                                <input type="number" min="0.01" step="0.01"
+                                                       aria-label="@($"ชั่วโมงอนุมัติของ {EmployeeName(item.EmployeeId)}")"
+                                                       disabled="@isReviewing" @bind="reviewItemHours[item.Id]" />
+                                            }
+                                            else
+                                            {
+                                                @(item.ApprovedHours?.ToString("0.##") ?? "–")
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
                 <div class="form-grid review-detail-grid">
-                    <label>พนักงาน<input value="@EmployeeName(selectedRequest.EmployeeId)" disabled /></label>
+                    @if (selectedRequest.Items.Count == 0)
+                    {
+                    <div class="quota-calendar-employee">
+                        @CalendarButton(selectedRequest)
+                        <label>พนักงาน<input value="@EmployeeName(selectedRequest.EmployeeId)" disabled /></label>
+                    </div>
                     <label>แผนก<input value="@EmployeeDepartment(selectedRequest.EmployeeId)" disabled /></label>
                     <label>ประเภทการลา<input value="@selectedRequest.LeaveTypeName" disabled /></label>
                     <label>ปีโควต้า<input value="@selectedRequest.QuotaYear" disabled /></label>
                     <label>จำนวนที่ขอ<input value="@($"{selectedRequest.RequestedHours:0.##} ชั่วโมง ({HoursToDays(selectedRequest.RequestedHours)} วัน)")" disabled /></label>
                     <label>วันที่ขอ<input value="@selectedRequest.RequestedAt.LocalDateTime.ToString("dd/MM/yyyy HH:mm")" disabled /></label>
+                    <label>ผู้สร้างคำขอ<input value="@selectedRequest.RequestedByName" disabled /></label>
                     <label class="full-width">เหตุผลในการขอ<textarea rows="3" disabled>@selectedRequest.RequestReason</textarea></label>
                     <label>สถานะ<input value="@StatusText(selectedRequest.Status)" disabled /></label>
                     <label>
                         จำนวนที่อนุมัติ (ชั่วโมง)
                         @if (canApprove)
                         {
-                            <input type="number" min="0.5" step="0.5" max="@selectedRequest.RequestedHours"
+                            <input type="number" min="0.5" step="0.5"
                                    disabled="@isReviewing" @bind="reviewApprovedHours" />
                             <small class="approved-day-preview">เท่ากับ @HoursToDays(reviewApprovedHours) วัน</small>
                         }
@@ -318,12 +404,55 @@
                             }
                         }
                     </label>
+                    }
                     <label class="full-width">
                         หมายเหตุการพิจารณา
                         <textarea rows="3" disabled="@(!(canApprove || canReject) || isReviewing)"
                                   @bind="reviewRemark" placeholder="@(canReject ? "กรณีไม่อนุมัติ กรุณาระบุเหตุผล" : null)"></textarea>
                     </label>
                 </div>
+                <div class="quota-check">
+                    @if (CanCheckQuotaRequest)
+                    {
+                        <label>
+                            <input type="checkbox" disabled="@(isSavingCheck || isReviewing)"
+                                   @bind:get="@(selectedRequest.Check is not null)" @bind:set="SaveCheck" />
+                            ตรวจแล้ว
+                        </label>
+                    }
+                    @if (selectedRequest.Check is { } check)
+                    {
+                        <small>ตรวจโดย @check.CheckedByName · @FormatCheckTime(check.CheckedAt)</small>
+                    }
+                    @if (checkError is not null)
+                    {
+                        <div class="save-error" role="alert">@checkError</div>
+                    }
+                </div>
+                @if (selectedRequest.Attachments.Count > 0)
+                {
+                    <div class="quota-attachment">
+                        <strong>ไฟล์แนบ (@selectedRequest.Attachments.Count)</strong>
+                        @foreach (var attachment in selectedRequest.Attachments)
+                        {
+                            <div @key="attachment.Id" class="quota-attachment-entry">
+                                <span>@attachment.FileName</span>
+                                <div class="quota-attachment-actions">
+                                    <button class="btn-view-request" type="button"
+                                            @onclick="() => OpenAttachmentPreview(selectedRequest.Id, attachment)">ดูตัวอย่าง</button>
+                                    <button class="btn-view-request" type="button" disabled="@isDownloadingAttachment"
+                                            @onclick="() => DownloadAttachment(selectedRequest.Id, attachment)">
+                                        @(downloadingAttachmentId == attachment.Id ? "กำลังดาวน์โหลด..." : "ดาวน์โหลด")
+                                    </button>
+                                </div>
+                            </div>
+                        }
+                        @if (downloadError is not null)
+                        {
+                            <div class="save-error" role="alert">@downloadError</div>
+                        }
+                    </div>
+                }
                 @if (!string.IsNullOrWhiteSpace(reviewError))
                 {
                     <div class="save-error" role="alert">@reviewError</div>
@@ -333,19 +462,36 @@
                 <button class="btn btn-reset" type="button" @onclick="CloseRequest">ปิด</button>
                 @if (canReject)
                 {
-                    <button class="btn btn-reject" type="button" disabled="@isReviewing" @onclick="RejectRequest">
+                    <button class="btn btn-reject" type="button" disabled="@(isReviewing || isSavingCheck)" @onclick="RejectRequest">
                         @(isReviewing ? "กำลังดำเนินการ..." : "ไม่อนุมัติ")
                     </button>
                 }
                 @if (canApprove)
                 {
-                    <button class="btn btn-approve" type="button" disabled="@isReviewing" @onclick="ApproveRequest">
+                    <button class="btn btn-approve" type="button" disabled="@(isReviewing || isSavingCheck)" @onclick="ApproveRequest">
                         @(isReviewing ? "กำลังดำเนินการ..." : "อนุมัติ")
                     </button>
                 }
             </footer>
         </section>
     </div>
+}
+
+@if (selectedRequest is not null && calendarEmployee is not null)
+{
+    <AttendanceCalendarPreview @key="calendarEmployee.Id"
+                               CalendarPath="@($"api/leave-quota-requests/{selectedRequest.Id}/items/{calendarEmployee.Id}/calendar")"
+                               EmployeeName="@EmployeeName(calendarEmployee.EmployeeId)"
+                               Floating="true"
+                               OnClose="() => calendarEmployee = null" />
+}
+
+@if (previewFileName is not null)
+{
+    <QuotaAttachmentPreview @key="((object?)previewPath ?? previewContent)"
+                            FileName="@previewFileName" Content="@previewContent" DownloadPath="@previewPath"
+                            Floating="@(selectedRequest is not null)"
+                            OnClose="CloseAttachmentPreview" />
 }
 
 @code {
@@ -360,10 +506,23 @@
     private readonly HashSet<long> selectedIds = [];
     private string? loadError;
     private string? saveError;
+    private readonly List<LeaveQuotaRequestAttachment> selectedAttachments = [];
+    private bool isReadingAttachments;
+    private int attachmentInputVersion;
+    private string? attachmentError;
+    private long? downloadingAttachmentId;
+    private bool isDownloadingAttachment => downloadingAttachmentId.HasValue;
+    private string? downloadError;
+    private string? previewFileName;
+    private byte[]? previewContent;
+    private string? previewPath;
+    private LeaveQuotaRequestDto? calendarEmployee;
+    private bool isSavingCheck;
+    private string? checkError;
     private string? reviewError;
     private string searchText = string.Empty;
     private readonly HashSet<string> selectedLeaveTypes = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> selectedStatuses = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> selectedStatuses = new(StringComparer.OrdinalIgnoreCase) { "PENDING" };
     private IReadOnlyList<CriteriaFilterOption> LeaveTypeFilterOptions => leaveTypes.Select(x => new CriteriaFilterOption(x.NameTh, x.NameTh)).ToList();
     private static readonly IReadOnlyList<CriteriaFilterOption> StatusFilterOptions = [new("PENDING", "รออนุมัติ"), new("APPROVED", "อนุมัติแล้ว"), new("REJECTED", "ไม่อนุมัติ"), new("CANCELLED", "ยกเลิก")];
     private readonly List<EmployeeQuotaRequestRow> employeeRequests = [];
@@ -375,6 +534,7 @@
     private long? expandedCommentRequestId;
     private LeaveQuotaRequestDto? selectedRequest;
     private decimal reviewApprovedHours;
+    private Dictionary<long, decimal> reviewItemHours = [];
     private string reviewRemark = string.Empty;
     private CurrentMicrosoftUserDto? currentUser;
     private int createQuotaYear = DateTime.Today.Year;
@@ -387,10 +547,14 @@
         .Take(pageSize);
     private string CurrentEmployeeId => currentUser?.EmployeeId ?? string.Empty;
     private string CurrentEmployeeName => currentUser?.EmployeeName ?? currentUser?.DisplayName ?? string.Empty;
-    private bool CanApproveQuotaRequest => allowedActions.Contains("APPROVE") || allowedActions.Contains("VIEW_ALL");
-    private bool CanRejectQuotaRequest => allowedActions.Contains("REJECT") || allowedActions.Contains("VIEW_ALL");
-    private List<LeaveQuotaRequestDto> PageSelectableRequests => PagedRequests.Where(CanReviewRequest).ToList();
-    private bool AreAllPageItemsSelected => PageSelectableRequests.Count > 0 && PageSelectableRequests.All(item => selectedIds.Contains(item.Id));
+    private bool CanApproveQuotaRequest => allowedActions.Contains("APPROVE");
+    private bool CanRejectQuotaRequest => allowedActions.Contains("REJECT");
+    private bool CanCheckQuotaRequest => allowedActions.Contains("CHECK");
+    private bool CanViewCheckerColumn => CanCheckQuotaRequest || CanApproveQuotaRequest || CanRejectQuotaRequest;
+    private int RequestColumnCount => 5 + (CanApproveQuotaRequest || CanRejectQuotaRequest ? 1 : 0) +
+        (CanViewCheckerColumn ? 1 : 0);
+    private List<long> SelectableRequestIds => filteredRequests.Where(CanReviewRequest).Select(item => item.Id).ToList();
+    private bool AreAllMatchingItemsSelected => selectedIds.Count > 0 && SelectableRequestIds.All(selectedIds.Contains);
 
     protected override async Task OnInitializedAsync()
     {
@@ -418,31 +582,47 @@
         }
     }
 
-    private async Task ReloadData()
+    private async Task ReloadData(bool preservePage = false)
     {
         requests = await Http.GetFromJsonAsync<List<LeaveQuotaRequestDto>>(
             "api/leave-quota-requests") ?? [];
-        Filter();
+        if (!preservePage) currentPage = 1;
+        RefreshResults();
     }
 
     private void Filter()
     {
         currentPage = 1;
+        RefreshResults();
+    }
+
+    private void RefreshResults()
+    {
+        var englishMatches = employees.Where(employee => employee.EnglishFullName.Contains(searchText, StringComparison.OrdinalIgnoreCase))
+            .Select(employee => employee.EmployeeCode).ToHashSet(StringComparer.OrdinalIgnoreCase);
         filteredRequests = requests.Where(request =>
-            (string.IsNullOrWhiteSpace(searchText) ||
-             request.RequestNo.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
-             EmployeeName(request.EmployeeId).Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
-             request.LeaveTypeName.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
-             request.RequestReason.Contains(searchText, StringComparison.OrdinalIgnoreCase)) &&
-            (selectedLeaveTypes.Count == 0 || selectedLeaveTypes.Contains(request.LeaveTypeName)) &&
+            RequestItems(request).Any(item =>
+                (selectedLeaveTypes.Count == 0 || selectedLeaveTypes.Contains(item.LeaveTypeName)) &&
+                (string.IsNullOrWhiteSpace(searchText) ||
+                 request.RequestNo.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
+                 request.RequestedByName.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
+                 EmployeeName(item.EmployeeId).Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
+                 englishMatches.Contains(item.EmployeeId) || englishMatches.Contains(request.RequestedBy) ||
+                 item.EmployeeId.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
+                 item.LeaveTypeName.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
+                 item.RequestReason.Contains(searchText, StringComparison.OrdinalIgnoreCase))) &&
             (selectedStatuses.Count == 0 || selectedStatuses.Contains(request.Status)))
             .ToList();
-        selectedIds.IntersectWith(filteredRequests.Where(item => item.Status == "PENDING").Select(item => item.Id));
+        currentPage = Pagination.ClampPage(currentPage, filteredRequests.Count, pageSize);
+        selectedIds.IntersectWith(SelectableRequestIds);
     }
 
     private void Reset()
     {
-        searchText = string.Empty; selectedLeaveTypes.Clear(); selectedStatuses.Clear();
+        searchText = string.Empty;
+        selectedLeaveTypes.Clear();
+        selectedStatuses.Clear();
+        selectedStatuses.Add("PENDING");
         Filter();
     }
     private Task SetLeaveTypeFilters(IReadOnlyCollection<string> values) { selectedLeaveTypes.Clear(); selectedLeaveTypes.UnionWith(values); Filter(); return Task.CompletedTask; }
@@ -456,7 +636,7 @@
     }
     private bool CanComment(LeaveQuotaRequestDto request) =>
         string.Equals(CurrentEmployeeId, request.RequestedBy, StringComparison.OrdinalIgnoreCase) ||
-        allowedActions.Contains("APPROVE") || allowedActions.Contains("REJECT");
+        CanApproveQuotaRequest || CanRejectQuotaRequest || CanCheckQuotaRequest;
     private bool IsOwnRequest(LeaveQuotaRequestDto request) =>
         string.Equals(CurrentEmployeeId, request.RequestedBy, StringComparison.OrdinalIgnoreCase);
     private bool CanReviewRequest(LeaveQuotaRequestDto request) =>
@@ -469,6 +649,7 @@
     private void OpenCreate()
     {
         employeeRequests.Clear();
+        ClearAttachments();
         createQuotaYear = DateTime.Today.Year;
         saveError = null;
         isCreating = true;
@@ -476,15 +657,16 @@
 
     private async Task SaveRequest()
     {
+        if (isSaving || isReadingAttachments) return;
+
         saveError = null;
         if (employeeRequests.Count == 0 ||
             employeeRequests.Any(row =>
                 string.IsNullOrWhiteSpace(row.EmployeeId) ||
                 row.LeaveTypeId <= 0 ||
-                row.RequestedHours <= 0 ||
-                string.IsNullOrWhiteSpace(row.RequestReason)))
+                row.RequestedHours <= 0))
         {
-            saveError = "กรุณาระบุประเภทการลา จำนวนชั่วโมง และเหตุผลของพนักงานแต่ละคนให้ครบถ้วน";
+            saveError = "กรุณาระบุประเภทการลาและจำนวนชั่วโมงของพนักงานแต่ละคนให้ครบถ้วน";
             return;
         }
 
@@ -508,8 +690,11 @@
                         row.RequestReason)).ToList(),
                 createQuotaYear,
                 CurrentEmployeeId,
-                CurrentEmployeeName);
-            var response = await Http.PostAsJsonAsync("api/leave-quota-requests/batch", request);
+                CurrentEmployeeName)
+            {
+                Attachments = selectedAttachments.ToArray()
+            };
+            using var response = await Http.PostAsJsonAsync("api/leave-quota-requests/batch", request);
             if (!response.IsSuccessStatusCode)
             {
                 var details = await response.Content.ReadAsStringAsync();
@@ -519,8 +704,9 @@
                 return;
             }
 
-            await ReloadData();
             isCreating = false;
+            ClearAttachments();
+            await ReloadData();
         }
         catch (Exception exception)
         {
@@ -534,22 +720,189 @@
 
     private void CloseCreate()
     {
-        if (!isSaving)
+        if (!isSaving && !isReadingAttachments)
+        {
             isCreating = false;
+            ClearAttachments();
+        }
+    }
+
+    private async Task SelectAttachments(InputFileChangeEventArgs args)
+    {
+        if (isReadingAttachments || isSaving) return;
+
+        attachmentError = null;
+        isReadingAttachments = true;
+        try
+        {
+            if (args.FileCount > LeaveQuotaRequestAttachment.MaxCount - selectedAttachments.Count)
+            {
+                attachmentError = LeaveQuotaRequestAttachment.LimitsMessage;
+                return;
+            }
+
+            var files = args.GetMultipleFiles(LeaveQuotaRequestAttachment.MaxCount);
+            if (files.Any(file => LeaveQuotaRequestAttachment.GetContentType(file.Name) is null ||
+                                  file.Size is <= 0 or > LeaveQuotaRequestAttachment.MaxBytes))
+            {
+                attachmentError = LeaveQuotaRequestAttachment.ValidationMessage;
+                return;
+            }
+            if (files.Sum(file => file.Size) + selectedAttachments.Sum(file => (long)file.Content.Length) >
+                LeaveQuotaRequestAttachment.MaxTotalBytes)
+            {
+                attachmentError = LeaveQuotaRequestAttachment.LimitsMessage;
+                return;
+            }
+
+            var addedFiles = new List<LeaveQuotaRequestAttachment>(files.Count);
+            foreach (var file in files)
+            {
+                await using var stream = file.OpenReadStream(LeaveQuotaRequestAttachment.MaxBytes);
+                var content = new byte[(int)file.Size];
+                await stream.ReadExactlyAsync(content);
+                addedFiles.Add(new LeaveQuotaRequestAttachment(file.Name, content));
+            }
+            selectedAttachments.AddRange(addedFiles);
+        }
+        catch (Exception)
+        {
+            attachmentError = "อ่านไฟล์แนบไม่สำเร็จ กรุณาเลือกไฟล์อีกครั้ง";
+        }
+        finally
+        {
+            attachmentInputVersion++;
+            isReadingAttachments = false;
+        }
+    }
+
+    private void RemoveAttachment(LeaveQuotaRequestAttachment file)
+    {
+        selectedAttachments.Remove(file);
+        attachmentError = null;
+    }
+
+    private void ClearAttachments()
+    {
+        selectedAttachments.Clear();
+        attachmentError = null;
+        attachmentInputVersion++;
     }
 
     private void OpenRequest(LeaveQuotaRequestDto request)
     {
         selectedRequest = request;
-        reviewApprovedHours = request.RequestedHours;
+        reviewApprovedHours = DefaultApprovedHours(request.RequestedHours);
+        reviewItemHours = request.Items.ToDictionary(item => item.Id, item => DefaultApprovedHours(item.RequestedHours));
         reviewRemark = string.Empty;
         reviewError = null;
+        downloadError = null;
+        checkError = null;
     }
 
     private void CloseRequest()
     {
-        if (!isReviewing)
-            selectedRequest = null;
+        if (!isReviewing && !isDownloadingAttachment && !isSavingCheck)
+            ClearRequestDetails();
+    }
+
+    private void ClearRequestDetails()
+    {
+        calendarEmployee = null;
+        CloseAttachmentPreview();
+        selectedRequest = null;
+    }
+
+    private RenderFragment CalendarButton(LeaveQuotaRequestDto item) => @<text>
+        @if (CanCheckQuotaRequest || CanApproveQuotaRequest || CanRejectQuotaRequest ||
+            string.Equals(CurrentEmployeeId, item.EmployeeId, StringComparison.OrdinalIgnoreCase))
+        {
+            <button class="quota-calendar-button" type="button" title="ดูปฏิทินการมาทำงาน"
+                    aria-label="@($"ดูปฏิทินการมาทำงานของ {EmployeeName(item.EmployeeId)}")"
+                    @onclick="() => calendarEmployee = item">
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                    <rect x="3" y="5" width="18" height="16" rx="2" />
+                    <path d="M7 3v4m10-4v4M3 10h18" />
+                </svg>
+            </button>
+        }
+    </text>;
+
+    private async Task SaveCheck(bool isChecked)
+    {
+        if (!CanCheckQuotaRequest || isSavingCheck || isReviewing || selectedRequest is not { } document) return;
+
+        isSavingCheck = true;
+        checkError = null;
+        try
+        {
+            using var response = await Http.PutAsJsonAsync($"api/leave-quota-requests/{document.Id}/check",
+                new SetLeaveQuotaCheckRequest(isChecked));
+            response.EnsureSuccessStatusCode();
+            var check = response.StatusCode == System.Net.HttpStatusCode.NoContent
+                ? null
+                : await response.Content.ReadFromJsonAsync<LeaveQuotaCheckDto>();
+            var updated = document with { Check = check };
+            selectedRequest = updated;
+            requests = requests.Select(row => row.Id == document.Id ? updated : row).ToList();
+            filteredRequests = filteredRequests.Select(row => row.Id == document.Id ? updated : row).ToList();
+        }
+        catch (Exception)
+        {
+            checkError = "บันทึกผลการตรวจไม่สำเร็จ กรุณาลองอีกครั้ง";
+        }
+        finally
+        {
+            isSavingCheck = false;
+        }
+    }
+
+    private void OpenAttachmentPreview(LeaveQuotaRequestAttachment attachment)
+    {
+        previewFileName = attachment.FileName;
+        previewContent = attachment.Content;
+        previewPath = null;
+    }
+
+    private void OpenAttachmentPreview(long requestId, LeaveQuotaAttachmentDto attachment)
+    {
+        previewFileName = attachment.FileName;
+        previewContent = null;
+        previewPath = AttachmentPath(requestId, attachment.Id);
+    }
+
+    private void CloseAttachmentPreview()
+    {
+        previewFileName = null;
+        previewContent = null;
+        previewPath = null;
+    }
+
+    private static string AttachmentPath(long requestId, long attachmentId) =>
+        $"api/leave-quota-requests/{requestId}/attachments/{attachmentId}";
+
+    private async Task DownloadAttachment(long requestId, LeaveQuotaAttachmentDto attachment)
+    {
+        if (isDownloadingAttachment) return;
+
+        downloadingAttachmentId = attachment.Id;
+        downloadError = null;
+        try
+        {
+            using var response = await Http.GetAsync(AttachmentPath(requestId, attachment.Id));
+            response.EnsureSuccessStatusCode();
+            await JS.InvokeVoidAsync("hrDownload.downloadBytes", attachment.FileName,
+                response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream",
+                await response.Content.ReadAsByteArrayAsync());
+        }
+        catch (Exception)
+        {
+            downloadError = "ดาวน์โหลดไฟล์แนบไม่สำเร็จ กรุณาลองอีกครั้ง";
+        }
+        finally
+        {
+            downloadingAttachmentId = null;
+        }
     }
 
     private Task ApproveRequest() => ReviewRequest(approve: true);
@@ -562,13 +915,15 @@
         bulkMessage = null;
     }
 
-    private void ToggleCurrentPage(ChangeEventArgs eventArgs)
+    private void ToggleAllMatching(ChangeEventArgs eventArgs)
     {
-        var selected = (bool?)eventArgs.Value == true;
-        foreach (var item in PageSelectableRequests)
-        {
-            if (selected) selectedIds.Add(item.Id); else selectedIds.Remove(item.Id);
-        }
+        if (isBulkReviewing)
+            return;
+
+        if (eventArgs.Value is true)
+            selectedIds.UnionWith(SelectableRequestIds);
+        else
+            selectedIds.ExceptWith(SelectableRequestIds);
         bulkMessage = null;
     }
 
@@ -583,14 +938,19 @@
         {
             try
             {
-                var payload = new ReviewLeaveQuotaRequest(request.RequestedHours, string.Empty, CurrentEmployeeId, CurrentEmployeeName);
+                var payload = new ReviewLeaveQuotaRequest(
+                    request.Items.Count == 0 ? request.RequestedHours : null, string.Empty, CurrentEmployeeId, CurrentEmployeeName)
+                {
+                    Items = request.Items.Count == 0 ? null :
+                        request.Items.Select(item => new LeaveQuotaApprovalItem(item.Id, item.RequestedHours)).ToList()
+                };
                 var response = await Http.PostAsJsonAsync($"api/leave-quota-requests/{request.Id}/approve", payload);
                 if (response.IsSuccessStatusCode) succeeded.Add(request.Id); else failed.Add(request.RequestNo);
             }
             catch { failed.Add(request.RequestNo); }
         }
         selectedIds.ExceptWith(succeeded);
-        await ReloadData();
+        await ReloadData(preservePage: true);
         bulkSucceeded = failed.Count == 0;
         bulkMessage = failed.Count == 0
             ? $"อนุมัติเพิ่มโควต้าเรียบร้อย {succeeded.Count} รายการ"
@@ -616,7 +976,7 @@
             catch { failed.Add(request.RequestNo); }
         }
         selectedIds.ExceptWith(succeeded);
-        await ReloadData();
+        await ReloadData(preservePage: true);
         bulkSucceeded = failed.Count == 0;
         bulkMessage = failed.Count == 0 ? $"ไม่อนุมัติคำขอเพิ่มโควต้าเรียบร้อย {succeeded.Count} รายการ" : $"สำเร็จ {succeeded.Count} รายการ; ไม่สำเร็จ: {string.Join(", ", failed)}";
         if (failed.Count == 0) bulkRejectRemark = string.Empty;
@@ -625,17 +985,21 @@
 
     private async Task ReviewRequest(bool approve)
     {
-        if (selectedRequest is null || isReviewing ||
+        if (selectedRequest is null || isReviewing || isSavingCheck ||
             !(approve ? CanApproveRequest(selectedRequest) : CanRejectRequest(selectedRequest)))
             return;
 
         var action = approve ? "approve" : "reject";
         var actionText = approve ? "อนุมัติ" : "ไม่อนุมัติ";
         reviewError = null;
-        if (approve &&
-            (reviewApprovedHours <= 0 || reviewApprovedHours > selectedRequest.RequestedHours))
+        if (approve && selectedRequest.Items.Count == 0 && reviewApprovedHours <= 0)
         {
-            reviewError = $"จำนวนที่อนุมัติต้องมากกว่า 0 และไม่เกิน {selectedRequest.RequestedHours:0.##} ชั่วโมง";
+            reviewError = "จำนวนที่อนุมัติต้องมากกว่า 0";
+            return;
+        }
+        if (approve && selectedRequest.Items.Any(item => reviewItemHours[item.Id] <= 0))
+        {
+            reviewError = "จำนวนที่อนุมัติของแต่ละคนต้องมากกว่า 0";
             return;
         }
         if (!approve && string.IsNullOrWhiteSpace(reviewRemark))
@@ -648,10 +1012,15 @@
         try
         {
             var payload = new ReviewLeaveQuotaRequest(
-                approve ? reviewApprovedHours : null,
+                approve && selectedRequest.Items.Count == 0 ? reviewApprovedHours : null,
                 reviewRemark,
                 CurrentEmployeeId,
-                CurrentEmployeeName);
+                CurrentEmployeeName)
+            {
+                Items = approve && selectedRequest.Items.Count > 0
+                    ? selectedRequest.Items.Select(item => new LeaveQuotaApprovalItem(item.Id, reviewItemHours[item.Id])).ToList()
+                    : null
+            };
             var response = await Http.PostAsJsonAsync(
                 $"api/leave-quota-requests/{selectedRequest.Id}/{action}", payload);
             if (!response.IsSuccessStatusCode)
@@ -663,8 +1032,8 @@
                 return;
             }
 
-            selectedRequest = null;
-            await ReloadData();
+            ClearRequestDetails();
+            await ReloadData(preservePage: true);
         }
         catch (Exception exception)
         {
@@ -747,7 +1116,15 @@
             .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
             .Trim();
 
+    private static IReadOnlyList<LeaveQuotaRequestDto> RequestItems(LeaveQuotaRequestDto request) =>
+        request.Items.Count == 0 ? [request] : request.Items;
+
+    private static decimal DefaultApprovedHours(decimal requestedHours) =>
+        Math.Round(requestedHours, 0, MidpointRounding.AwayFromZero);
+
     private static string HoursToDays(decimal hours) => (hours / 8).ToString("0.##");
+    private static string FormatCheckTime(DateTimeOffset time) =>
+        time.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture);
     private static string StatusText(string status) => status switch
     {
         "PENDING" => "รออนุมัติ",

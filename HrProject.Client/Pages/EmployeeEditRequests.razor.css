@@ -38,14 +38,19 @@
 .request-attachment-section h3 { display:flex; align-items:center; gap:.5rem; margin:0 0 .65rem; color:#1e293b; font-size:.88rem; }
 .request-attachment-section h3 span { padding:.15rem .45rem; color:#1d4ed8; background:#dbeafe; border-radius:999px; font-size:.68rem; }
 .request-attachment-list { display:grid; gap:.45rem; }
-.request-attachment-list button { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:.65rem; width:100%; padding:.55rem .65rem; color:#334155; background:#fff; border:1px solid #dbe3ee; border-radius:.45rem; text-align:left; cursor:pointer; }
-.request-attachment-list button:hover:not(:disabled) { background:#eff6ff; border-color:#93c5fd; }
-.request-attachment-list button:disabled { opacity:.65; cursor:wait; }
+.request-attachment-row { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:.65rem; padding:.55rem .65rem; background:#fff; border:1px solid #dbe3ee; border-radius:.45rem; }
+.request-attachment-actions { grid-column: 2; display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; }
+@media (min-width: 576px) {
+    .request-attachment-row { grid-template-columns:auto minmax(0,1fr) auto; }
+    .request-attachment-actions { grid-column:auto; }
+}
+.request-attachment-download { padding:.25rem; color:#2563eb; background:none; border:0; font-size:.75rem; font-weight:700; }
+.request-attachment-download:hover:not(:disabled) { text-decoration:underline; }
+.request-attachment-download:disabled { opacity:.65; cursor:wait; }
 .request-attachment-icon { display:grid; width:1.8rem; height:1.8rem; place-items:center; color:#fff; background:#2563eb; border-radius:.4rem; font-weight:800; }
-.request-attachment-list button > span:nth-child(2) { min-width:0; display:grid; gap:.1rem; }
+.request-attachment-name { min-width:0; display:grid; gap:.1rem; }
 .request-attachment-list strong { overflow:hidden; color:#1e3a8a; font-size:.78rem; text-overflow:ellipsis; white-space:nowrap; }
 .request-attachment-list small { color:#64748b; font-size:.68rem; }
-.request-attachment-list em { color:#2563eb; font-size:.72rem; font-style:normal; font-weight:700; }
 .request-detail-body h3 { margin: 1.2rem 0 .75rem; color: #1e293b; font-size: 1rem; }
 .change-sections { display: grid; gap: .85rem; }
 .request-change-section { overflow: hidden; border: 1px solid #dbe3ee; border-radius: .6rem; }
@@ -55,13 +60,13 @@
 .employee-comparison-card.current { background: #f8fafc; }
 .employee-comparison-card.requested { background: #fff7ed; border-color: #fed7aa; }
 .employee-comparison-card h5 { margin: 0 0 .1rem; color: #1e293b; font-size: .9rem; }
-.employee-comparison-card label { display: grid; gap: .35rem; color: #334155; font-size: .8rem; font-weight: 600; }
-.employee-comparison-card label > span { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
-.employee-comparison-card input:disabled { width: 100%; min-height: 2.35rem; padding: .45rem .6rem; color: #475569; background: #e2e8f0; border: 1px solid #cbd5e1; border-radius: .4rem; font: inherit; opacity: 1; }
+.employee-comparison-card .comparison-field { display: grid; gap: .35rem; min-width: 0; color: #334155; font-size: .8rem; font-weight: 600; }
+.employee-comparison-card .comparison-field > span { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.employee-comparison-card .comparison-value { min-height: 2.35rem; padding: .45rem .6rem; color: #475569; background: #e2e8f0; border: 1px solid #cbd5e1; border-radius: .4rem; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
 .employee-comparison-card.requested .field-changed { padding: .55rem; background: #fff7ed; border: 1px solid #fb923c; border-radius: .45rem; box-shadow: 0 0 0 3px rgba(249,115,22,.08); }
 .employee-comparison-card.requested .field-changed > span { color: #c2410c; }
 .employee-comparison-card.requested .field-changed small { padding: .12rem .4rem; color: #fff; background: #f97316; border-radius: 999px; font-size: .62rem; white-space: nowrap; }
-.employee-comparison-card.requested input:disabled { color: #9a3412; background: #ffedd5; border-color: #fb923c; font-weight: 700; }
+.employee-comparison-card.requested .comparison-value { color: #9a3412; background: #ffedd5; border-color: #fb923c; }
 .profile-change-preview { display:grid; min-height:9rem; place-items:center; overflow:hidden; color:#64748b; background:#e2e8f0; border:1px dashed #94a3b8; border-radius:.55rem; font-size:.78rem; }
 .profile-change-preview img { width:8rem; height:8rem; margin:.6rem; object-fit:cover; border-radius:50%; box-shadow:0 0 0 3px #fff,0 0 0 4px #cbd5e1; }
 .employee-comparison-card.requested .profile-change-preview { background:#fff7ed; border-color:#fb923c; }

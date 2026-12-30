@@ -19,4 +19,9 @@ internal static class ThaiNameInput
         lastName = separator > 0 ? normalized[(separator + 1)..] : string.Empty;
         return firstName.Length > 0 && lastName.Length > 0;
     }
+
+    internal static (string FirstName, string LastName) SplitDraft(string? fullName) =>
+        TrySplit(fullName, out var firstName, out var lastName)
+            ? (firstName, lastName)
+            : (Normalize(fullName), string.Empty);
 }

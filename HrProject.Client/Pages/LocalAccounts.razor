@@ -2,7 +2,7 @@
 @inject HttpClient Http
 @inject NavPendingRefreshState PendingRefreshState
 
-<PageTitle>จัดการบัญชี | HR Project</PageTitle>
+<PageTitle>จัดการบัญชี | HR Management</PageTitle>
 
 <section class="manage-page local-account-page">
     <header class="page-header-card">
@@ -144,7 +144,7 @@
                 <label><span class="field-label">ชื่อผู้ใช้ <span class="required">*</span></span>
                     <input @bind="username" disabled="@IsResetMode" autocomplete="off" maxlength="100" placeholder="ชื่อที่ใช้เข้าสู่ระบบ" />
                 </label>
-                <div class="default-password-note">รหัสผ่านเริ่มต้น <strong>P@@ssw0rdSiS</strong> และระบบจะบังคับให้เจ้าของบัญชีเปลี่ยนรหัสผ่านเมื่อเข้าสู่ระบบ</div>
+                <div class="default-password-note">ระบบจะแสดงรหัสผ่านเริ่มต้นหลังบันทึก และเจ้าของบัญชีต้องเปลี่ยนรหัสผ่านเมื่อเข้าสู่ระบบ</div>
                 @if (!string.IsNullOrWhiteSpace(message))
                 {
                     <div class="account-message @(success ? "success" : "error")" role="status">@message</div>
@@ -159,6 +159,8 @@
         </section>
     </div>
 }
+
+<LocalInitialCredentialsDialog Credentials="@initialCredentials" OnClose="@(() => initialCredentials = null)" />
 
 <ConfirmActionDialog IsOpen="@(pendingStatusAccount is not null)"
                      IsBusy="@isSavingStatus"
@@ -188,6 +190,7 @@
     private bool isResetMode;
     private bool success;
     private LocalAccountDto? pendingStatusAccount;
+    private LocalInitialCredentialsDto? initialCredentials;
     private string? message;
     private string? loadError;
     private bool CanView => actions.Contains("VIEW_ACCOUNTS");
@@ -254,10 +257,13 @@
     private void FilterAccounts()
     {
         var term = accountSearch.Trim();
+        var englishMatches = employees.Where(employee => employee.EnglishFullName.Contains(term, StringComparison.OrdinalIgnoreCase))
+            .Select(employee => employee.EmployeeCode).ToHashSet(StringComparer.OrdinalIgnoreCase);
         filteredAccounts = term.Length == 0 ? accounts : accounts.Where(account =>
             account.EmployeeId.Contains(term, StringComparison.OrdinalIgnoreCase) ||
             EmployeeCodeFormat.Display(account.EmployeeId).Contains(term, StringComparison.OrdinalIgnoreCase) ||
             account.EmployeeName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+            englishMatches.Contains(account.EmployeeId) ||
             account.Username.Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
         var lastPage = Math.Max(1, (filteredAccounts.Count + accountPageSize - 1) / accountPageSize);
         accountPage = Math.Clamp(accountPage, 1, lastPage);
@@ -267,7 +273,7 @@
     {
         var employee = employees.FirstOrDefault(item => string.Equals(
             item.EmployeeCode, employeeId, StringComparison.OrdinalIgnoreCase));
-        username = employee?.EnglishFullName.Trim() ?? string.Empty;
+        username = employee?.ThaiFullName.Trim() ?? string.Empty;
         message = null;
     }
 
@@ -316,14 +322,16 @@
         try
         {
             var existed = SelectedAccount is not null;
-            var response = await Http.PostAsJsonAsync("api/local-auth/accounts",
+            using var response = await Http.PostAsJsonAsync("api/local-auth/accounts",
                 new CreateLocalAccountRequest(employeeId, username.Trim()));
             if (!response.IsSuccessStatusCode) { message = await ReadError(response, "บันทึกไม่สำเร็จ"); return; }
+            if (response.StatusCode != System.Net.HttpStatusCode.NoContent)
+                initialCredentials = await response.Content.ReadFromJsonAsync<LocalInitialCredentialsDto>();
             success = true;
             message = existed ? "รีเซ็ตรหัสผ่านเรียบร้อยแล้ว" : "สร้างบัญชี Local เรียบร้อยแล้ว";
+            isAccountModalOpen = false;
             await LoadAccounts();
             PendingRefreshState.RequestRefresh();
-            isAccountModalOpen = false;
         }
         catch (Exception exception) { message = $"บันทึกไม่สำเร็จ: {exception.Message}"; }
         finally { isSaving = false; }

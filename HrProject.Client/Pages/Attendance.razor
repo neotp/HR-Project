@@ -2,9 +2,10 @@
 @inject HttpClient Http
 @inject NavigationManager Navigation
 
-<PageTitle>ปฏิทินการมาทำงาน | HR Project</PageTitle>
-
-<section class="manage-page attendance-page">
+<section class="attendance-page @(IsTeamView ? null : "manage-page")">
+    @if (!IsTeamView)
+    {
+    <PageTitle>ปฏิทินการมาทำงาน | HR Management</PageTitle>
     <header class="page-header-card">
         <div class="page-header-content">
             <div class="page-header-text">
@@ -13,10 +14,16 @@
             </div>
         </div>
     </header>
+    }
 
-    @if (Notice == "unavailable")
+    @if (!IsTeamView && Notice == "unavailable")
     {
         <div class="attendance-link-notice">ไม่สามารถเปิดรายการที่ระบุได้ ระบบจึงแสดงปฏิทินการมาทำงานของคุณแทน</div>
+    }
+
+    @if (BulkEventResult is not null)
+    {
+        <div class="bulk-event-result" role="status">@BulkEventResult</div>
     }
 
     <section class="attendance-summary" aria-label="สรุปการมาทำงาน">
@@ -35,9 +42,14 @@
             <strong>@CountStatus(AttendanceStatus.Late)</strong>
             <span class="summary-unit">วัน</span>
         </article>
-        <article class="summary-card summary-away">
-            <span class="summary-label">ลา / ขาดงาน</span>
-            <strong>@AwayCount</strong>
+        <article class="summary-card summary-leave">
+            <span class="summary-label">ลา</span>
+            <strong>@LeaveDayCount</strong>
+            <span class="summary-unit">วัน</span>
+        </article>
+        <article class="summary-card summary-absent">
+            <span class="summary-label">ขาดงาน</span>
+            <strong>@CountStatus(AttendanceStatus.Absent)</strong>
             <span class="summary-unit">วัน</span>
         </article>
     </section>
@@ -46,35 +58,43 @@
         @if (IsLoadingCalendarData)
         {
             <div class="calendar-data-message loading-calendar-data">
-                กำลังโหลดเอกสารการลาและปฏิทินการทำงาน...
+                กำลังโหลดปฏิทินการมาทำงาน...
             </div>
         }
         else if (!string.IsNullOrWhiteSpace(LoadErrorMessage))
         {
-            <div class="calendar-data-message calendar-data-error">
-                @LoadErrorMessage
+            <div class="calendar-data-message calendar-data-error" role="alert">
+                <span>@LoadErrorMessage</span>
+                <button type="button" class="month-button" @onclick="LoadCalendar">ลองโหลดใหม่</button>
             </div>
         }
 
         <div class="calendar-toolbar">
             <div>
                 <h2>ปฏิทินการมาทำงาน</h2>
-                <p>เลือกวันที่เพื่อดูรายละเอียดเวลาเข้า-ออกงาน ใบลา และ Event ของคุณ</p>
+                <p>@(IsTeamView ? "เลือกวันที่เพื่อดูรายละเอียดเวลาเข้า-ออกงาน ใบลา และ Event" : "เลือกวันที่เพื่อดูรายละเอียดเวลาเข้า-ออกงาน ใบลา และ Event ของคุณ")</p>
             </div>
 
             <div class="calendar-toolbar-actions">
-                <button type="button" class="create-event-button" @onclick="OpenCreateEvent">+ สร้าง Event</button>
+                @if (!IsTeamView)
+                {
+                    <button type="button" class="create-event-button" @onclick="OpenCreateEvent">+ สร้าง Event</button>
+                    <button type="button" class="month-button" disabled="@(IsLoadingCalendarData || BulkEventTypes.Count == 0)"
+                            @onclick="OpenBulkEventForm">+ สร้างหลาย Event</button>
+                }
                 <div class="month-navigation">
                     <button type="button"
                             class="month-button month-arrow"
                             aria-label="เดือนก่อนหน้า"
+                            disabled="@IsLoadingCalendarData"
                             @onclick="ShowPreviousMonth">‹</button>
                     <div class="month-title" aria-live="polite">@MonthTitle</div>
                     <button type="button"
                             class="month-button month-arrow"
                             aria-label="เดือนถัดไป"
+                            disabled="@IsLoadingCalendarData"
                             @onclick="ShowNextMonth">›</button>
-                    <button type="button" class="month-button today-button" @onclick="ShowCurrentMonth">
+                    <button type="button" class="month-button today-button" disabled="@IsLoadingCalendarData" @onclick="ShowCurrentMonth">
                         เดือนปัจจุบัน
                     </button>
                 </div>
@@ -379,7 +399,7 @@
             @if (selectedEvents.Count > 0)
             {
                 <section class="selected-detail-section selected-event-section">
-                    <h3>Event ของฉัน <span>@selectedEvents.Count รายการ</span></h3>
+                    <h3>@(IsTeamView ? "Event" : "Event ของฉัน") <span>@selectedEvents.Count รายการ</span></h3>
                     <div class="selected-event-list">
                         @foreach (var calendarEvent in selectedEvents)
                         {
@@ -403,7 +423,8 @@
     <div class="event-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="event-modal-title">
         <section class="event-modal">
             <header>
-                <div><h2 id="event-modal-title">@(EditingEventId.HasValue ? "แก้ไข Event" : "สร้าง Event")</h2><p>รายการจะแสดงเป็นกล่องในปฏิทินการมาทำงานของคุณ</p></div>
+                <div><h2 id="event-modal-title">@(IsTeamView ? "รายละเอียด Event" : EditingEventId.HasValue ? "แก้ไข Event" : "สร้าง Event")</h2>
+                    <p>@(IsTeamView ? "ดูได้อย่างเดียว" : "รายการจะแสดงเป็นกล่องในปฏิทินการมาทำงานของคุณ")</p></div>
                 <button type="button" aria-label="ปิด" disabled="@IsSavingEvent" @onclick="CloseEventModal">×</button>
             </header>
             <div class="event-modal-body">
@@ -419,33 +440,50 @@
                         @if (!string.IsNullOrWhiteSpace(EventCreatedByName)) { <span>โดย @EventCreatedByName</span> }
                     </div>
                 }
-                <div class="event-form-grid">
-                    <label class="event-form-field"><span>ประเภท Event <i>*</i></span>
-                        <SearchableSelect><select @bind="EventType" disabled="@IsSavingEvent">
+                <fieldset class="event-form-grid" disabled="@IsTeamView">
+                    <div class="event-form-field"><span>ประเภท Event @if (!IsTeamView) { <i>*</i> }</span>
+                        <SearchableSelect AriaLabel="ประเภท Event"><select @bind="EventType" @bind:after="UpdateNewEventTitle" disabled="@EventFieldsDisabled" aria-label="ประเภท Event">
                             @foreach (var eventType in SelectableEventTypes)
                             {
                                 <option value="@eventType.Code">@eventType.NameTh</option>
                             }
                         </select></SearchableSelect>
-                    </label>
-                    <label class="event-form-field"><span>วันที่ <i>*</i></span><DateOnlyPicker @bind-Value="EventDate" Disabled="@IsSavingEvent" /></label>
-                    <label class="event-form-field"><span>เวลาเริ่มต้น <i>*</i></span><TimeMinutePicker @bind-Value="EventStartTime" Disabled="@IsSavingEvent" /></label>
-                    <label class="event-form-field"><span>เวลาสิ้นสุด <i>*</i></span><TimeMinutePicker @bind-Value="EventEndTime" Disabled="@IsSavingEvent" /></label>
-                    <label class="event-form-field event-form-full"><span>หัวข้อ @(EventType == "OTHER" ? "*" : "")</span><input maxlength="200" @bind="EventTitle" disabled="@IsSavingEvent" placeholder="เช่น ประชุมลูกค้าโครงการ ABC" /></label>
-                    <label class="event-form-field event-form-full"><span>รายละเอียด</span><textarea maxlength="2000" @bind="EventDetails" disabled="@IsSavingEvent" placeholder="รายละเอียดเพิ่มเติม (ถ้ามี)"></textarea></label>
-                </div>
+                    </div>
+                    <div class="event-form-field"><span>วันที่ @if (!IsTeamView) { <i>*</i> <small class="format-hint">dd/mm/yyyy</small> }</span><DateOnlyPicker @bind-Value="EventDate" Disabled="@EventFieldsDisabled" AriaLabel="วันที่ Event" /></div>
+                    <div class="event-form-field"><span>เวลาเริ่มต้น @if (!IsTeamView) { <i>*</i> <small class="format-hint">hh:mm</small> }</span><TimeMinutePicker @bind-Value="EventStartTime" Disabled="@EventFieldsDisabled" AriaLabel="เวลาเริ่มต้น Event" ShowUnits="true" FillWidth="true" /></div>
+                    <div class="event-form-field"><span>เวลาสิ้นสุด @if (!IsTeamView) { <i>*</i> <small class="format-hint">hh:mm</small> }</span><TimeMinutePicker @bind-Value="EventEndTime" Disabled="@EventFieldsDisabled" AriaLabel="เวลาสิ้นสุด Event" ShowUnits="true" FillWidth="true" /></div>
+                    <div class="event-form-field event-form-full">
+                        <span>@EventTitleLabel @if (!IsTeamView) { <i>*</i> }</span>
+                        <input aria-label="@EventTitleLabel" aria-required="@(!IsTeamView ? "true" : "false")" maxlength="200" @bind="EventTitle"
+                               disabled="@EventFieldsDisabled" placeholder="@(IsTeamView ? null : "เช่น ประชุมลูกค้าโครงการ ABC")" />
+                    </div>
+                    <div class="event-form-field event-form-full"><span>รายละเอียด</span><textarea aria-label="รายละเอียด" maxlength="2000" @bind="EventDetails" disabled="@EventFieldsDisabled" placeholder="@(IsTeamView ? null : "รายละเอียดเพิ่มเติม (ถ้ามี)")"></textarea></div>
+                </fieldset>
             </div>
             <footer>
-                @if (EditingEventId.HasValue)
+                @if (!IsTeamView && EditingEventId.HasValue)
                 {
                     <button type="button" class="delete-event-button" disabled="@IsSavingEvent" @onclick="RequestDeleteEvent">ลบ Event</button>
                 }
-                <span></span>
-                <button type="button" class="cancel-event-button" disabled="@IsSavingEvent" @onclick="CloseEventModal">ปิด</button>
-                <button type="button" class="save-event-button" disabled="@IsSavingEvent" @onclick="SaveEventAsync">@(IsSavingEvent ? "กำลังบันทึก..." : "บันทึก Event")</button>
+                <div class="event-footer-actions">
+                    <button type="button" class="cancel-event-button" disabled="@IsSavingEvent" @onclick="CloseEventModal">ปิด</button>
+                    @if (!IsTeamView)
+                    {
+                        <button type="button" class="save-event-button" disabled="@IsSavingEvent" @onclick="SaveEventAsync">@(IsSavingEvent ? "กำลังบันทึก..." : "บันทึก Event")</button>
+                    }
+                </div>
             </footer>
         </section>
     </div>
+}
+
+@if (IsBulkEventFormOpen && !IsTeamView)
+{
+    var schedule = GetEmployeeWorkSchedule(BulkEventInitialDate);
+    <BulkAttendanceEventForm InitialDate="@BulkEventInitialDate" EventTypes="@BulkEventTypes"
+                             DefaultEventType="@GetDefaultEventType()" DefaultStartTime="@(schedule?.WorkStart ?? new TimeOnly(9, 0))"
+                             DefaultEndTime="@(schedule?.WorkEnd ?? new TimeOnly(18, 0))"
+                             OnClose="() => IsBulkEventFormOpen = false" OnSaved="OnBulkEventsSaved" />
 }
 
 <ConfirmActionDialog IsOpen="@IsConfirmingEventDelete"
@@ -459,6 +497,10 @@
                      OnCancel="CancelDeleteEvent" />
 
 @code {
+    [Parameter] public LeaveTeamMemberDto? TeamMember { get; set; }
+    [Parameter] public EventCallback<long> OnOpenTeamLeave { get; set; }
+    private bool IsTeamView => TeamMember is not null;
+    private bool EventFieldsDisabled => IsTeamView || IsSavingEvent;
     [SupplyParameterFromQuery(Name = "notice")] public string? Notice { get; set; }
     private static readonly string[] WeekdayNames = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
     private static readonly string[] ThaiMonthNames =
@@ -481,7 +523,13 @@
     private CalendarDay? SelectedDay;
     private bool IsLoadingCalendarData = true;
     private string? LoadErrorMessage;
+    private string? EventTypesLoadError;
     private bool IsEventModalOpen;
+    private bool IsBulkEventFormOpen;
+    private DateOnly BulkEventInitialDate;
+    private string? BulkEventResult;
+    private IReadOnlyList<AttendanceEventTypeMasterDto> BulkEventTypes =>
+        AttendanceEventTypes.Where(item => item.IsActive).OrderBy(item => item.DisplayOrder).ToArray();
     private bool IsSavingEvent;
     private bool IsConfirmingEventDelete;
     private long? EditingEventId;
@@ -490,6 +538,7 @@
     private TimeOnly EventStartTime = new(9, 0);
     private TimeOnly EventEndTime = new(18, 0);
     private string? EventTitle;
+    private string EventTitleLabel => AttendanceEventTitleRules.IsMeeting(EventType) ? "หัวข้อการประชุม" : "หัวข้อ";
     private string? EventDetails;
     private string? EventErrorMessage;
     private string EventStatus = "APPROVED";
@@ -516,49 +565,41 @@
         }
     }
 
-    private int AwayCount =>
+    private int LeaveDayCount =>
         LeaveDocuments
             .Where(document => document.LeaveDate.Year == DisplayedMonth.Year &&
                 document.LeaveDate.Month == DisplayedMonth.Month &&
-                IsActiveLeaveDocument(document))
+                IsVisibleLeaveDocument(document))
             .Select(document => document.LeaveDate)
             .Distinct()
-            .Count() + CountStatus(AttendanceStatus.Absent);
+            .Count();
 
     protected override async Task OnInitializedAsync()
     {
         DisplayedMonth = new DateOnly(Today.Year, Today.Month, 1);
         BuildCalendar();
+        await LoadCalendar();
+    }
 
+    private async Task LoadCalendar()
+    {
+        IsLoadingCalendarData = true;
+        LoadErrorMessage = null;
         try
         {
-            AttendanceEventTypes = await Http.GetFromJsonAsync<List<AttendanceEventTypeMasterDto>>(
-                "api/system-master-data/attendance-event-types?includeInactive=true") ?? [];
-        }
-        catch (Exception)
-        {
-            AppendLoadError("ไม่สามารถโหลดวันหยุดและวันเสาร์ทำงานได้");
-        }
-
-        try
-        {
-            var currentUser = await Http.GetFromJsonAsync<CurrentMicrosoftUserDto>("api/auth/me");
-            if (currentUser is null || string.IsNullOrWhiteSpace(currentUser.EmployeeId))
+            var eventTypes = await LoadCalendarData<List<AttendanceEventTypeMasterDto>>(
+                "api/system-master-data/attendance-event-types?includeInactive=true", "ประเภท Event");
+            AttendanceEventTypes = eventTypes ?? [];
+            EventTypesLoadError = LoadErrorMessage;
+            CurrentEmployeeId = TeamMember?.EmployeeCode ??
+                (await LoadCalendarData<CurrentMicrosoftUserDto>("api/auth/me", "ข้อมูลบัญชีผู้ใช้งาน"))?.EmployeeId ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(CurrentEmployeeId))
             {
-                AppendLoadError("ไม่พบข้อมูลพนักงานที่เชื่อมกับบัญชี Microsoft");
+                if (LoadErrorMessage is null) AppendLoadError("ไม่พบข้อมูลพนักงานที่เชื่อมกับบัญชีนี้");
                 return;
             }
 
-            CurrentEmployeeId = currentUser.EmployeeId;
             await LoadAttendanceForMonth();
-        }
-        catch (HttpRequestException)
-        {
-            AppendLoadError("ไม่สามารถโหลดเอกสารการลาได้ กรุณาตรวจสอบการเชื่อมต่อ API");
-        }
-        catch
-        {
-            AppendLoadError("เกิดข้อผิดพลาดระหว่างโหลดเอกสารการลา");
         }
         finally
         {
@@ -594,36 +635,82 @@
     private async Task LoadAttendanceForMonth()
     {
         if (string.IsNullOrWhiteSpace(CurrentEmployeeId)) return;
+        IsLoadingCalendarData = true;
+        LoadErrorMessage = EventTypesLoadError;
         var start = new DateOnly(DisplayedMonth.Year, DisplayedMonth.Month, 1);
         var end = start.AddMonths(1).AddDays(-1);
         var calendarStart = start.AddDays(-(int)start.DayOfWeek);
         var calendarEnd = calendarStart.AddDays(41);
         var employeeId = Uri.EscapeDataString(CurrentEmployeeId);
-        var attendanceTask = Http.GetFromJsonAsync<List<AttendanceDailyDto>>(
-            $"api/attendance?employeeId={employeeId}&startDate={start:yyyy-MM-dd}&endDate={end:yyyy-MM-dd}");
-        var scheduleTask = Http.GetFromJsonAsync<List<AttendanceWorkScheduleDayDto>>(
-            $"api/attendance/work-schedule?startDate={calendarStart:yyyy-MM-dd}&endDate={calendarEnd:yyyy-MM-dd}");
-        var eventsTask = Http.GetFromJsonAsync<List<AttendanceCalendarEventDto>>(
-            $"api/attendance-calendar-events?startDate={start:yyyy-MM-dd}&endDate={end:yyyy-MM-dd}");
-        var leaveTask = Http.GetFromJsonAsync<List<LeaveDocumentDto>>(
-            $"api/leave-documents?creatorEmployeeId={employeeId}&startDate={start:yyyy-MM-dd}&endDate={end:yyyy-MM-dd}");
+        var teamView = IsTeamView ? "&teamView=true" : string.Empty;
+        var teamEmployee = IsTeamView ? $"&teamEmployeeId={employeeId}" : string.Empty;
+        var attendanceTask = LoadCalendarData<List<AttendanceDailyDto>>(
+            $"api/attendance?employeeId={employeeId}&startDate={start:O}&endDate={end:O}{teamView}", "ข้อมูลการมาทำงาน");
+        var scheduleTask = LoadCalendarData<List<AttendanceWorkScheduleDayDto>>(
+            $"api/attendance/work-schedule?startDate={calendarStart:O}&endDate={calendarEnd:O}{teamEmployee}", "ตารางงาน");
+        var eventsTask = LoadCalendarData<List<AttendanceCalendarEventDto>>(
+            $"api/attendance-calendar-events?startDate={start:O}&endDate={end:O}{teamEmployee}", "Event");
+        var leaveTask = LoadCalendarData<List<LeaveDocumentDto>>(
+            $"api/leave-documents?creatorEmployeeId={employeeId}&startDate={start:O}&endDate={end:O}{teamView}", "เอกสารการลา");
         Task<List<WorkCalendarDayDto>?>? workCalendarTask = null;
-        if (LoadedWorkCalendarYear != DisplayedMonth.Year)
-            workCalendarTask = Http.GetFromJsonAsync<List<WorkCalendarDayDto>>(
-                $"api/work-calendar?year={DisplayedMonth.Year}");
+        if (LoadedWorkCalendarYear != start.Year)
+            workCalendarTask = LoadCalendarData<List<WorkCalendarDayDto>>(
+                $"api/work-calendar?year={start.Year}", "ปฏิทินวันหยุดบริษัท");
 
-        var tasks = new List<Task> { attendanceTask, scheduleTask, eventsTask, leaveTask };
-        if (workCalendarTask is not null) tasks.Add(workCalendarTask);
-        await Task.WhenAll(tasks);
-
-        AttendanceDailyRecords = await attendanceTask ?? [];
-        WorkScheduleDays = (await scheduleTask ?? []).ToDictionary(day => day.WorkDate);
-        CalendarEvents = await eventsTask ?? [];
-        LeaveDocuments = (await leaveTask ?? []).Where(IsVisibleLeaveDocument).ToList();
-        if (workCalendarTask is not null)
+        try
         {
-            WorkCalendarDays = await workCalendarTask ?? [];
-            LoadedWorkCalendarYear = DisplayedMonth.Year;
+            var tasks = new List<Task> { attendanceTask, scheduleTask, eventsTask, leaveTask };
+            if (workCalendarTask is not null) tasks.Add(workCalendarTask);
+            await Task.WhenAll(tasks);
+
+            AttendanceDailyRecords = await attendanceTask ?? [];
+            WorkScheduleDays = (await scheduleTask ?? []).ToDictionary(day => day.WorkDate);
+            CalendarEvents = await eventsTask ?? [];
+            LeaveDocuments = (await leaveTask ?? []).Where(IsVisibleLeaveDocument).ToList();
+            if (workCalendarTask is not null)
+            {
+                var days = await workCalendarTask;
+                WorkCalendarDays = days ?? [];
+                LoadedWorkCalendarYear = days is null ? null : start.Year;
+            }
+        }
+        finally
+        {
+            IsLoadingCalendarData = false;
+        }
+    }
+
+    private async Task<T?> LoadCalendarData<T>(string path, string label) where T : class
+    {
+        try
+        {
+            using var response = await Http.GetAsync(path);
+            if (!response.IsSuccessStatusCode)
+            {
+                AppendLoadError($"โหลด{label}ไม่ได้ (HTTP {(int)response.StatusCode})");
+                return null;
+            }
+
+            if (response.Content.Headers.ContentType?.MediaType is "text/html" or "application/xhtml+xml")
+            {
+                AppendLoadError($"โหลด{label}ไม่ได้ (เซิร์ฟเวอร์ตอบเป็นหน้าเว็บ)");
+                return null;
+            }
+
+            var data = await response.Content.ReadFromJsonAsync<T>();
+            if (data is null)
+                AppendLoadError($"โหลด{label}ไม่ได้ (คำตอบว่าง)");
+            return data;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            AppendLoadError($"โหลด{label}ไม่ได้ (รูปแบบข้อมูลไม่ถูกต้อง)");
+            return null;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
+        {
+            AppendLoadError($"โหลด{label}ไม่ได้ (การเชื่อมต่อขัดข้อง)");
+            return null;
         }
     }
 
@@ -747,8 +834,29 @@
     private static string GetCompanyEventCssClass(string dayType) =>
         dayType == "PUBLIC_HOLIDAY" ? "company-event-holiday" : "company-event-working-saturday";
 
+    private void OpenBulkEventForm()
+    {
+        if (IsTeamView) return;
+        BulkEventInitialDate = SelectedDay?.Date ??
+            (Today.Year == DisplayedMonth.Year && Today.Month == DisplayedMonth.Month ? Today : DisplayedMonth);
+        BulkEventResult = null;
+        IsBulkEventFormOpen = true;
+    }
+
+    private async Task OnBulkEventsSaved(CreateAttendanceCalendarEventsResult result)
+    {
+        IsBulkEventFormOpen = false;
+        BulkEventResult = result.SkippedCount == 0 ? $"สร้าง Event แล้ว {result.CreatedCount} รายการ" :
+            $"สร้าง Event แล้ว {result.CreatedCount} รายการ ข้ามรายการที่มีอยู่แล้ว {result.SkippedCount} รายการ";
+        var selectedDate = SelectedDay?.Date;
+        await LoadAttendanceForMonth();
+        BuildCalendar();
+        if (selectedDate.HasValue) SelectedDay = CalendarDays.FirstOrDefault(day => day.Date == selectedDate.Value);
+    }
+
     private void OpenCreateEvent()
     {
+        if (IsTeamView) return;
         EditingEventId = null;
         EventDate = SelectedDay?.Date ??
             (Today.Year == DisplayedMonth.Year && Today.Month == DisplayedMonth.Month
@@ -758,7 +866,7 @@
         var schedule = GetEmployeeWorkSchedule(EventDate.Value);
         EventStartTime = schedule?.WorkStart ?? new TimeOnly(9, 0);
         EventEndTime = schedule?.WorkEnd ?? new TimeOnly(18, 0);
-        EventTitle = null;
+        UpdateNewEventTitle();
         EventDetails = null;
         EventErrorMessage = null;
         EventStatus = "APPROVED";
@@ -766,6 +874,11 @@
         EventCreatedAt = null;
         IsConfirmingEventDelete = false;
         IsEventModalOpen = true;
+    }
+
+    private void UpdateNewEventTitle()
+    {
+        if (!EditingEventId.HasValue) EventTitle = AttendanceEventTitleDefaults.ForType(EventType);
     }
 
     private void OpenCreateEventForDay(CalendarDay day)
@@ -780,7 +893,7 @@
     private void HandleDayClick(CalendarDay day)
     {
         var now = DateTimeOffset.UtcNow;
-        if (LastClickedCalendarDate == day.Date &&
+        if (!IsTeamView && LastClickedCalendarDate == day.Date &&
             (now - LastCalendarClickAt).TotalMilliseconds <= 700)
         {
             LastClickedCalendarDate = null;
@@ -820,6 +933,7 @@
 
     private async Task SaveEventAsync()
     {
+        if (IsTeamView) return;
         EventErrorMessage = ValidateEventForm();
         if (EventErrorMessage is not null) return;
 
@@ -857,6 +971,7 @@
 
     private void RequestDeleteEvent()
     {
+        if (IsTeamView) return;
         EventErrorMessage = null;
         IsConfirmingEventDelete = true;
     }
@@ -868,7 +983,7 @@
 
     private async Task DeleteEventAsync()
     {
-        if (!EditingEventId.HasValue) return;
+        if (IsTeamView || !EditingEventId.HasValue) return;
         IsSavingEvent = true;
         try
         {
@@ -899,7 +1014,7 @@
     {
         if (!EventDate.HasValue) return "กรุณาระบุวันที่";
         if (EventEndTime <= EventStartTime) return "เวลาสิ้นสุดต้องมากกว่าเวลาเริ่มต้น";
-        if (EventType == "OTHER" && string.IsNullOrWhiteSpace(EventTitle)) return "กรุณาระบุหัวข้อสำหรับประเภทอื่น ๆ";
+        if (string.IsNullOrWhiteSpace(EventTitle)) return AttendanceEventTitleRules.RequiredMessage(EventType);
         return null;
     }
 
@@ -968,8 +1083,11 @@
         }
     }
 
-    private void OpenLeaveDocument(long documentId) =>
-        Navigation.NavigateToApp($"leave/documents?documentId={documentId}");
+    private async Task OpenLeaveDocument(long documentId)
+    {
+        if (IsTeamView) await OnOpenTeamLeave.InvokeAsync(documentId);
+        else Navigation.NavigateToApp($"leave/documents?documentId={documentId}");
+    }
 
     private void ClearSelectedDay() => SelectedDay = null;
 
@@ -1073,7 +1191,7 @@
 
     private static int LeaveDocumentStatusPriority(string status) => status switch
     {
-        "APPROVED" => 0,
+        "APPROVED" or "CANCEL_REQUESTED" => 0,
         "EDIT_REQUESTED" => 1,
         "PENDING_APPROVAL" => 2,
         "REJECTED" => 3,
@@ -1087,9 +1205,6 @@
         return LeaveDateRules.CalculateEndTime(startTime, leaveHours, schedule?.BreakStart, schedule?.BreakEnd);
     }
 
-    private static bool IsActiveLeaveDocument(LeaveDocumentDto? document) =>
-        document is not null && document.Status is not ("REJECTED" or "CANCELLED");
-
     private static bool IsVisibleLeaveDocument(LeaveDocumentDto document) =>
         !string.Equals(document.Status, "REJECTED", StringComparison.OrdinalIgnoreCase) &&
         !string.Equals(document.Status, "CANCELLED", StringComparison.OrdinalIgnoreCase);
@@ -1101,6 +1216,7 @@
         "REJECTED" => "ไม่อนุมัติ",
         "CANCELLED" => "ยกเลิก",
         "EDIT_REQUESTED" => "ขอแก้ไข",
+        "CANCEL_REQUESTED" => "ขอยกเลิก",
         _ => status
     };
 
@@ -1110,7 +1226,7 @@
         "PENDING_APPROVAL" => "leave-slot-pending",
         "EDIT_REQUESTED" => "leave-slot-editing",
         "REJECTED" => "leave-slot-rejected",
-        "CANCELLED" => "leave-slot-cancelled",
+        "CANCELLED" or "CANCEL_REQUESTED" => "leave-slot-cancelled",
         _ => "leave-slot-default"
     };
 

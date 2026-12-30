@@ -1,0 +1,182 @@
+@using System.Net.Mail
+@implements IDisposable
+@inject IHttpClientFactory HttpClientFactory
+
+<DropdownFocusBoundary OnLeave="Close">
+    <div class="master-combobox">
+        <input type="text" value="@(isOpen ? searchText : Value)" disabled="@Disabled" autocomplete="off"
+               placeholder="-- เลือกหรือพิมพ์ค้นหาชื่อหรืออีเมล --" aria-label="@AriaLabel" role="combobox"
+               aria-autocomplete="list" aria-expanded="@(isOpen ? "true" : "false")"
+               aria-controls="@listId" aria-activedescendant="@ActiveOptionId"
+               @onfocus="Open" @onclick="Open" @oninput="SearchChanged" @onkeydown="HandleKey" />
+        @if (isOpen && !Disabled)
+        {
+            <div class="master-options" id="@listId" role="listbox" aria-label="บัญชี Microsoft Entra">
+                @if (isLoading)
+                {
+                    <div class="master-option-loading" role="status"><span aria-hidden="true"></span>กำลังโหลดข้อมูล...</div>
+                }
+                else if (message is not null)
+                {
+                    <div class="master-option-empty" role="status">@message</div>
+                }
+                @if (!string.IsNullOrWhiteSpace(Value))
+                {
+                    <button type="button" class="master-option" @onmousedown:preventDefault="true"
+                            @onclick="() => Select(string.Empty)">ล้างค่า</button>
+                }
+                @for (var index = 0; index < options.Count; index++)
+                {
+                    var option = options[index];
+                    <button id="@OptionId(index)" type="button" class="master-option" role="option" tabindex="-1"
+                            aria-selected="@(index == activeIndex ? "true" : "false")"
+                            @onmousedown:preventDefault="true" @onclick="() => Select(option.Address)">
+                        @if (!string.IsNullOrWhiteSpace(option.Name))
+                        {
+                            <strong>@option.Name</strong>
+                        }
+                        <span>@option.Address</span>
+                    </button>
+                }
+                @if (ManualAddress is { } manualAddress)
+                {
+                    <button id="@OptionId(options.Count)" type="button" class="master-option" role="option" tabindex="-1"
+                            aria-selected="@(activeIndex == options.Count ? "true" : "false")"
+                            @onmousedown:preventDefault="true" @onclick="() => Select(manualAddress)">
+                        ใช้ @manualAddress
+                    </button>
+                }
+            </div>
+        }
+    </div>
+</DropdownFocusBoundary>
+
+@code {
+    [Parameter] public string? Value { get; set; }
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+    [Parameter] public bool UsePrincipalName { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public string AriaLabel { get; set; } = "Email";
+
+    private readonly string listId = $"entra-options-{Guid.NewGuid():N}";
+    private List<(string Name, string Address)> options = [];
+    private CancellationTokenSource? searchRequest;
+    private string searchText = string.Empty;
+    private string? message;
+    private bool isOpen;
+    private bool isLoading;
+    private int activeIndex = -1;
+
+    private string OptionId(int index) => $"{listId}-{index}";
+    private string? ActiveOptionId => isOpen && activeIndex >= 0 ? OptionId(activeIndex) : null;
+    private string? ManualAddress
+    {
+        get
+        {
+            var address = searchText.Trim();
+            return MailAddress.TryCreate(address, out var parsed) && parsed.Address == address &&
+                !options.Any(option => string.Equals(option.Address, address, StringComparison.OrdinalIgnoreCase))
+                ? address : null;
+        }
+    }
+
+    private async Task Open()
+    {
+        if (Disabled || isOpen) return;
+        isOpen = true;
+        searchText = Value ?? string.Empty;
+        await Search(debounce: false);
+    }
+
+    private async Task SearchChanged(ChangeEventArgs args)
+    {
+        if (Disabled) return;
+        isOpen = true;
+        searchText = args.Value?.ToString() ?? string.Empty;
+        await Search(debounce: true);
+    }
+
+    private async Task Search(bool debounce)
+    {
+        searchRequest?.Cancel();
+        searchRequest = null;
+        var term = searchText.Trim();
+        activeIndex = -1;
+        options = [];
+        message = term.Length switch
+        {
+            1 => "พิมพ์อย่างน้อย 2 ตัวอักษรเพื่อค้นหา",
+            > 100 => "คำค้นต้องไม่เกิน 100 ตัวอักษร",
+            _ => null
+        };
+        isLoading = message is null;
+        if (!isLoading) return;
+
+        using var request = new CancellationTokenSource();
+        searchRequest = request;
+        var token = request.Token;
+        try
+        {
+            if (debounce) await Task.Delay(250, token);
+            using var http = HttpClientFactory.CreateClient("HrApiBackground");
+            var users = await http.GetFromJsonAsync<List<EntraUserOption>>(
+                $"api/pre-employees/entra-users?search={Uri.EscapeDataString(term)}", token) ?? [];
+            token.ThrowIfCancellationRequested();
+            options = users.Select(user => (Name: user.DisplayName, Address: UsePrincipalName ? user.UserPrincipalName : user.Mail))
+                .Where(user => !string.IsNullOrWhiteSpace(user.Address))
+                .Select(user => (user.Name, user.Address!))
+                .DistinctBy(user => user.Item2, StringComparer.OrdinalIgnoreCase).ToList();
+            if (options.Count == 0) message = "ไม่พบอีเมลใน Microsoft Entra";
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (searchRequest == request) message = "ค้นหา Microsoft Entra ไม่สำเร็จ สามารถพิมพ์อีเมลได้";
+        }
+        finally
+        {
+            if (searchRequest == request)
+            {
+                searchRequest = null;
+                isLoading = false;
+            }
+        }
+    }
+
+    private async Task HandleKey(KeyboardEventArgs args)
+    {
+        if (!isOpen)
+        {
+            if (args.Key == "ArrowDown") await Open();
+            return;
+        }
+
+        var manualAddress = ManualAddress;
+        var count = options.Count + (manualAddress is null ? 0 : 1);
+        switch (args.Key)
+        {
+            case "Escape": Close(); break;
+            case "ArrowDown" when count > 0: activeIndex = Math.Min(activeIndex + 1, count - 1); break;
+            case "ArrowUp" when count > 0: activeIndex = Math.Max(activeIndex - 1, 0); break;
+            case "Enter" when activeIndex >= 0 && activeIndex < options.Count: await Select(options[activeIndex].Address); break;
+            case "Enter" when manualAddress is not null: await Select(manualAddress); break;
+        }
+    }
+
+    private async Task Select(string address)
+    {
+        Close();
+        await ValueChanged.InvokeAsync(address);
+    }
+
+    private void Close()
+    {
+        searchRequest?.Cancel();
+        searchRequest = null;
+        isOpen = false;
+        isLoading = false;
+        activeIndex = -1;
+    }
+
+    public void Dispose() => Close();
+}

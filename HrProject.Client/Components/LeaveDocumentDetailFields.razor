@@ -1,0 +1,42 @@
+<div class="leave-detail-fields">
+    <label>ผู้สร้างเอกสาร<input value="@CreatorName" disabled /></label>
+    <label>แผนก<input value="@Department" disabled /></label>
+    <label>ผู้อนุมัติ<input value="@(string.IsNullOrWhiteSpace(ApproverName) ? "–" : ApproverName)" disabled /></label>
+    <label>วันที่สร้าง<input value="@(CreatedAt?.LocalDateTime.ToString("dd/MM/yyyy HH:mm") ?? "–")" disabled /></label>
+    <label>ชนิดการลา<input value="@LeaveKindText" disabled /></label>
+    <label>ประเภทการลา<input value="@LeaveTypeName" disabled /></label>
+    <label>วันที่ลา<input value="@LeaveDate.ToString("dd/MM/yyyy")" disabled /></label>
+    <label>เวลาเริ่มต้น<input value="@StartTime.ToString("HH:mm")" disabled /></label>
+    <label>จำนวนชั่วโมง<input value="@LeaveHours.ToString("0.##")" disabled /></label>
+    <label>สถานะ<input value="@StatusText" disabled /></label>
+    @if (LeaveMedicalCertificate.AppliesTo(LeaveTypeCode, LeaveTypeName))
+    {
+        <label>ใบรับรองแพทย์<input value="@LeaveMedicalCertificate.Text(HasMedicalCertificate)" disabled /></label>
+    }
+    <label class="full-width">เหตุผลการลา<textarea rows="3" disabled>@LeaveReason</textarea></label>
+    @AdditionalFields
+</div>
+
+@code {
+    [Parameter] public string CreatorName { get; set; } = string.Empty;
+    [Parameter] public string Department { get; set; } = string.Empty;
+    [Parameter] public string? ApproverName { get; set; }
+    [Parameter] public DateTimeOffset? CreatedAt { get; set; }
+    [Parameter] public string? LeaveKind { get; set; }
+    [Parameter] public string LeaveTypeName { get; set; } = string.Empty;
+    [Parameter] public string? LeaveTypeCode { get; set; }
+    [Parameter] public bool? HasMedicalCertificate { get; set; }
+    [Parameter] public DateOnly LeaveDate { get; set; }
+    [Parameter] public TimeOnly StartTime { get; set; }
+    [Parameter] public decimal LeaveHours { get; set; }
+    [Parameter] public string StatusText { get; set; } = string.Empty;
+    [Parameter] public string LeaveReason { get; set; } = string.Empty;
+    [Parameter] public RenderFragment? AdditionalFields { get; set; }
+
+    private string LeaveKindText => LeaveKind switch
+    {
+        "ADVANCE" => "ลาล่วงหน้า",
+        null or "" => "–",
+        _ => "ลาย้อนหลัง"
+    };
+}

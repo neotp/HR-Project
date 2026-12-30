@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using HrProject.Shared.Models;
 using Npgsql;
 
 namespace HrProject.Api.Services;
@@ -228,6 +229,7 @@ public sealed class CompanyCalendarOutlookSyncService(
         var typeName = item.DayType == "PUBLIC_HOLIDAY"
             ? "วันหยุดนักขัตฤกษ์"
             : "วันเสาร์ทำงาน";
+        var subject = BilingualSubject(item.EventName, item.EventNameEnglish, item.EventNote);
         var body = $"""
             <p><strong>ประเภท:</strong> {WebUtility.HtmlEncode(typeName)}</p>
             <p><strong>รายละเอียด:</strong> {WebUtility.HtmlEncode(item.EventName)}</p>
@@ -236,7 +238,7 @@ public sealed class CompanyCalendarOutlookSyncService(
             """;
         var calendarEvent = new Dictionary<string, object?>
         {
-            ["subject"] = $"[{typeName}] {item.EventName}",
+            ["subject"] = subject,
             ["body"] = new { contentType = "HTML", content = body },
             ["start"] = new { dateTime = $"{graphDate}T00:00:00", timeZone = TimeZone },
             ["end"] = new { dateTime = $"{graphEndDate}T00:00:00", timeZone = TimeZone },
@@ -248,6 +250,16 @@ public sealed class CompanyCalendarOutlookSyncService(
         if (!string.IsNullOrWhiteSpace(transactionId))
             calendarEvent["transactionId"] = transactionId;
         return calendarEvent;
+    }
+
+    internal static string BilingualSubject(string eventName, string? eventNameEnglish, string? eventNote)
+    {
+        var (thai, english) = WorkCalendarDayDto.ResolveLocalizedNames(eventName, eventNameEnglish, eventNote);
+        if (string.IsNullOrWhiteSpace(english))
+            return thai.Trim();
+        if (string.IsNullOrWhiteSpace(thai))
+            return english.Trim();
+        return $"{english.Trim()} ({thai.Trim()})";
     }
 
     private string TimeZone => configuration["OutlookCalendar:TimeZone"] ?? "SE Asia Standard Time";
@@ -303,11 +315,13 @@ public sealed class CompanyCalendarOutlookSyncService(
         CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT id, employee_id, employee_email, event_mailbox_email,
-                   calendar_date, day_type, event_name, event_note,
-                   outlook_event_id, outlook_web_link, transaction_id, desired_action
-            FROM public.work_calendar_outlook_events
-            WHERE id = @id
+            SELECT event.id, event.employee_id, event.employee_email, event.event_mailbox_email,
+                   event.calendar_date, event.day_type, event.event_name, event.event_note,
+                   event.outlook_event_id, event.outlook_web_link, event.transaction_id, event.desired_action,
+                   day.name_en
+            FROM public.work_calendar_outlook_events event
+            LEFT JOIN public.work_calendar_days day ON day.id = event.work_calendar_day_id
+            WHERE event.id = @id
             """;
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue("id", id);
@@ -320,7 +334,8 @@ public sealed class CompanyCalendarOutlookSyncService(
                 reader.IsDBNull(7) ? null : reader.GetString(7),
                 reader.IsDBNull(8) ? null : reader.GetString(8),
                 reader.IsDBNull(9) ? null : reader.GetString(9),
-                reader.GetGuid(10), reader.GetString(11))
+                reader.GetGuid(10), reader.GetString(11),
+                reader.IsDBNull(12) ? null : reader.GetString(12))
             : null;
     }
 
@@ -406,5 +421,6 @@ public sealed class CompanyCalendarOutlookSyncService(
         string? OutlookEventId,
         string? OutlookWebLink,
         Guid TransactionId,
-        string DesiredAction);
+        string DesiredAction,
+        string? EventNameEnglish);
 }

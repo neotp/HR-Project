@@ -107,14 +107,7 @@
                 }
                 else if (!string.IsNullOrWhiteSpace(previewUrl))
                 {
-                    @if (previewDocument.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
-                    {
-                        <img src="@previewUrl" alt="@previewDocument.FileName" />
-                    }
-                    else
-                    {
-                        <iframe src="@PreviewSource" title="@previewDocument.FileName"></iframe>
-                    }
+                    <AttachmentPreviewContent @key="previewUrl" Url="@previewUrl" ContentType="@previewDocument.ContentType" FileName="@previewDocument.FileName" />
                 }
             </div>
         </section>
@@ -158,9 +151,6 @@
     private bool isLoadingPreview;
     private string? previewError;
     private string? previewUrl;
-    private string? PreviewSource => string.IsNullOrWhiteSpace(previewUrl)
-        ? null
-        : $"{previewUrl}#toolbar=0&navpanes=0&scrollbar=1";
 
     protected override async Task OnParametersSetAsync()
     {

@@ -13,7 +13,16 @@ public sealed record EmployeeListFilterRequest(
     string Brand = "",
     string CommGroup = "",
     string Keyword = "",
-    string SupervisorName = "");
+    string SupervisorName = "",
+    IReadOnlyCollection<string>? BusinessUnits = null,
+    IReadOnlyCollection<string>? Departments = null,
+    IReadOnlyCollection<string>? Positions = null,
+    IReadOnlyCollection<string>? ResponsibilityProvinces = null,
+    IReadOnlyCollection<string>? ProductBusinessUnits = null,
+    IReadOnlyCollection<string>? Brands = null,
+    IReadOnlyCollection<string>? CommGroups = null,
+    string SupervisorEmployeeCode = "",
+    IReadOnlyCollection<string>? Companies = null);
 
 public sealed record EmployeeListItemDto(
     int Id,
@@ -40,4 +49,7 @@ public sealed record EmployeeListFilterOptions(
     IReadOnlyList<string> ResponsibilityProvinces,
     IReadOnlyList<string> ProductBusinessUnits,
     IReadOnlyList<string> Brands,
-    IReadOnlyList<string> CommGroups);
+    IReadOnlyList<string> CommGroups)
+{
+    public IReadOnlyList<string> Companies { get; init; } = [];
+}

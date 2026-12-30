@@ -5,7 +5,7 @@
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject HttpClient Http
 
-<PageTitle>เข้าสู่ระบบ | HR Project</PageTitle>
+<PageTitle>เข้าสู่ระบบ | HR Management</PageTitle>
 
 <main class="login-page">
     <section class="login-card">
@@ -40,6 +40,11 @@
 
 @code {
     [SupplyParameterFromQuery] public string? ReturnUrl { get; set; }
+    [SupplyParameterFromQuery] public string? SignInError { get; set; }
+
+    private const string UnlinkedMessage = "บัญชี Microsoft นี้ยังไม่เชื่อมกับข้อมูลพนักงาน กรุณาติดต่อ HR หรือผู้ดูแลระบบ";
+    private const string EmployeeCheckMessage = "ตรวจสอบบัญชีพนักงานไม่สำเร็จ กรุณาเข้าสู่ระบบอีกครั้ง";
+    private const string MicrosoftSignInMessage = "เข้าสู่ระบบด้วย Microsoft ไม่สำเร็จ กรุณาเลือกบัญชีแล้วลองอีกครั้ง";
 
     private bool isLoading = true;
     private string loadingMessage = "กำลังตรวจสอบสถานะ...";
@@ -51,6 +56,19 @@
 
     protected override async Task OnInitializedAsync()
     {
+        var failureMessage = SignInError switch
+        {
+            "employee-unlinked" => UnlinkedMessage,
+            "employee-check" => EmployeeCheckMessage,
+            "microsoft" => MicrosoftSignInMessage,
+            _ => null
+        };
+        if (failureMessage is not null)
+        {
+            ShowLoginError(failureMessage);
+            return;
+        }
+
         var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
         if (state.User.Identity?.IsAuthenticated == true)
         {
@@ -87,13 +105,8 @@
             using var response = await Http.GetAsync("api/auth/me");
             if (!response.IsSuccessStatusCode)
             {
-                selectMicrosoftAccountOnRetry = isMicrosoft &&
-                    response.StatusCode == System.Net.HttpStatusCode.Forbidden;
-                var details = await response.Content.ReadAsStringAsync();
-                errorMessage = string.IsNullOrWhiteSpace(details)
-                    ? "ไม่สามารถเชื่อมบัญชี Microsoft กับข้อมูลพนักงานได้"
-                    : details.Trim('"');
-                isLoading = false;
+                ShowLoginError(isMicrosoft && response.StatusCode == System.Net.HttpStatusCode.Forbidden
+                    ? UnlinkedMessage : EmployeeCheckMessage);
                 return;
             }
 
@@ -102,9 +115,7 @@
                 var user = await response.Content.ReadFromJsonAsync<CurrentMicrosoftUserDto>();
                 if (user is not { IsEmployeeLinked: true } || string.IsNullOrWhiteSpace(user.EmployeeId))
                 {
-                    selectMicrosoftAccountOnRetry = true;
-                    errorMessage = "บัญชี Microsoft นี้ยังไม่เชื่อมกับข้อมูลพนักงาน กรุณาติดต่อ HR หรือผู้ดูแลระบบ";
-                    isLoading = false;
+                    ShowLoginError(UnlinkedMessage);
                     return;
                 }
             }
@@ -113,15 +124,17 @@
                 IsSafeLocalUrl(ReturnUrl) ? ReturnUrl : string.Empty,
                 replace: true);
         }
-        catch (AccessTokenNotAvailableException exception)
+        catch (Exception)
         {
-            exception.Redirect();
+            ShowLoginError(EmployeeCheckMessage);
         }
-        catch (Exception exception)
-        {
-            errorMessage = $"เข้าสู่ระบบไม่สำเร็จ: {exception.Message}";
-            isLoading = false;
-        }
+    }
+
+    private void ShowLoginError(string message)
+    {
+        selectMicrosoftAccountOnRetry = true;
+        errorMessage = message;
+        isLoading = false;
     }
 
     private static bool IsSafeLocalUrl(string? url) =>

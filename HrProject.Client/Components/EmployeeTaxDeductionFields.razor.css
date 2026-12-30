@@ -1,0 +1,153 @@
+.tax-grid label,
+.tax-note {
+    display: grid;
+    align-content: start;
+    gap: .4rem;
+    min-width: 0;
+    color: #334155;
+    font-size: .84rem;
+    font-weight: 600;
+}
+
+.tax-grid ::deep label > input:not([type="checkbox"]),
+.tax-grid select,
+.tax-note textarea {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: 2.5rem;
+    margin: 0;
+    padding: .5rem .7rem;
+    color: #1e293b;
+    background: #fff;
+    border: 1px solid #cbd5e1;
+    border-radius: .45rem;
+    outline: none;
+    font: inherit;
+    font-weight: 400;
+    transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease;
+}
+
+.tax-grid ::deep label > input:not([type="checkbox"]):focus-visible,
+.tax-grid select:focus-visible,
+.tax-note textarea:focus-visible {
+    border-color: #60a5fa;
+    box-shadow: 0 0 0 2px #dbeafe;
+}
+
+.tax-fields:disabled ::deep label > input:not([type="checkbox"]),
+.tax-fields:disabled select,
+.tax-fields:disabled textarea {
+    color: #64748b;
+    background: #f8fafc;
+    cursor: not-allowed;
+}
+
+.tax-fields {
+    display: grid;
+    gap: 1rem;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.tax-grid ::deep .validation-message {
+    color: #b91c1c;
+    font-size: .78rem;
+    font-weight: 400;
+}
+
+.tax-section {
+    min-width: 0;
+    padding: 1rem;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: .65rem;
+}
+
+.tax-section h3 {
+    margin: 0 0 .85rem;
+    color: #14213d;
+    font-size: .92rem;
+}
+
+.tax-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: .8rem 1rem;
+}
+
+.tax-payroll-grid {
+    column-gap: 1.5rem;
+}
+
+.tax-column {
+    display: grid;
+    min-width: 0;
+    gap: .8rem;
+}
+
+.tax-grid ::deep .searchable-select {
+    min-width: 0;
+}
+
+.tax-extra summary {
+    color: #14213d;
+    font-size: .92rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.tax-extra[open] summary {
+    margin-bottom: .85rem;
+}
+
+.tax-wide { grid-column: 1 / -1; }
+.tax-grid input[readonly] { background: #f1f5f9; }
+.tax-parent {
+    display: grid;
+    align-content: start;
+    gap: .65rem;
+    padding: .75rem;
+    color: #334155;
+    background: #fff;
+    border: 1px solid #dbe4ef;
+    border-radius: .45rem;
+    font-size: .82rem;
+}
+.tax-parent-options { display: flex; flex-wrap: wrap; gap: .45rem 1rem; }
+.tax-parent-options label { display: flex; align-items: center; gap: .4rem; }
+.tax-parent-options input[type="checkbox"] {
+    width: 1rem;
+    height: 1rem;
+    min-height: 0;
+    flex: 0 0 auto;
+    margin: 0;
+    padding: 0;
+    accent-color: #ff6b35;
+}
+
+.tax-note {
+    margin-top: .85rem;
+}
+
+.tax-note textarea {
+    min-height: 5.5rem;
+    resize: vertical;
+}
+
+.tax-fields:disabled .tax-note textarea {
+    field-sizing: content;
+}
+
+@media (max-width: 640px) {
+    .tax-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .tax-section {
+        padding: .85rem;
+    }
+}

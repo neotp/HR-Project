@@ -78,14 +78,15 @@ public sealed class LeaveCommentsController(
 
     [HttpGet("{commentId:long}/attachments/{attachmentId:long}/preview")]
     public async Task<IActionResult> PreviewAttachment(
-        long documentId,long commentId,long attachmentId,CancellationToken token)
+        long documentId,long commentId,long attachmentId,CancellationToken token,[FromQuery] bool teamView=false)
     {
         var actor=await GetActor(token);
         if(actor is null)return Unauthorized();
         var document=await GetDocument(documentId,token);
         if(document is null)return NotFound();
-        var canView=await CanComment(document,actor.Value.EmployeeId,token)||
-            await CanReadComments(document,actor.Value.EmployeeId,token);
+        var canView=teamView
+            ? await LeaveTeamHierarchy.CanRead(dataSource,pageAccessService,actor.Value.EmployeeId,null,documentId,token)
+            : await CanComment(document,actor.Value.EmployeeId,token)||await CanReadComments(document,actor.Value.EmployeeId,token);
         if(!canView)return Forbid();
 
         const string sql="""
@@ -105,14 +106,18 @@ public sealed class LeaveCommentsController(
     }
 
     [HttpGet]
-    public async Task<ActionResult<LeaveCommentContextDto>> Get(long documentId,CancellationToken token)
+    public async Task<ActionResult<LeaveCommentContextDto>> Get(
+        long documentId,CancellationToken token,[FromQuery] bool teamView=false)
     {
         var actor=await GetActor(token);
         if(actor is null)return Unauthorized();
         var document=await GetDocument(documentId,token);
         if(document is null)return NotFound();
-        var canComment=await CanComment(document,actor.Value.EmployeeId,token);
-        if(!canComment&&!await CanReadComments(document,actor.Value.EmployeeId,token))return Forbid();
+        var canComment=!teamView&&await CanComment(document,actor.Value.EmployeeId,token);
+        var canRead=teamView
+            ? await LeaveTeamHierarchy.CanRead(dataSource,pageAccessService,actor.Value.EmployeeId,null,documentId,token)
+            : canComment||await CanReadComments(document,actor.Value.EmployeeId,token);
+        if(!canRead)return Forbid();
 
         const string commentsSql="""
             SELECT id,author_employee_id,author_name,author_email,comment_text,created_at
@@ -180,6 +185,7 @@ public sealed class LeaveCommentsController(
             item.Id,documentId,item.AuthorEmployeeId,item.AuthorName,item.AuthorEmail,
             item.Text,item.CreatedAt,recipientsByComment.GetValueOrDefault(item.Id)??[],
             attachmentsByComment.GetValueOrDefault(item.Id)??[])).ToList();
+        if(teamView)return Ok(new LeaveCommentContextDto(result,[],false));
         var defaultRecipients=DefaultRecipients(document).ToList();
         foreach(var recipient in await GetRevisionNotificationRecipients(documentId,token))
         {

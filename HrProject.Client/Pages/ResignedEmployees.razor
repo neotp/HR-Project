@@ -1,10 +1,12 @@
 @page "/employees/resigned"
 @using HrProject.Shared.Models
+@using HrProject.Client.Services
 @inject HttpClient Http
 @inject NavigationManager Navigation
 @inject HrProject.Client.Services.LoadingState LoadingState
+@inject ListReturnState ReturnState
 
-<PageTitle>พนักงานที่ลาออก | HR Project</PageTitle>
+<PageTitle>พนักงานที่ลาออก | HR Management</PageTitle>
 
 <section class="manage-page">
     <header class="page-header-card resigned-header">
@@ -20,21 +22,37 @@
     <section class="content-card employee-search-card search-filter-card">
         <div class="content-card-header">ค้นหาพนักงาน</div>
         <div class="content-card-body">
-            <SearchFilterBar HasActiveFilters="@(positionSearch.Length > 0 || departmentSearch.Length > 0)">
+            <SearchFilterBar HasActiveFilters="@HasActiveFilters">
                 <Primary>
                     <EmployeeSearchSelect Items="employees" @bind-Value="searchText" @bind-Value:after="ResetPaging" AriaLabel="รหัส ชื่อ หรืออีเมลพนักงาน" Placeholder="-- เลือกหรือพิมพ์ค้นหาพนักงาน --" />
                 </Primary>
                 <Filters>
                     <div class="employee-search-fields">
-                        <label>
-                            <span>ตำแหน่ง</span>
-                            <StringSearchSelect Items="@PositionSearchOptions" @bind-Value="positionSearch" @bind-Value:after="ResetPaging" Placeholder="-- เลือกหรือพิมพ์ค้นหาตำแหน่ง --" />
+                        <label>ปีที่ลาออก
+                            <SearchableSelect AriaLabel="ปีที่ลาออก">
+                                <select tabindex="-1" @bind="resignationYear" @bind:after="ResetPaging">
+                                    <option value="">ทั้งหมด</option>
+                                    @foreach (var year in ResignationYears)
+                                    {
+                                        <option value="@year">@year</option>
+                                    }
+                                </select>
+                            </SearchableSelect>
                         </label>
-                        <label>
-                            <span>แผนก</span>
-                            <StringSearchSelect Items="@DepartmentSearchOptions" @bind-Value="departmentSearch" @bind-Value:after="ResetPaging" Placeholder="-- เลือกหรือพิมพ์ค้นหาแผนก --" />
+                        <label>ตั้งแต่วันที่ลาออก
+                            <DateOnlyPicker @bind-Value="resignationFrom" @bind-Value:after="ResetPaging" AriaLabel="ตั้งแต่วันที่ลาออก" />
                         </label>
+                        <label>ถึงวันที่ลาออก
+                            <DateOnlyPicker @bind-Value="resignationTo" @bind-Value:after="ResetPaging" Min="resignationFrom" AriaLabel="ถึงวันที่ลาออก" />
+                        </label>
+                        <div class="multi-search-field"><span>ตำแหน่ง</span><CriteriaMultiSelect Options="@CriteriaFilterOption.FromValues(PositionSearchOptions)" @bind-Values="selectedPositions" @bind-Values:after="ResetPaging" /></div>
+                        <div class="multi-search-field"><span>แผนก</span><CriteriaMultiSelect Options="@CriteriaFilterOption.FromValues(DepartmentSearchOptions)" @bind-Values="selectedDepartments" @bind-Values:after="ResetPaging" /></div>
+                        <div class="resigned-filter-actions"><button class="btn btn-outline-secondary" type="button" @onclick="ClearFilters">ล้างตัวกรอง</button></div>
                     </div>
+                    @if (resignationFrom > resignationTo)
+                    {
+                        <p class="text-danger mt-2 mb-0" role="alert">วันที่สิ้นสุดต้องตรงกับหรืออยู่หลังวันที่เริ่มต้น</p>
+                    }
                 </Filters>
             </SearchFilterBar>
         </div>
@@ -60,7 +78,9 @@
                                 <th class="person-name-column">ชื่อพนักงาน</th>
                                 <th>แผนก</th>
                                 <th>ตำแหน่ง</th>
-                                <th>Email</th>
+                                <th>หัวหน้า</th>
+                                <th>วันเริ่มงาน</th>
+                                <th aria-sort="ascending">วันที่ลาออก</th>
                                 <th>สถานะ</th>
                                 <th></th>
                             </tr>
@@ -68,7 +88,7 @@
                         <tbody>
                             @if (FilteredEmployees.Count == 0)
                             {
-                                <tr><td colspan="7" class="employee-empty-state">ไม่พบพนักงานที่ลาออกตามคำค้นหา</td></tr>
+                                <tr><td colspan="9" class="employee-empty-state">ไม่พบพนักงานที่ลาออกตามตัวกรอง</td></tr>
                             }
                             @foreach (var employee in PagedEmployees)
                             {
@@ -76,11 +96,13 @@
                                     title="เปิดข้อมูลพนักงาน"
                                     @onclick="() => OpenEmployee(employee.Id)"
                                     @onkeydown="args => HandleRowKey(args, employee.Id)">
-                                    <td class="resigned-code-cell">@EmployeeCodeFormat.Display(employee.EmployeeCode)</td>
+                                    <td class="resigned-code-cell"><span>@EmployeeCodeFormat.Display(employee.EmployeeCode)</span></td>
                                     <td class="person-name-column resigned-name-cell"><strong>@DisplayName(employee)</strong></td>
                                     <td class="resigned-department-cell">@DisplayValue(employee.Department)</td>
                                     <td class="resigned-position-cell">@DisplayValue(employee.Position)</td>
-                                    <td class="resigned-email-cell">@DisplayValue(employee.Email)</td>
+                                    <td class="resigned-supervisor-cell" data-mobile-label="หัวหน้า">@DisplayValue(employee.SupervisorName)</td>
+                                    <td class="resigned-start-date-cell" data-mobile-label="วันเริ่มงาน">@DisplayDate(employee.StartDate)</td>
+                                    <td class="resigned-date-cell" data-mobile-label="วันที่ลาออก">@DisplayDate(ResignationDateOf(employee))</td>
                                     <td class="resigned-status-cell"><span class="resigned-status">ลาออก</span></td>
                                     <td class="resigned-action-cell"><span class="view-details">ดูข้อมูล ›</span></td>
                                 </tr>
@@ -98,9 +120,17 @@
 
 @code {
     private List<Employee> employees = [];
+    private string? currentEmployeeId;
     private string searchText = string.Empty;
-    private string positionSearch = string.Empty;
-    private string departmentSearch = string.Empty;
+    private IReadOnlyCollection<string> selectedPositions = [];
+    private IReadOnlyCollection<string> selectedDepartments = [];
+    private int? resignationYear;
+    private DateOnly? resignationFrom;
+    private DateOnly? resignationTo;
+    private bool HasDateFilters => resignationYear.HasValue || resignationFrom.HasValue || resignationTo.HasValue;
+    private bool HasActiveFilters => HasDateFilters || selectedPositions.Count > 0 || selectedDepartments.Count > 0;
+    private IEnumerable<int> ResignationYears => employees.Select(ResignationDateOf)
+        .OfType<DateOnly>().Select(date => date.Year).Distinct().OrderByDescending(year => year);
     private IReadOnlyList<string> PositionSearchOptions => employees
         .Select(employee => employee.Position)
         .Where(position => !string.IsNullOrWhiteSpace(position))
@@ -127,11 +157,27 @@
              employee.Nickname.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
              employee.LotusNotesEmail.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
              employee.Email.Contains(searchText, StringComparison.OrdinalIgnoreCase)) &&
-            (string.IsNullOrWhiteSpace(positionSearch) ||
-             employee.Position.Contains(positionSearch, StringComparison.OrdinalIgnoreCase)) &&
-            (string.IsNullOrWhiteSpace(departmentSearch) ||
-             employee.Department.Contains(departmentSearch, StringComparison.OrdinalIgnoreCase)))
+            (selectedPositions.Count == 0 ||
+             selectedPositions.Contains(employee.Position, StringComparer.OrdinalIgnoreCase)) &&
+            (selectedDepartments.Count == 0 ||
+             selectedDepartments.Contains(employee.Department, StringComparer.OrdinalIgnoreCase)) &&
+            MatchesResignationDate(ResignationDateOf(employee)))
+        .OrderBy(employee => ResignationDateOf(employee) ?? DateOnly.MaxValue)
+        .ThenBy(employee => employee.EmployeeCode, StringComparer.Ordinal)
         .ToList();
+
+    private bool MatchesResignationDate(DateOnly? date) => !HasDateFilters ||
+        (date is { } value &&
+         (!resignationYear.HasValue || value.Year == resignationYear.Value) &&
+         (!resignationFrom.HasValue || value >= resignationFrom.Value) &&
+         (!resignationTo.HasValue || value <= resignationTo.Value));
+
+    private static DateOnly? ResignationDateOf(Employee employee) => employee.ResignationDate ?? employee.LastWorkingDate;
+
+    private static string DisplayDate(DateOnly? date) =>
+        date is { } value && value != default
+            ? value.ToString("dd/MM/yyyy", System.Globalization.CultureInfo.InvariantCulture)
+            : "-";
 
     private IEnumerable<Employee> PagedEmployees
     {
@@ -149,7 +195,9 @@
         using var loading = LoadingState.BeginRequest();
         try
         {
+            currentEmployeeId = (await Http.GetFromJsonAsync<CurrentMicrosoftUserDto>("api/auth/me"))?.EmployeeId;
             employees = await Http.GetFromJsonAsync<List<Employee>>("api/employees/resigned") ?? [];
+            RestoreListState();
         }
         catch (HttpRequestException exception)
         {
@@ -159,11 +207,42 @@
         }
     }
 
+    private void RestoreListState()
+    {
+        var saved = ReturnState.ResignedEmployees;
+        ReturnState.ResignedEmployees = null;
+        if (saved is null || !string.Equals(saved.EmployeeId, currentEmployeeId, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        searchText = saved.SearchText;
+        selectedPositions = saved.Positions;
+        selectedDepartments = saved.Departments;
+        resignationYear = saved.ResignationYear;
+        resignationFrom = saved.ResignationFrom;
+        resignationTo = saved.ResignationTo;
+        pageSize = saved.PageSize;
+        var lastPage = Math.Max(1, (int)Math.Ceiling(FilteredEmployees.Count / (double)pageSize));
+        currentPage = Math.Clamp(saved.Page, 1, lastPage);
+    }
+
     private void ResetPaging() => currentPage = 1;
-    private void ClearMainSearch() { searchText = string.Empty; currentPage = 1; }
-    private void ClearPositionSearch() { positionSearch = string.Empty; currentPage = 1; }
-    private void ClearDepartmentSearch() { departmentSearch = string.Empty; currentPage = 1; }
-    private void OpenEmployee(int id) => Navigation.NavigateToApp($"employees/{id}?from=resigned");
+
+    private void ClearFilters()
+    {
+        resignationYear = null;
+        resignationFrom = resignationTo = null;
+        selectedPositions = selectedDepartments = [];
+        ResetPaging();
+    }
+    private void OpenEmployee(int id)
+    {
+        if (!string.IsNullOrWhiteSpace(currentEmployeeId))
+            ReturnState.ResignedEmployees = new ResignedEmployeeListState(currentEmployeeId, searchText,
+                selectedPositions.ToArray(), selectedDepartments.ToArray(), resignationYear, resignationFrom,
+                resignationTo, currentPage, pageSize);
+
+        Navigation.NavigateToApp($"employees/{id}?from=resigned");
+    }
 
     private void HandleRowKey(KeyboardEventArgs args, int id)
     {

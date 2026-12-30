@@ -1,7 +1,7 @@
 @page "/leave/manage-quota"
 @inject HttpClient Http
 
-<PageTitle>จัดการโควต้าวันลา | HR Project</PageTitle>
+<PageTitle>จัดการโควต้าวันลา | HR Management</PageTitle>
 
 <section class="manage-page quota-page">
     <header class="page-header-card">
@@ -10,7 +10,7 @@
                 <h1>จัดการโควต้าวันลา</h1>
                 <p>กำหนดและแก้ไขจำนวนชั่วโมงลาของพนักงาน</p>
             </div>
-            @if (selectedEmployee is not null)
+            @if (selectedEmployee is not null && selectedQuotaYear == currentQuotaYear && !isLoading && loadError is null)
             {
                 <button class="btn btn-create" type="button" @onclick="StartCreate">+ กำหนดโควต้า</button>
             }
@@ -22,15 +22,14 @@
         <section class="content-card quota-criteria-card search-filter-card">
             <div class="content-card-header">ค้นหาพนักงาน</div>
             <div class="content-card-body">
-                <SearchFilterBar HasActiveFilters="@(DepartmentSearch.Length > 0)">
+                <SearchFilterBar HasActiveFilters="@(selectedDepartments.Count > 0 || selectedQuotaYear != currentQuotaYear)">
                     <Primary>
                         <EmployeeSearchSelect Items="employees" @bind-Value="EmployeeSearch" AriaLabel="รหัสหรือชื่อพนักงาน" Placeholder="-- เลือกหรือพิมพ์ค้นหาพนักงาน --" />
                     </Primary>
                     <Filters>
                         <div class="quota-search-grid">
-                            <label>แผนก
-                                <StringSearchSelect Items="@DepartmentSearchOptions" @bind-Value="DepartmentSearch" Placeholder="-- เลือกหรือพิมพ์ค้นหาแผนก --" />
-                            </label>
+                            @QuotaYearFilter
+                            <div class="multi-search-field"><span>แผนก</span><CriteriaMultiSelect Options="@CriteriaFilterOption.FromValues(DepartmentSearchOptions)" @bind-Values="selectedDepartments" @bind-Values:after="ApplyEmployeeFilters" /></div>
                         </div>
                     </Filters>
                 </SearchFilterBar>
@@ -90,33 +89,51 @@
         <section class="content-card quota-criteria-card search-filter-card">
             <div class="content-card-header">ค้นหาโควต้า</div>
             <div class="content-card-body quota-detail-search">
-                <label>ประเภทการลา
-                    <StringSearchSelect Items="@LeaveTypeSearchOptions" @bind-Value="LeaveTypeSearch" Placeholder="-- เลือกหรือพิมพ์ค้นหาประเภทการลา --" />
-                </label>
+                @QuotaYearFilter
+                <div class="multi-search-field"><span>ประเภทการลา</span><CriteriaMultiSelect Options="@CriteriaFilterOption.FromValues(LeaveTypeSearchOptions)" @bind-Values="selectedLeaveTypes" @bind-Values:after="ApplyFilters" /></div>
             </div>
         </section>
 
         <section class="content-card">
             <div class="content-card-header">โควต้าวันลาของ @selectedEmployee.FullName <span class="result-count">@filteredQuotas.Count รายการ</span></div>
             <div class="content-card-body">
-                <div class="table-responsive">
-                    <table class="table employee-table quota-table mobile-card-table">
-                        <thead><tr><th>ประเภทการลา</th><th>โควต้ารวม (ชั่วโมง)</th><th>ใช้ไปแล้ว (ชั่วโมง)</th><th>จำนวนคงเหลือ (ชั่วโมง)</th><th></th></tr></thead>
-                        <tbody>
-                            @if (filteredQuotas.Count == 0)
-                            {
-                                <tr><td colspan="5" class="no-results">ยังไม่มีโควต้าหรือไม่พบข้อมูลที่ตรงกับคำค้นหา</td></tr>
-                            }
-                            @foreach (var quota in PagedQuotas)
-                            {
-                                <tr><td><strong>@quota.LeaveTypeName</strong></td><td>@quota.QuotaHours.ToString("0.##")</td><td>@quota.UsedHours.ToString("0.##")</td><td><strong class="remaining">@quota.RemainingHours.ToString("0.##")</strong></td>
-                                    <td><div class="quota-row-actions"><button class="btn-edit" type="button" @onclick="() => StartEdit(quota)">แก้ไข</button><button class="btn-delete" type="button" @onclick="() => RequestDelete(quota)">ลบ</button></div></td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                </div>
-                <Pagination TotalItems="@filteredQuotas.Count" @bind-CurrentPage="quotaPage" @bind-PageSize="pageSize" />
+                @if (isLoading)
+                {
+                    <div class="quota-loading"><span class="quota-spinner"></span><span>กำลังโหลดข้อมูลโควต้า...</span></div>
+                }
+                else if (!string.IsNullOrWhiteSpace(loadError))
+                {
+                    <div class="state-message error">@loadError</div>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table employee-table quota-table mobile-card-table">
+                            <thead><tr><th>ประเภทการลา</th><th>โควต้ารวม (ชั่วโมง)</th><th>ใช้ไปแล้ว (ชั่วโมง)</th><th>จำนวนคงเหลือ (ชั่วโมง)</th>
+                                @if (selectedQuotaYear == currentQuotaYear)
+                                {
+                                    <th></th>
+                                }
+                            </tr></thead>
+                            <tbody>
+                                @if (filteredQuotas.Count == 0)
+                                {
+                                    <tr><td colspan="@(selectedQuotaYear == currentQuotaYear ? 5 : 4)" class="no-results">ยังไม่มีโควต้าหรือไม่พบข้อมูลที่ตรงกับคำค้นหา</td></tr>
+                                }
+                                @foreach (var quota in PagedQuotas)
+                                {
+                                    <tr><td><strong>@quota.LeaveTypeName</strong></td><td>@quota.QuotaHours.ToString("0.##")</td><td>@quota.UsedHours.ToString("0.##")</td><td><strong class="remaining">@quota.RemainingHours.ToString("0.##")</strong></td>
+                                        @if (selectedQuotaYear == currentQuotaYear)
+                                        {
+                                            <td><div class="quota-row-actions"><button class="btn-edit" type="button" @onclick="() => StartEdit(quota)">แก้ไข</button><button class="btn-delete" type="button" @onclick="() => RequestDelete(quota)">ลบ</button></div></td>
+                                        }
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <Pagination TotalItems="@filteredQuotas.Count" @bind-CurrentPage="quotaPage" @bind-PageSize="pageSize" />
+                }
             </div>
         </section>
     }
@@ -200,6 +217,21 @@
 }
 
 @code {
+    private RenderFragment QuotaYearFilter => @<label class="multi-search-field quota-year-filter">
+        <span>ปีโควต้า</span>
+        <select class="form-select" @bind="selectedQuotaYear"
+                @bind:after="ChangeQuotaYear" disabled="@(isLoading || isEditing || deletingQuota is not null)">
+            <option value="@currentQuotaYear">@currentQuotaYear (ปีปัจจุบัน)</option>
+            <option value="@(currentQuotaYear + 1)">@(currentQuotaYear + 1) (ปีถัดไป)</option>
+        </select>
+        @if (selectedQuotaYear > currentQuotaYear)
+        {
+            <small>ดูโควต้าปีถัดไปที่สร้างไว้ล่วงหน้า</small>
+        }
+    </label>;
+
+    private readonly int currentQuotaYear = LeaveDateRules.BangkokToday.Year;
+    private int selectedQuotaYear;
     private bool isLoading = true;
     private bool isEditing;
     private bool isSaving;
@@ -214,8 +246,8 @@
     private List<LeaveQuotaDto> filteredQuotas = [];
     private Dictionary<string, string> employeeNames = new(StringComparer.OrdinalIgnoreCase);
     private string employeeSearch = string.Empty;
-    private string departmentSearch = string.Empty;
-    private string leaveTypeSearch = string.Empty;
+    private IReadOnlyCollection<string> selectedDepartments = [];
+    private IReadOnlyCollection<string> selectedLeaveTypes = [];
     private IReadOnlyList<string> DepartmentSearchOptions => employees
         .Select(employee => employee.Department)
         .Where(department => !string.IsNullOrWhiteSpace(department))
@@ -240,24 +272,6 @@
             ApplyEmployeeFilters();
         }
     }
-    private string DepartmentSearch
-    {
-        get => departmentSearch;
-        set
-        {
-            departmentSearch = value;
-            ApplyEmployeeFilters();
-        }
-    }
-    private string LeaveTypeSearch
-    {
-        get => leaveTypeSearch;
-        set
-        {
-            leaveTypeSearch = value;
-            ApplyFilters();
-        }
-    }
     private int employeePage = 1;
     private int quotaPage = 1;
     private int pageSize = 10;
@@ -280,6 +294,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        selectedQuotaYear = currentQuotaYear;
         try
         {
             currentUser = await Http.GetFromJsonAsync<CurrentMicrosoftUserDto>("api/auth/me");
@@ -305,18 +320,40 @@
     private async Task ReloadQuotas()
     {
         quotas = await Http.GetFromJsonAsync<List<LeaveQuotaDto>>(
-            $"api/leave-quotas?year={DateTime.Today.Year}") ?? [];
+            $"api/leave-quotas?year={selectedQuotaYear}") ?? [];
         ApplyFilters();
+    }
+
+    private async Task ChangeQuotaYear()
+    {
+        isLoading = true;
+        loadError = null;
+        quotas = [];
+        filteredQuotas = [];
+        selectedLeaveTypes = [];
+        try
+        {
+            await ReloadQuotas();
+            ApplyEmployeeFilters();
+        }
+        catch (Exception exception)
+        {
+            loadError = $"โหลดข้อมูลไม่สำเร็จ: {exception.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+        }
     }
 
     private void ApplyFilters()
     {
-        var leaveTypeTerm = leaveTypeSearch.Trim();
+
         filteredQuotas = quotas.Where(quota =>
             selectedEmployee is not null &&
             string.Equals(quota.EmployeeId, selectedEmployee.EmployeeCode, StringComparison.OrdinalIgnoreCase) &&
-            (leaveTypeTerm.Length == 0 ||
-             quota.LeaveTypeName.Contains(leaveTypeTerm, StringComparison.OrdinalIgnoreCase)))
+            (selectedLeaveTypes.Count == 0 ||
+             selectedLeaveTypes.Contains(quota.LeaveTypeName, StringComparer.OrdinalIgnoreCase)))
             .ToList();
         quotaPage = 1;
     }
@@ -324,14 +361,14 @@
     private void ApplyEmployeeFilters()
     {
         var employeeTerm = employeeSearch.Trim();
-        var departmentTerm = departmentSearch.Trim();
+
         filteredEmployees = employees.Where(employee =>
             (employeeTerm.Length == 0 ||
              employee.EmployeeCode.Contains(employeeTerm, StringComparison.OrdinalIgnoreCase) ||
              employee.FullName.Contains(employeeTerm, StringComparison.OrdinalIgnoreCase) ||
              employee.ThaiFullName.Contains(employeeTerm, StringComparison.OrdinalIgnoreCase) ||
              employee.EnglishFullName.Contains(employeeTerm, StringComparison.OrdinalIgnoreCase)) &&
-            (departmentTerm.Length == 0 || employee.Department.Contains(departmentTerm, StringComparison.OrdinalIgnoreCase)))
+            (selectedDepartments.Count == 0 || selectedDepartments.Contains(employee.Department, StringComparer.OrdinalIgnoreCase)))
             .OrderBy(employee => EmployeeSortNumber(employee.EmployeeCode))
             .ThenBy(employee => employee.EmployeeCode, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -379,7 +416,7 @@
             var request = new SaveLeaveQuotaRequest(
                 quotaEmployeeId,
                 quotaLeaveTypeId,
-                DateTime.Today.Year,
+                currentQuotaYear,
                 quotaHours,
                 null,
                 currentUser?.EmployeeId ?? string.Empty,
@@ -468,7 +505,7 @@
     private void OpenEmployee(Employee employee)
     {
         selectedEmployee = employee;
-        leaveTypeSearch = string.Empty;
+        selectedLeaveTypes = [];
         ApplyFilters();
     }
 

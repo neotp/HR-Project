@@ -9,7 +9,9 @@
 .btn-create { color: #fff; background: #ff6b35; border: 0; }.btn-create:hover:not(:disabled) { color: #fff; background: #e85a2a; }
 .btn-reset { color: #475569; background: #fff; border: 1px solid #cbd5e1; }
 .result-count { margin-left: auto; color: #64748b; font-size: .8rem; font-weight: 500; }
-.request-table { min-width: 1450px; }.request-table th,.request-table td { white-space:nowrap; }.reason-cell { display: block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.request-table > thead > tr > th,
+.request-table > tbody > tr > td:not([colspan]) { white-space: nowrap; }
+.checker-details { display: block; margin-top: .2rem; color: #475569; }
 .bulk-toolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:.75rem; margin-bottom:.75rem; padding:.65rem .75rem; color:#475569; background:#f8fafc; border:1px solid #e2e8f0; border-radius:.5rem; font-size:.84rem; }.bulk-reason { min-width:240px; min-height:2.25rem; padding:.4rem .6rem; border:1px solid #cbd5e1; border-radius:.4rem; }.bulk-message { margin-right:auto; }.bulk-message.success { color:#047857; }.bulk-message.error { color:#b91c1c; }.select-column { width:44px; text-align:center !important; }.select-column input { width:1rem; height:1rem; accent-color:#2563eb; cursor:pointer; }
 .bulk-select-all { display: none; }
 .request-number { padding: 0; color: #2563eb; background: transparent; border: 0; font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
@@ -33,7 +35,7 @@
 .request-modal-header h2 { margin: 0; font-size: 1.2rem; }.request-modal-header p { margin: .25rem 0 0; color: rgba(255,255,255,.75); }
 .modal-close { width: 2rem; height: 2rem; color: #fff; background: transparent; border: 0; font-size: 1.6rem; cursor: pointer; }
 .request-modal-body { padding: 1.25rem 1.5rem; overflow-y: auto; }.form-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem; }
-.full-width { grid-column: 1 / -1; }.readonly-grid input:disabled { color: #64748b; background: #e2e8f0; opacity: 1; }
+.full-width { grid-column: 1 / -1; }
 .add-row-action { display: flex; justify-content: flex-end; }
 .btn-add-employee { min-height: 2.5rem; padding: .5rem 1rem; color: #fff; background: #2563eb; border: 0; white-space: nowrap; }
 .btn-add-employee:hover { color: #fff; background: #1d4ed8; }
@@ -49,6 +51,33 @@
 .employee-request-table td input[type="number"] { width: 100px; }
 .employee-request-table td select { width: 140px; }
 .employee-request-table td:nth-child(2) { min-width: 210px; }
+.quota-attachment { display: grid; gap: .5rem; margin-top: 1rem; }
+.quota-attachment label, .quota-attachment strong { font-weight: 600; }
+.quota-attachment small { color: #475569; }
+.quota-attachment button { justify-self: start; overflow-wrap: anywhere; }
+.quota-attachment > button { max-width: 100%; white-space: normal; text-align: start; }
+.quota-attachment-list { display: grid; gap: .3rem; margin: 0; padding: 0; list-style: none; }
+.quota-attachment-list li { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.quota-attachment-list span { min-width: 0; overflow-wrap: anywhere; }
+.quota-attachment-list button { flex-shrink: 0; }
+.quota-attachment-actions { display: flex; flex-wrap: wrap; gap: .35rem; flex-shrink: 0; }
+.quota-attachment-entry { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
+.quota-attachment-entry > span { min-width: 0; overflow-wrap: anywhere; }
+.quota-check:not(:empty) { display: grid; justify-items: start; gap: .4rem; margin-top: 1rem; }
+.quota-check label { display: flex; align-items: center; gap: .45rem; font-weight: 600; }
+.quota-check input { accent-color: #2563eb; }
+.quota-check small { color: #475569; }
+.quota-calendar-employee { display: flex; align-items: end; gap: .4rem; }
+.quota-calendar-employee label { flex: 1; min-width: 0; }
+.quota-calendar-button {
+    display: inline-grid; place-items: center; padding: .3rem;
+    vertical-align: middle; color: #1d4ed8; background: #eff6ff;
+    border: 1px solid #bfdbfe; border-radius: .35rem;
+}
+.quota-calendar-button:hover { background: #dbeafe; }
+.quota-review-items .quota-calendar-button { margin-inline-end: .35rem; }
+.quota-calendar-employee .quota-calendar-button { min-height: 2.5rem; }
+.quota-calendar-button svg { width: 1.15rem; height: 1.15rem; }
 .employee-request-table td .row-reason { width: 170px; }
 .empty-employee-list { padding: 1.5rem !important; color: #64748b !important; text-align: center; }
 .remove-employee { width: 1.8rem; height: 1.8rem; padding: 0; color: #fff; background: #ef4444; border: 0; border-radius: .35rem; font-size: 1.1rem; line-height: 1; cursor: pointer; }
@@ -56,7 +85,18 @@
 .day-preview { color: #2563eb; font-weight: 600; }.save-error { margin-top: .75rem; padding: .65rem .75rem; color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: .45rem; }
 .request-modal-footer { display: flex; justify-content: flex-end; gap: .75rem; padding: 1rem 1.5rem; border-top: 1px solid #e5e7eb; }
 .review-request-modal { width: min(760px,100%); }
-.review-detail-grid textarea:disabled { color: #64748b; background: #e2e8f0; opacity: 1; }
+.quota-review-items { margin: 1rem 0; overflow-x: auto; }
+.quota-review-items table { width: 100%; min-width: 590px; border-collapse: collapse; }
+.quota-review-items th, .quota-review-items td { padding: .65rem; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+.quota-review-items th { background: #f1f5f9; font-size: .85rem; text-align: left; }
+.quota-review-items td { font-size: .9rem; overflow-wrap: anywhere; }
+.quota-review-items input { width: 6rem; padding: .4rem; border: 1px solid #cbd5e1; border-radius: .375rem; }
+.request-modal-body :is(.form-grid, .quota-review-items) :is(input:disabled, input[readonly], select:disabled, textarea:disabled, textarea[readonly]) {
+    color: #475569;
+    background: #e2e8f0;
+    -webkit-text-fill-color: #475569;
+    opacity: 1;
+}
 .approved-day-preview { margin-top: -.15rem; color: #2563eb; font-size: .75rem; }
 .btn-approve { color: #fff; background: #16a34a; border: 0; }.btn-approve:hover:not(:disabled) { color: #fff; background: #15803d; }
 .btn-reject { color: #fff; background: #dc2626; border: 0; }.btn-reject:hover:not(:disabled) { color: #fff; background: #b91c1c; }

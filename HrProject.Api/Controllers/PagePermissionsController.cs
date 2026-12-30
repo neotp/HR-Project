@@ -124,13 +124,8 @@ public sealed class PagePermissionsController(
                 "ไม่พบบัญชีพนักงานที่เชื่อมกับ Microsoft");
 
         var normalizedPageKey = pageKey.Trim().ToUpperInvariant();
-        var access = await pageAccessService.GetAccess(
-            employeeId, normalizedPageKey, cancellationToken);
-        return Ok(new CurrentPageAccessDto(
-            normalizedPageKey,
-            access.CanAccess,
-            access.GrantedByBusinessRule,
-            access.GrantedByExplicitPermission));
+        var isLocalPgsSalesPromoter = await IsLocalPgsSalesPromoter(employeeId, cancellationToken);
+        return Ok(await GetPageAccess(employeeId, normalizedPageKey, isLocalPgsSalesPromoter, cancellationToken));
     }
 
     [HttpGet("current-access")]
@@ -140,18 +135,32 @@ public sealed class PagePermissionsController(
         var employeeId = await ResolveAuthenticatedEmployeeId(cancellationToken);
         if (string.IsNullOrWhiteSpace(employeeId)) return Unauthorized();
 
+        var isLocalPgsSalesPromoter = await IsLocalPgsSalesPromoter(employeeId, cancellationToken);
         var pages = await LoadAvailability(cancellationToken);
         var accessTasks = pages
-            .Select(async page =>
-            {
-                var access = await pageAccessService.GetAccess(
-                    employeeId, page.PageKey, cancellationToken);
-                return new CurrentPageAccessDto(
-                    page.PageKey, access.CanAccess, access.GrantedByBusinessRule,
-                    access.GrantedByExplicitPermission);
-            })
+            .Select(page => GetPageAccess(employeeId, page.PageKey, isLocalPgsSalesPromoter, cancellationToken))
             .ToArray();
         return Ok(await Task.WhenAll(accessTasks));
+    }
+
+    private async Task<bool> IsLocalPgsSalesPromoter(string employeeId, CancellationToken cancellationToken) =>
+        User.HasClaim("auth_source", "LOCAL") &&
+        await pageAccessService.HasLocalPgsSalesPromoterAccount(employeeId, cancellationToken);
+
+    private async Task<CurrentPageAccessDto> GetPageAccess(
+        string employeeId, string pageKey, bool isLocalPgsSalesPromoter, CancellationToken cancellationToken)
+    {
+        var isEmployeePage = pageKey is "EMPLOYEES" or "EMPLOYEES_RESIGNED"
+            or "EMPLOYEE_EDIT_REQUESTS" or "EMPLOYEE_TAX_DEDUCTION_REPORT";
+        if (isLocalPgsSalesPromoter && !isEmployeePage &&
+            !pageKey.StartsWith("LEAVE_", StringComparison.OrdinalIgnoreCase))
+        {
+            return new CurrentPageAccessDto(pageKey, false, false, false) { IsLocalPgsSalesPromoter = true };
+        }
+
+        var access = await pageAccessService.GetAccess(employeeId, pageKey, cancellationToken);
+        return new CurrentPageAccessDto(pageKey, access.CanAccess, access.GrantedByBusinessRule,
+            access.GrantedByExplicitPermission) { IsLocalPgsSalesPromoter = isLocalPgsSalesPromoter };
     }
 
     [HttpGet("availability")]

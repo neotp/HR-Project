@@ -1,0 +1,162 @@
+@inject HttpClient Http
+
+<div class="bulk-event-overlay" role="dialog" aria-modal="true" aria-labelledby="bulk-event-title">
+    <section class="bulk-event-modal">
+        <header>
+            <h2 id="bulk-event-title">สร้างหลาย Event</h2>
+            <button type="button" aria-label="ปิด" disabled="@isSaving" @onclick="OnClose">×</button>
+        </header>
+        <form @onsubmit="SaveAsync" @onsubmit:preventDefault>
+            <div class="bulk-event-body">
+                @if (error is not null)
+                {
+                    <p class="bulk-event-error" role="alert">@error</p>
+                }
+                <AttendanceEventDateSelection @ref="dateSelection" InitialDate="@InitialDate" EventTypes="@EventTypes"
+                                              DefaultEventType="@DefaultEventType" Disabled="@isSaving"
+                                              DatesChanged="SetDates" RangeGenerated="SetGeneratedDates" />
+                @if (selectedDates.Length > 0)
+                {
+                    <div class="event-list" tabindex="0" role="region" aria-label="รายการ Event แยกตามวันที่">
+                        <table>
+                            <thead>
+                                <tr><th scope="col">วันที่</th><th scope="col">ประเภท Event</th><th scope="col">เวลาเริ่มต้น</th><th scope="col">เวลาสิ้นสุด</th><th scope="col"><span class="visually-hidden">เอาออก</span></th></tr>
+                            </thead>
+                            @foreach (var date in selectedDates)
+                            {
+                                var row = drafts[date];
+                                var dateText = $"{date:dd/MM/yyyy}";
+                                <tbody @key="date">
+                                    <tr>
+                                        <th scope="row">@dateText</th>
+                                        <td><select @bind="row.EventType" aria-label="ประเภท Event วันที่ @dateText" disabled="@isSaving">
+                                            @foreach (var option in EventTypes)
+                                            {
+                                                <option value="@option.Code">@option.NameTh</option>
+                                            }
+                                        </select></td>
+                                        <td><TimeMinutePicker @bind-Value="row.StartTime" AriaLabel="@($"เวลาเริ่มต้น วันที่ {dateText}")" Disabled="@isSaving" ShowUnits="true" FillWidth="true" /></td>
+                                        <td><TimeMinutePicker @bind-Value="row.EndTime" AriaLabel="@($"เวลาสิ้นสุด วันที่ {dateText}")" Disabled="@isSaving" ShowUnits="true" FillWidth="true" /></td>
+                                        <td><button type="button" class="remove-event-date" disabled="@isSaving" aria-label="เอาวันที่ @dateText ออก"
+                                                    @onclick="() => dateSelection!.RemoveDateAsync(date)">×</button></td>
+                                    </tr>
+                                    <tr class="event-detail-row">
+                                        <td colspan="5">
+                                            <div class="event-detail-fields">
+                                                <span>@row.TitleLabel <i>*</i></span>
+                                                <input aria-label="@($"{row.TitleLabel} วันที่ {dateText}")" maxlength="200" @bind="row.Title" disabled="@isSaving" required />
+                                                <span>รายละเอียด</span>
+                                                <textarea aria-label="รายละเอียด วันที่ @dateText" rows="1" maxlength="2000" @bind="row.Details" disabled="@isSaving"></textarea>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            }
+                        </table>
+                    </div>
+                }
+            </div>
+            <footer>
+                <button type="button" disabled="@isSaving" @onclick="OnClose">ปิด</button>
+                <button type="submit" class="bulk-event-save" disabled="@(isSaving || selectedDates.Length == 0 || EventTypes.Count == 0)">
+                    @(isSaving ? "กำลังบันทึก..." : selectedDates.Length == 0 ? "บันทึก Event" : $"บันทึก {selectedDates.Length} รายการ")
+                </button>
+            </footer>
+        </form>
+    </section>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DateOnly InitialDate { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<AttendanceEventTypeMasterDto> EventTypes { get; set; } = [];
+    [Parameter] public string DefaultEventType { get; set; } = string.Empty;
+    [Parameter] public TimeOnly DefaultStartTime { get; set; } = new(9, 0);
+    [Parameter] public TimeOnly DefaultEndTime { get; set; } = new(18, 0);
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<CreateAttendanceCalendarEventsResult> OnSaved { get; set; }
+
+    private DateOnly[] selectedDates = [];
+    private readonly Dictionary<DateOnly, EventDraft> drafts = [];
+    private AttendanceEventDateSelection? dateSelection;
+    private bool isSaving;
+    private string? error;
+
+    private void SetDates(DateOnly[] dates)
+    {
+        selectedDates = dates;
+        error = null;
+        foreach (var date in dates)
+        {
+            if (!drafts.ContainsKey(date)) drafts.Add(date, new(DefaultEventType, DefaultStartTime, DefaultEndTime));
+        }
+    }
+
+    private void SetGeneratedDates((DateOnly[] Dates, string EventType) generated)
+    {
+        SetDates(generated.Dates);
+        foreach (var date in generated.Dates) drafts[date].EventType = generated.EventType;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (isSaving || selectedDates.Length == 0) return;
+        error = null;
+        var request = new List<SaveAttendanceCalendarEventRequest>(selectedDates.Length);
+        foreach (var date in selectedDates)
+        {
+            var row = drafts[date];
+            var invalid = string.IsNullOrWhiteSpace(row.EventType) ? "กรุณาเลือกประเภท Event" :
+                row.EndTime <= row.StartTime ? "เวลาสิ้นสุดต้องมากกว่าเวลาเริ่มต้น" :
+                string.IsNullOrWhiteSpace(row.Title) ? AttendanceEventTitleRules.RequiredMessage(row.EventType) : null;
+            if (invalid is not null)
+            {
+                error = $"{date:dd/MM/yyyy} {invalid}";
+                return;
+            }
+            request.Add(new(date, row.EventType, row.StartTime, row.EndTime, row.Title, row.Details));
+        }
+
+        isSaving = true;
+        CreateAttendanceCalendarEventsResult? result = null;
+        try
+        {
+            using var response = await Http.PostAsJsonAsync("api/attendance-calendar-events/bulk/items", request);
+            if (response.IsSuccessStatusCode)
+                result = await response.Content.ReadFromJsonAsync<CreateAttendanceCalendarEventsResult>();
+            else if (response.StatusCode == System.Net.HttpStatusCode.BadRequest &&
+                     response.Content.Headers.ContentType?.MediaType == "text/plain")
+                error = await response.Content.ReadAsStringAsync();
+        }
+        catch (HttpRequestException) { }
+        catch (OperationCanceledException) { }
+        catch (System.Text.Json.JsonException) { }
+        finally
+        {
+            isSaving = false;
+        }
+
+        if (result is not null) await OnSaved.InvokeAsync(result);
+        else error ??= "สร้าง Event ไม่สำเร็จ กรุณาลองอีกครั้ง";
+    }
+
+    private sealed class EventDraft(string initialType, TimeOnly startTime, TimeOnly endTime)
+    {
+        private string eventType = initialType;
+
+        public string EventType
+        {
+            get => eventType;
+            set
+            {
+                if (string.Equals(eventType, value, StringComparison.OrdinalIgnoreCase)) return;
+                eventType = value;
+                Title = AttendanceEventTitleDefaults.ForType(value);
+            }
+        }
+        public TimeOnly StartTime { get; set; } = startTime;
+        public TimeOnly EndTime { get; set; } = endTime;
+        public string? Title { get; set; } = AttendanceEventTitleDefaults.ForType(initialType);
+        public string? Details { get; set; }
+        public string TitleLabel => AttendanceEventTitleRules.IsMeeting(EventType) ? "หัวข้อการประชุม" : "หัวข้อ";
+    }
+}

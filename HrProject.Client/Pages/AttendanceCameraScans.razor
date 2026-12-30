@@ -1,0 +1,178 @@
+@page "/attendance/camera-scans"
+@using System.Globalization
+@inject HttpClient Http
+@inject PageAvailabilityState PageAvailability
+
+<PageTitle>ตรวจสอบเวลาเข้าออก | HR Management</PageTitle>
+
+@if (PageAvailability.HasAccess("ATTENDANCE_CAMERA_SCANS"))
+{
+<section class="manage-page">
+    <header class="page-header-card"><div class="page-header-content"><div class="page-header-text">
+        <h1>ตรวจสอบเวลาเข้าออก</h1>
+        <p>ค้นหารายการสแกนจากฐานข้อมูลต้นทาง Hikvision ตามรหัสพนักงานและช่วงวัน–เวลา</p>
+    </div></div></header>
+
+    <section class="content-card">
+        <div class="content-card-header">ค้นหารายการสแกน</div>
+        <form class="content-card-body scan-search" @onsubmit="SearchAsync" @onsubmit:preventDefault>
+            <div class="scan-employee">
+                <span>พนักงาน</span>
+                <RemoteEmployeeSearchSelect @bind-Value="employeeId" EmployeeChanged="SelectEmployee"
+                                            AriaLabel="ค้นหาพนักงาน" Placeholder="ค้นหาด้วยรหัสหรือชื่อไทย–อังกฤษ" />
+            </div>
+            <div class="scan-range" role="group" aria-label="ตั้งแต่วันและเวลา">
+                <div><span>ตั้งแต่วันที่</span><DateOnlyPicker @bind-Value="startDate" AriaLabel="ตั้งแต่วันที่" /></div>
+                <label>เวลา<input type="time" class="form-control" @bind="startTime" required /></label>
+            </div>
+            <div class="scan-range" role="group" aria-label="ถึงวันและเวลา">
+                <div><span>ถึงวันที่</span><DateOnlyPicker @bind-Value="endDate" AriaLabel="ถึงวันที่" /></div>
+                <label>เวลา<input type="time" class="form-control" @bind="endTime" required /></label>
+            </div>
+            <button class="btn btn-primary" type="submit" disabled="@isLoading">ค้นหา</button>
+        </form>
+        @if (error is not null)
+        {
+            <p class="scan-error" role="alert">@error</p>
+        }
+    </section>
+
+    <section class="content-card" aria-busy="@isLoading">
+        <div class="content-card-header">รายการสแกนจากกล้อง</div>
+        <div class="content-card-body">
+            @if (isLoading)
+            {
+                <p role="status">กำลังค้นหารายการสแกน…</p>
+            }
+            else if (result is { } scans && appliedSearch is { } search)
+            {
+                <p><strong>@search.EmployeeName (@EmployeeCodeFormat.Display(search.EmployeeId))</strong>
+                    · @FormatTime(search.From) ถึง @FormatTime(search.To) น. (เวลาไทย)</p>
+                @if (scans.Scans.Count == 0)
+                {
+                    <p role="status">ไม่พบรายการสแกนใน Hikvision สำหรับช่วงที่เลือก</p>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table">
+                            <thead><tr><th scope="col">วันที่สแกน</th><th scope="col">เวลาสแกน</th><th scope="col">แหล่งข้อมูล</th><th scope="col">รหัสกล้อง</th></tr></thead>
+                            <tbody>
+                                @foreach (var scan in scans.Scans)
+                                {
+                                    <tr>
+                                        <td>@scan.CapturedAt.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)</td>
+                                        <td>@scan.CapturedAt.ToString("HH:mm:ss", CultureInfo.InvariantCulture)</td>
+                                        <td>@scan.SourceSystem</td>
+                                        <td>@(string.IsNullOrWhiteSpace(scan.Device) ? "–" : scan.Device)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+                @if (page > 1 || scans.HasMore)
+                {
+                    <nav class="scan-pagination" aria-label="หน้ารายการสแกน">
+                        <button type="button" class="btn btn-outline-secondary" disabled="@(page == 1)" @onclick="() => LoadAsync(search, page - 1)">ก่อนหน้า</button>
+                        <span>หน้า @(page)</span>
+                        <button type="button" class="btn btn-outline-secondary" disabled="@(!scans.HasMore)" @onclick="() => LoadAsync(search, page + 1)">ถัดไป</button>
+                    </nav>
+                }
+            }
+            else
+            {
+                <p>เลือกพนักงานและช่วงวัน–เวลา แล้วกดค้นหา</p>
+            }
+        </div>
+    </section>
+</section>
+}
+else
+{
+    <section class="maintenance-page access-denied-page" role="alert">
+        <h1>ไม่มีสิทธิ์เข้าถึงหน้านี้</h1>
+        <p>กรุณาติดต่อผู้ดูแลระบบเพื่อขอสิทธิ์ตรวจสอบเวลาเข้าออก</p>
+    </section>
+}
+
+@code {
+    private string employeeId = string.Empty;
+    private string employeeName = string.Empty;
+    private DateOnly? startDate = LeaveDateRules.BangkokToday;
+    private DateOnly? endDate = LeaveDateRules.BangkokToday;
+    private TimeOnly startTime = TimeOnly.MinValue;
+    private TimeOnly endTime = new(23, 59);
+    private AttendanceCameraScanSearchResult? result;
+    private ScanSearch? appliedSearch;
+    private int page = 1;
+    private bool isLoading;
+    private string? error;
+
+    private void SelectEmployee(Employee? employee) => employeeName = employee?.FullName ?? string.Empty;
+
+    private async Task SearchAsync()
+    {
+        if (isLoading) return;
+        result = null;
+        if (string.IsNullOrWhiteSpace(employeeId) || startDate is not { } fromDate || endDate is not { } toDate)
+        {
+            error = "กรุณาเลือกพนักงานและระบุวันที่เริ่มต้นและสิ้นสุด";
+            return;
+        }
+
+        var from = fromDate.ToDateTime(startTime);
+        var to = toDate.ToDateTime(endTime);
+        if (to < from || toDate == DateOnly.MaxValue)
+        {
+            error = "กรุณาระบุวัน–เวลาสิ้นสุดตั้งแต่วัน–เวลาเริ่มต้นขึ้นไป";
+            return;
+        }
+
+        await LoadAsync(new ScanSearch(employeeId, employeeName, from, to), 1);
+    }
+
+    private async Task LoadAsync(ScanSearch search, int requestedPage)
+    {
+        if (isLoading) return;
+        isLoading = true;
+        error = null;
+        try
+        {
+            var url = FormattableString.Invariant(
+                $"api/attendance/camera-scans?employeeId={Uri.EscapeDataString(search.EmployeeId)}&startDate={search.From:yyyy-MM-dd}&startTime={search.From:HH:mm}&endDate={search.To:yyyy-MM-dd}&endTime={search.To:HH:mm}&page={requestedPage}");
+            using var response = await Http.GetAsync(url);
+            if (response.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized)
+            {
+                error = "บัญชีนี้ไม่มีสิทธิ์ตรวจสอบเวลาเข้าออก";
+                return;
+            }
+
+            if (response.StatusCode is System.Net.HttpStatusCode.ServiceUnavailable or System.Net.HttpStatusCode.NotFound)
+            {
+                error = response.StatusCode == System.Net.HttpStatusCode.NotFound
+                    ? "ไม่พบรหัสพนักงาน"
+                    : "ฐานข้อมูลต้นทาง Hikvision ยังไม่พร้อมให้ค้นหา กรุณาลองอีกครั้ง";
+                return;
+            }
+
+            response.EnsureSuccessStatusCode();
+            result = await response.Content.ReadFromJsonAsync<AttendanceCameraScanSearchResult>();
+            appliedSearch = search;
+            page = requestedPage;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+        {
+            error = "ค้นหารายการสแกนไม่สำเร็จ กรุณาลองอีกครั้ง";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private static string FormatTime(DateTime date) =>
+        date.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture);
+
+    private sealed record ScanSearch(string EmployeeId, string EmployeeName, DateTime From, DateTime To);
+}

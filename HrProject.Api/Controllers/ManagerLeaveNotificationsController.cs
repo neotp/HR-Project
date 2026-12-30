@@ -29,16 +29,11 @@ public sealed class ManagerLeaveNotificationsController(
             return Forbid();
         var canSendForAnyEmployee = await actionPermissionService.HasPermission(
             actor.EmployeeCode, "LEAVE_TEAM", "CREATE_FOR_OTHERS", cancellationToken);
-        const string sql = """
+        const string sql = $"""
             WITH manager AS
             (
                 SELECT e.id, e.employee_code,
-                       ARRAY_REMOVE(ARRAY[
-                           NULLIF(REGEXP_REPLACE(UPPER(BTRIM(COALESCE(b.full_name_th, ''))), '\s+', ' ', 'g'), ''),
-                           NULLIF(REGEXP_REPLACE(UPPER(BTRIM(COALESCE(b.full_name_en, ''))), '\s+', ' ', 'g'), ''),
-                           NULLIF(REGEXP_REPLACE(UPPER(BTRIM(CONCAT_WS(' ', b.first_name_th, b.last_name_th))), '\s+', ' ', 'g'), ''),
-                           NULLIF(REGEXP_REPLACE(UPPER(BTRIM(CONCAT_WS(' ', b.first_name_en, b.last_name_en))), '\s+', ' ', 'g'), '')
-                       ], NULL) AS names
+                       {PageAccessService.ManagerNameAliasesSql} AS names
                 FROM public.employees e
                 JOIN public.employee_basic_info b ON b.employee_id = e.id
                 WHERE e.id = @manager_id
@@ -50,7 +45,9 @@ public sealed class ManagerLeaveNotificationsController(
                    (UPPER(BTRIM(COALESCE(c.supervisor_employee_id, ''))) = UPPER(m.employee_code)
                     OR REGEXP_REPLACE(UPPER(BTRIM(COALESCE(c.supervisor_name, ''))), '\s+', ' ', 'g') = ANY(m.names)),
                    (UPPER(BTRIM(COALESCE(c.leave_approver_employee_id, ''))) = UPPER(m.employee_code)
-                    OR REGEXP_REPLACE(UPPER(BTRIM(COALESCE(c.leave_approver_name, ''))), '\s+', ' ', 'g') = ANY(m.names))
+                    OR REGEXP_REPLACE(UPPER(BTRIM(COALESCE(c.leave_approver_name, ''))), '\s+', ' ', 'g') = ANY(m.names)),
+                   COALESCE(NULLIF(BTRIM(b.full_name_en), ''),
+                            CONCAT_WS(' ', NULLIF(BTRIM(b.first_name_en), ''), NULLIF(BTRIM(b.last_name_en), '')))
             FROM public.employees e
             JOIN public.employee_basic_info b ON b.employee_id = e.id
             JOIN public.employee_company_info c ON c.employee_id = e.id
@@ -66,12 +63,7 @@ public sealed class ManagerLeaveNotificationsController(
             CROSS JOIN manager m
             WHERE e.is_active = TRUE
               AND e.id <> m.id
-              AND (@can_send_all OR
-                  UPPER(BTRIM(COALESCE(c.supervisor_employee_id, ''))) = UPPER(m.employee_code)
-                  OR UPPER(BTRIM(COALESCE(c.leave_approver_employee_id, ''))) = UPPER(m.employee_code)
-                  OR REGEXP_REPLACE(UPPER(BTRIM(COALESCE(c.supervisor_name, ''))), '\s+', ' ', 'g') = ANY(m.names)
-                  OR REGEXP_REPLACE(UPPER(BTRIM(COALESCE(c.leave_approver_name, ''))), '\s+', ' ', 'g') = ANY(m.names)
-              )
+              AND (@can_send_all OR {PageAccessService.ManagerTeamRelationshipSql})
             ORDER BY COALESCE(NULLIF(b.full_name_th, ''), NULLIF(b.full_name_en, ''), e.employee_code)
             """;
 
@@ -85,7 +77,8 @@ public sealed class ManagerLeaveNotificationsController(
             result.Add(new ManagerNotificationRecipientDto(
                 reader.GetString(0), reader.GetString(1), reader.GetString(2),
                 reader.GetString(3), reader.GetString(4),
-                reader.GetBoolean(5), reader.GetBoolean(6)));
+                reader.GetBoolean(5), reader.GetBoolean(6))
+            { EmployeeEnglishName = reader.GetString(7) });
         }
 
         return Ok(result);
@@ -199,7 +192,7 @@ public sealed class ManagerLeaveNotificationsController(
 
         try
         {
-            var emailSubject = $"[HR Info] แจ้งการลา ({leaveTypeName}) {recipient.Name} วันที่ {leaveDate:dd/MM/yyyy}";
+            var emailSubject = $"แจ้งการลา ({leaveTypeName}) {recipient.Name} วันที่ {leaveDate:dd/MM/yyyy}";
             var body = MicrosoftGraphMailService.BuildBody(
                 actor.Name, recipient.Name, leaveTypeName, leaveDate,
                 request.Note?.Trim() ?? string.Empty);
@@ -274,15 +267,10 @@ public sealed class ManagerLeaveNotificationsController(
         long managerId, string employeeCode, bool canSendForAnyEmployee,
         CancellationToken cancellationToken)
     {
-        const string sql = """
+        const string sql = $"""
             WITH manager AS
             (
-                SELECT e.employee_code, ARRAY_REMOVE(ARRAY[
-                    NULLIF(REGEXP_REPLACE(UPPER(BTRIM(COALESCE(b.full_name_th, ''))), '\s+', ' ', 'g'), ''),
-                    NULLIF(REGEXP_REPLACE(UPPER(BTRIM(COALESCE(b.full_name_en, ''))), '\s+', ' ', 'g'), ''),
-                    NULLIF(REGEXP_REPLACE(UPPER(BTRIM(CONCAT_WS(' ', b.first_name_th, b.last_name_th))), '\s+', ' ', 'g'), ''),
-                    NULLIF(REGEXP_REPLACE(UPPER(BTRIM(CONCAT_WS(' ', b.first_name_en, b.last_name_en))), '\s+', ' ', 'g'), '')
-                ], NULL) AS names
+                SELECT e.employee_code, {PageAccessService.ManagerNameAliasesSql} AS names
                 FROM public.employees e
                 JOIN public.employee_basic_info b ON b.employee_id = e.id
                 WHERE e.id = @manager_id
@@ -304,12 +292,7 @@ public sealed class ManagerLeaveNotificationsController(
             ) msa ON TRUE
             CROSS JOIN manager m
             WHERE e.is_active = TRUE AND e.employee_code = @employee_code
-              AND (@can_send_all OR
-                  UPPER(BTRIM(COALESCE(c.supervisor_employee_id, ''))) = UPPER(m.employee_code)
-                  OR UPPER(BTRIM(COALESCE(c.leave_approver_employee_id, ''))) = UPPER(m.employee_code)
-                  OR REGEXP_REPLACE(UPPER(BTRIM(COALESCE(c.supervisor_name, ''))), '\s+', ' ', 'g') = ANY(m.names)
-                  OR REGEXP_REPLACE(UPPER(BTRIM(COALESCE(c.leave_approver_name, ''))), '\s+', ' ', 'g') = ANY(m.names)
-              )
+              AND (@can_send_all OR {PageAccessService.ManagerTeamRelationshipSql})
             LIMIT 1
             """;
         await using var command = dataSource.CreateCommand(sql);

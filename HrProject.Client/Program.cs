@@ -51,6 +51,7 @@ builder.Services.AddHttpClient("HrApiBackground", client =>
 builder.Services.AddScoped(provider =>
     provider.GetRequiredService<IHttpClientFactory>().CreateClient("HrApi"));
 builder.Services.AddScoped<PageAvailabilityState>();
+builder.Services.AddScoped<ListReturnState>();
 
 builder.Services.AddMsalAuthentication(options =>
 {

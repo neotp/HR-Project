@@ -33,3 +33,29 @@
     color: #52617a;
     font-weight: 700;
 }
+
+.time-minute-picker.with-units {
+    grid-template-columns: minmax(0, 5.75rem) max-content auto minmax(0, 5.25rem) max-content;
+    width: fit-content;
+    max-width: 100%;
+}
+
+.time-minute-picker.with-units.fill-width {
+    width: 100%;
+    grid-template-columns: minmax(0, 1fr) max-content max-content minmax(0, 1fr) max-content;
+    column-gap: .5rem;
+}
+
+.time-minute-picker .time-minute-unit {
+    color: #334155;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.with-units ::deep .searchable-select-control input {
+    padding-inline: .6rem 1.5rem;
+}
+
+.with-units ::deep .searchable-select-chevron {
+    right: .55rem;
+}

@@ -49,7 +49,10 @@ public sealed record CurrentPageAccessDto(
     string PageKey,
     bool CanAccess,
     bool GrantedByBusinessRule,
-    bool GrantedByExplicitPermission);
+    bool GrantedByExplicitPermission)
+{
+    public bool IsLocalPgsSalesPromoter { get; init; }
+}
 
 public sealed record ApplicationPageAvailabilityDto(
     long PageId,

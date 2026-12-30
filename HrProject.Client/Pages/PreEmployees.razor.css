@@ -27,29 +27,4 @@
 .pre-employee-page .pre-table :is(th, td):nth-child(5) { min-width: 145px; }
 .pre-employee-page .pre-table .view-button { white-space: nowrap; }
 
-@media (max-width: 767px) {
-    .pre-employee-page .pre-table { min-width: 0; }
-    .pre-employee-page .pre-table td { white-space: normal; }
-
-    .pre-employee-page .pre-table.mobile-card-table tbody > tr.pre-employee-row {
-        display: grid !important;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .pre-employee-page .pre-table.mobile-card-table tbody > tr.pre-employee-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr); }
-    .pre-employee-page .pre-table.mobile-card-table tbody > tr.pre-employee-row > td:nth-child(1) { grid-column: 1; grid-row: 1; }
-    .pre-employee-page .pre-table.mobile-card-table tbody > tr.pre-employee-row > td:nth-child(2) { grid-column: 2; grid-row: 1; }
-    .pre-employee-page .pre-table.mobile-card-table tbody > tr.pre-employee-row > td:nth-child(3) { grid-column: 1 / -1; grid-row: 2; }
-    .pre-employee-page .pre-table.mobile-card-table tbody > tr.pre-employee-row > td:nth-child(4) { grid-column: 1; grid-row: 3; }
-    .pre-employee-page .pre-table.mobile-card-table tbody > tr.pre-employee-row > td:nth-child(5) { grid-column: 2; grid-row: 3; }
-    .pre-employee-page .pre-table.mobile-card-table tbody > tr.pre-employee-row > td:nth-child(7) { grid-column: 1; grid-row: 4; }
-    .pre-employee-page .pre-table.mobile-card-table tbody > tr.pre-employee-row > td:nth-child(6) { grid-column: 2; grid-row: 4; }
-    .pre-employee-page .pre-table.mobile-card-table tbody > tr.pre-employee-row > td:nth-child(8) {
-        grid-column: 1;
-        grid-row: 5;
-        border-bottom: 0 !important;
-    }
-    .pre-employee-page .pre-table.mobile-card-table tbody > tr.pre-employee-row > td:nth-child(9) { grid-column: 2; grid-row: 5; }
-    .pre-employee-page .pre-table.mobile-card-table tbody > tr.pre-employee-row > td:nth-child(2) .name-link strong { display: block; font-size: .88rem; line-height: 1.4; white-space: normal; }
-}
-
 .house-address-options { display: flex; flex-wrap: wrap; gap: .45rem .75rem; }

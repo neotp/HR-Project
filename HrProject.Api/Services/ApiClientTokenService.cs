@@ -12,6 +12,8 @@ public sealed class ApiClientTokenService(IConfiguration configuration)
     public const string Issuer = "HrProject.Api.Integration";
     public const string Audience = "HrProject.EmployeeIntegration";
     public const string ReadScope = "employees.read";
+    public const string EventWriteScope = "attendance-events.write";
+    public const string WorkCalendarReadScope = "work-calendar.read";
     public const int LifetimeMinutes = 15;
 
     public string CreateToken(Guid id, string clientId, int tokenVersion)
@@ -22,7 +24,7 @@ public sealed class ApiClientTokenService(IConfiguration configuration)
             new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
             new Claim("client_id", clientId),
             new Claim("token_version", tokenVersion.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-            new Claim("scope", ReadScope),
+            new Claim("scope", ResolveScope(configuration, clientId)),
             new Claim("auth_source", "API_CLIENT")
         };
         var token = new JwtSecurityToken(
@@ -34,6 +36,20 @@ public sealed class ApiClientTokenService(IConfiguration configuration)
                 SecurityAlgorithms.HmacSha256));
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
+
+    public static string ResolveScope(IConfiguration configuration, string? clientId)
+    {
+        if (IsConfiguredClient(configuration, "Integration:AttendanceEvents:ClientIds", clientId))
+            return EventWriteScope;
+        if (IsConfiguredClient(configuration, "Integration:WorkCalendar:ClientIds", clientId))
+            return WorkCalendarReadScope;
+        return ReadScope;
+    }
+
+    private static bool IsConfiguredClient(IConfiguration configuration, string configKey, string? clientId) =>
+        !string.IsNullOrWhiteSpace(clientId) &&
+        configuration.GetSection(configKey).GetChildren()
+            .Any(entry => string.Equals(entry.Value, clientId, StringComparison.Ordinal));
 
     // Derive a purpose-specific key from the existing server secret. Tokens from
     // local employee login and API clients cannot validate under each other's key.

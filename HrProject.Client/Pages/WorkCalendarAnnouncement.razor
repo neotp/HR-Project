@@ -2,13 +2,14 @@
 @layout PrintLayout
 @inject HttpClient Http
 @inject IJSRuntime JS
+@inject NavigationManager Navigation
 
-<PageTitle>@DocumentTitle | HR Project</PageTitle>
+<PageTitle>@DocumentTitle | HR Management</PageTitle>
 
 <div class="print-toolbar no-print">
     <a href="attendance/calendar-settings">← กลับหน้ากำหนดปฏิทิน</a>
     <span>ตรวจสอบตัวอย่างก่อนเลือก “บันทึกเป็น PDF” ในหน้าต่างพิมพ์</span>
-    <button type="button" disabled="@IsLoading" @onclick="PrintDocument">พิมพ์ / บันทึก PDF</button>
+    <button type="button" disabled="@(IsLoading || ErrorMessage is not null)" @onclick="PrintDocument">พิมพ์ / บันทึก PDF</button>
 </div>
 
 @if (IsLoading)
@@ -21,7 +22,7 @@ else if (!string.IsNullOrWhiteSpace(ErrorMessage))
 }
 else
 {
-    <article class="announcement-sheet" style="@TemplateStyle">
+    <article class="announcement-sheet" style="@TemplateStyle" @ref="AnnouncementSheet">
         <header class="announcement-letterhead">
             <div class="top-red-band"></div>
             <div class="top-red-line"></div>
@@ -43,69 +44,57 @@ else
             {
                 <p class="template-intro">@TemplateText(Template.IntroText)</p>
             }
-            @if (IsHolidayDocument)
-            {
-                <ol class="holiday-announcement-list">
-                    @foreach (var item in Items)
-                    {
-                        <li>
-                            <div class="holiday-thai-row">
-                                <span>@ThaiWeekday(item.CalendarDate.DayOfWeek)</span>
-                                <strong>@item.CalendarDate.Day</strong>
-                                <span>@ThaiMonth(item.CalendarDate.Month)</span>
-                                <span>@item.Name</span>
-                            </div>
-                            <div class="holiday-english-row">
+            <ol class="@(IsHolidayDocument ? "holiday-announcement-list" : "saturday-announcement-list")">
+                @foreach (var item in Items)
+                {
+                    var showName = Template.ShowsItemName(item.CalendarDate.Month);
+                    var names = showName ? item.GetLocalizedNames() : (Thai: "", English: "");
+                    <li>
+                        <div class="holiday-thai-row" lang="th">
+                            <span>@ThaiWeekday(item.CalendarDate.DayOfWeek)</span>
+                            <strong>@item.CalendarDate.Day</strong>
+                            <span>@ThaiMonth(item.CalendarDate.Month)</span>
+                            @if (showName)
+                            {
+                                <span>@names.Thai</span>
+                            }
+                        </div>
+                        @if (IsHolidayDocument)
+                        {
+                            <div class="holiday-english-row" lang="en">
                                 <span>@EnglishWeekday(item.CalendarDate.DayOfWeek)</span>
                                 <span></span>
                                 <span>@EnglishMonth(item.CalendarDate.Month)</span>
-                                <span>@(string.IsNullOrWhiteSpace(item.Note) ? item.Name : item.Note)</span>
+                                @if (showName)
+                                {
+                                    <span>@names.English</span>
+                                }
                             </div>
-                        </li>
-                    }
-                </ol>
-            }
-            else
+                        }
+                        else if (!string.IsNullOrWhiteSpace(names.English))
+                        {
+                            <div class="holiday-english-row" lang="en"><span>@names.English</span></div>
+                        }
+                        @if (showName && !IsHolidayDocument && !string.IsNullOrWhiteSpace(item.Note))
+                        {
+                            <small>@item.Note</small>
+                        }
+                    </li>
+                }
+            </ol>
+            @if (!string.IsNullOrWhiteSpace(Template.PolicyText))
             {
-                <h3>วันเสาร์ทำงาน</h3>
-
-                <ol class="saturday-announcement-list">
-                    @foreach (var item in Items)
-                    {
-                        <li>
-                            <span>เสาร์</span>
-                            <strong>@item.CalendarDate.Day</strong>
-                            <span>@ThaiMonth(item.CalendarDate.Month)</span>
-                            @if (!string.IsNullOrWhiteSpace(item.Note))
-                            {
-                                <small>@item.Note</small>
-                            }
-                        </li>
-                    }
-                </ol>
-
-                <section class="saturday-policy">
-                    <p>@TemplateText(Template.PolicyText)</p>
+                <section class="announcement-policy">
+                    <p>@WorkCalendarPolicyFormatting.Render(TemplateText(Template.PolicyText))</p>
                 </section>
             }
         </section>
 
         @if (Template.ShowFooter)
         {
-            <footer class="announcement-footer">
-                <section class="footer-language footer-thai">
-                    @foreach (var line in FooterLines(Template.FooterThai, true))
-                    {
-                        <strong>@line</strong>
-                    }
-                </section>
-                <section class="footer-language footer-english">
-                    @foreach (var line in FooterLines(Template.FooterEnglish, false))
-                    {
-                        <span>@line</span>
-                    }
-                </section>
-            </footer>
+            <div class="announcement-footer">
+                <WorkCalendarAddressFooter FooterThai="@Template.FooterThai" FooterEnglish="@Template.FooterEnglish" Year="@Year" />
+            </div>
         }
     </article>
 }
@@ -115,6 +104,8 @@ else
     [Parameter] public int Year { get; set; }
 
     private bool IsLoading = true;
+    private bool NeedsFit;
+    private ElementReference AnnouncementSheet;
     private string? ErrorMessage;
     private List<WorkCalendarDayDto> Items = [];
     private WorkCalendarTemplateSettings Template = new();
@@ -148,10 +139,27 @@ else
         finally
         {
             IsLoading = false;
+            NeedsFit = ErrorMessage is null;
         }
     }
 
-    private async Task PrintDocument() => await JS.InvokeVoidAsync("hrPrint.print");
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (IsLoading || !NeedsFit)
+            return;
+
+        NeedsFit = false;
+        await FitDocument(false);
+    }
+
+    private Task PrintDocument() => FitDocument(true);
+
+    private async Task FitDocument(bool print)
+    {
+        var scriptUrl = Navigation.ToAbsoluteUri("js/work-calendar-print-layout.js");
+        await using var module = await JS.InvokeAsync<IJSObjectReference>("import", scriptUrl.ToString());
+        await module.InvokeVoidAsync("fit", AnnouncementSheet, print);
+    }
 
     private async Task<WorkCalendarTemplateSettings> LoadTemplate()
     {
@@ -179,19 +187,6 @@ else
         .Replace("{{year_th}}", (Year + 543).ToString())
         .Replace("{{year_en}}", Year.ToString())
         .Replace("|", "\n");
-
-    private IEnumerable<string> FooterLines(string? value, bool isThai)
-    {
-        var text = (value ?? string.Empty)
-            .Replace("{{year_th}}", (Year + 543).ToString())
-            .Replace("{{year_en}}", Year.ToString())
-            .Replace("\r", string.Empty);
-        if (!text.Contains('|') && !text.Contains('\n'))
-            text = isThai
-                ? text.Replace(" เลขที่ 9 ", "|เลขที่ 9 ", StringComparison.Ordinal)
-                : text.Replace(" 9 Pakin Building", "|9 Pakin Building", StringComparison.OrdinalIgnoreCase);
-        return text.Split(['|', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-    }
 
     private string TemplateStyle => $"--header-band:{Template.HeaderBandColor};--accent:{Template.AccentColor};--title-color:{Template.TitleColor};--title-align:{Template.TitleAlignment.ToLowerInvariant()};--page-margin:{Template.PageMarginMm}mm;--base-font:{Template.BaseFontSizePt}pt;--list-spacing:{Template.ListSpacingMm}mm";
 

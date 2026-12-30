@@ -1,6 +1,4 @@
 .annual-quota-page { display: flex; flex-direction: column; gap: 1.2rem; }
-.annual-export-button { min-height: 2.65rem; padding: .65rem 1.15rem; color: #fff; border: 0; border-radius: .5rem; background: #ff6b35; font-weight: 800; }
-.annual-export-button:disabled { opacity: .5; cursor: not-allowed; }
 .annual-criteria-card { overflow: visible; container-type: inline-size; }
 .annual-criteria-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr)); gap: .9rem; align-items: end; }
 .annual-criteria-grid > * { min-width: 0; }

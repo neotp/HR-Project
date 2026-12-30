@@ -1,0 +1,58 @@
+.quota-preview-overlay {
+    position: fixed; inset: 0; z-index: 2300; display: grid; place-items: center;
+    padding: .75rem; background: rgb(15 23 42 / .65);
+}
+.quota-preview-dialog {
+    display: flex; flex-direction: column; width: min(64rem, 100%); height: min(48rem, calc(100dvh - 1.5rem));
+    min-width: 0; overflow: hidden; border-radius: .75rem; background: #fff; box-shadow: 0 18px 50px #0f172a66;
+}
+.excel-preview-dialog { width: min(90rem, 100%); height: min(56rem, calc(100dvh - 1.5rem)); }
+.quota-preview-dialog > header {
+    display: flex; justify-content: space-between; gap: .75rem; padding: .85rem 1.15rem;
+    color: #fff; background: #16233d;
+}
+.quota-preview-dialog h2 { margin: 0; font-size: 1.1rem; }
+.quota-preview-dialog header p { margin: .25rem 0 0; overflow-wrap: anywhere; }
+.quota-preview-dialog header button { color: inherit; background: transparent; border: 0; font-size: 1.5rem; }
+.quota-preview-body { display: flex; flex: 1; flex-direction: column; min-height: 0; background: #f8fafc; }
+.quota-preview-body > p { margin: auto; padding: 1rem; text-align: center; }
+.quota-preview-tools {
+    display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: .45rem;
+    padding: .55rem; border-bottom: 1px solid #dbe3ee;
+}
+.quota-preview-tools button { min-width: 2rem; padding: .25rem .5rem; border: 1px solid #cbd5e1; border-radius: .35rem; background: #fff; }
+.quota-preview-body pre { flex: 1; min-height: 0; margin: 0; padding: 1rem; overflow: auto; background: #fff; color: #1e293b; }
+.quota-preview-table-scroll { flex: 1; min-height: 0; overflow: auto; background: #fff; }
+.quota-preview-empty-table { padding: 1rem; text-align: center; }
+.quota-preview-table { min-width: 100%; border-collapse: separate; border-spacing: 0; color: #1e293b; }
+.quota-preview-table :is(th, td) { padding: .3em .6em; border-inline-end: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; }
+.quota-preview-table th { position: sticky; background: #f1f5f9; color: #475569; text-align: center; }
+.quota-preview-table thead th { top: 0; z-index: 1; }
+.quota-preview-table tr > th:first-child { inset-inline-start: 0; width: 3em; }
+.quota-preview-table thead tr > th:first-child { z-index: 2; }
+.quota-preview-table td { vertical-align: top; white-space: pre-wrap; min-width: 6em; max-width: 24em; overflow-wrap: anywhere; }
+.quota-preview-table tbody tr:nth-child(even) td { background: #f8fafc; }
+.excel-preview-table { min-width: 0; table-layout: fixed; color: #111; }
+.excel-preview-table :is(th, td) { padding: .15em .3em; }
+.excel-preview-table td {
+    min-width: 0; max-width: none; white-space: pre; vertical-align: bottom;
+    overflow: hidden; text-overflow: ellipsis;
+}
+.excel-preview-table td.excel-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.excel-preview-table tbody tr:nth-child(even) td { background: transparent; }
+.quota-preview-dialog footer:not(:empty) { display: flex; justify-content: flex-end; padding: .65rem 1rem; border-top: 1px solid #e2e8f0; }
+.quota-preview-dialog footer.excel-preview-footer {
+    align-items: center; justify-content: space-between; gap: .65rem;
+    padding: .25rem .75rem .25rem .25rem; background: #f1f5f9;
+}
+.excel-preview-footer > .btn { flex: none; white-space: nowrap; }
+.excel-sheet-tabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; }
+.excel-sheet-tab {
+    flex: none; min-height: 2.25rem; padding: .4rem .85rem;
+    border: 0; border-inline-end: 1px solid #cbd5e1; border-bottom: 2px solid transparent;
+    background: transparent; color: #334155; white-space: nowrap;
+}
+.excel-sheet-tab[aria-pressed="true"] {
+    border-bottom-color: #217346; background: #fff; color: #176039; font-weight: 700;
+}
+.excel-sheet-tab:focus-visible { outline: 2px solid #217346; outline-offset: -2px; }

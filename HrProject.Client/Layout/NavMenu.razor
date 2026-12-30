@@ -31,7 +31,7 @@
         {
             <button class="menu-section-toggle" type="button" aria-expanded='@IsGroupExpanded("recruitment")'
                     @onclick:stopPropagation="true" @onclick='() => ToggleGroup("recruitment")'>
-                <span>การรับเข้าทำงาน</span><span class='@ChevronClass("recruitment")'>⌄</span>
+                <span>การรับเข้าทำงาน</span><span class="section-chevron" aria-hidden="true">@GroupArrow("recruitment")</span>
             </button>
             @if (IsGroupExpanded("recruitment"))
             {
@@ -43,7 +43,7 @@
 
         <button class="menu-section-toggle" type="button" aria-expanded='@IsGroupExpanded("employees")'
                 @onclick:stopPropagation="true" @onclick='() => ToggleGroup("employees")'>
-            <span>พนักงาน</span><span class='@ChevronClass("employees")'>⌄</span>
+            <span>พนักงาน</span><span class="section-chevron" aria-hidden="true">@GroupArrow("employees")</span>
         </button>
         @if (IsGroupExpanded("employees"))
         {
@@ -67,12 +67,16 @@
 
         <button class="menu-section-toggle" type="button" aria-expanded='@IsGroupExpanded("leave")'
                 @onclick:stopPropagation="true" @onclick='() => ToggleGroup("leave")'>
-            <span>การลา</span><span class='@ChevronClass("leave")'>⌄</span>
+            <span>การลา</span><span class="section-chevron" aria-hidden="true">@GroupArrow("leave")</span>
         </button>
         @if (IsGroupExpanded("leave"))
         {
         <div class="menu-section-items">
         <NavLink class="@MenuClass("LEAVE_DOCUMENTS")" href="leave/documents"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h6"/></svg>เอกสารการลา @MaintenanceLabel("LEAVE_DOCUMENTS")</NavLink>
+        @if (PageAvailability.HasAccess("LEAVE_TEAM_DOCUMENTS") && PageAvailability.HasAccess("LEAVE_DOCUMENTS"))
+        {
+            <NavLink class="menu-link" href="leave/team-documents"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4m-6 4v-4h12v4"/></svg>เอกสารการลาลูกน้อง</NavLink>
+        }
         <NavLink class="@MenuClass("LEAVE_ALL_DOCUMENTS")" href="leave/all-documents"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>เอกสารทั้งหมด @MaintenanceLabel("LEAVE_ALL_DOCUMENTS")</NavLink>
         @if (PageAvailability.HasAccess("LEAVE_PENDING"))
         {
@@ -109,29 +113,44 @@
         </div>
         }
 
+        @if (PageAvailability.IsLoaded && !PageAvailability.IsLocalPgsSalesPromoter)
+        {
         <button class="menu-section-toggle" type="button" aria-expanded='@IsGroupExpanded("attendance")'
                 @onclick:stopPropagation="true" @onclick='() => ToggleGroup("attendance")'>
-            <span>การมาทำงาน</span><span class='@ChevronClass("attendance")'>⌄</span>
+            <span>การมาทำงาน</span><span class="section-chevron" aria-hidden="true">@GroupArrow("attendance")</span>
         </button>
         @if (IsGroupExpanded("attendance"))
         {
         <div class="menu-section-items">
         <NavLink class="@MenuClass("ATTENDANCE")" href="attendance" Match="NavLinkMatch.All"><svg class="menu-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>ปฏิทินการมาทำงาน @MaintenanceLabel("ATTENDANCE")</NavLink>
         <NavLink class="@MenuClass("ATTENDANCE_RECORDS")" href="attendance/records" Match="NavLinkMatch.All"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/><circle cx="7" cy="5" r="1"/><circle cx="7" cy="12" r="1"/><circle cx="7" cy="19" r="1"/></svg>การมาทำงาน @MaintenanceLabel("ATTENDANCE_RECORDS")</NavLink>
+        @if (PageAvailability.HasAccess("ATTENDANCE_TEAM") && PageAvailability.HasAccess("LEAVE_DOCUMENTS") && PageAvailability.HasAccess("ATTENDANCE"))
+        {
+            <NavLink class="menu-link" href="attendance/team"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4m-6 4v-4h12v4"/></svg>การมาทำงานลูกน้อง</NavLink>
+        }
         @if (PageAvailability.HasAccess("ATTENDANCE_REVIEWS"))
         {
-            <NavLink class="@MenuClass("ATTENDANCE_REVIEWS")" href="attendance/reviews"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>ตรวจสอบข้อโต้แย้ง @MaintenanceLabel("ATTENDANCE_REVIEWS") @PendingBadge("ATTENDANCE_REVIEWS")</NavLink>
+            <NavLink class="@MenuClass("ATTENDANCE_REVIEWS")" href="attendance/reviews" Match="NavLinkMatch.All"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>ตรวจสอบข้อโต้แย้ง @MaintenanceLabel("ATTENDANCE_REVIEWS") @PendingBadge("ATTENDANCE_REVIEWS")</NavLink>
+        }
+        @if (PageAvailability.HasAccess("ATTENDANCE_CAMERA_SCANS"))
+        {
+            <NavLink class="@MenuClass("ATTENDANCE_CAMERA_SCANS")" href="attendance/camera-scans" Match="NavLinkMatch.All"><svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M7 5V3h10v2"/></svg>ตรวจสอบเวลาเข้าออก @MaintenanceLabel("ATTENDANCE_CAMERA_SCANS")</NavLink>
         }
         <NavLink class="menu-link" href="attendance/q-bonus/my"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>Q Bonus ของฉัน</NavLink>
         @if (PageAvailability.HasAccess("Q_BONUS_MANAGE"))
         {
             <NavLink class="@MenuClass("Q_BONUS_MANAGE")" href="attendance/q-bonus/manage"><svg class="menu-icon" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>จัดการ Q Bonus @MaintenanceLabel("Q_BONUS_MANAGE")</NavLink>
         }
+        @if (PageAvailability.HasAccess("PAYROLL_DEDUCTION_SUMMARY"))
+        {
+            <NavLink class="@MenuClass("PAYROLL_DEDUCTION_SUMMARY")" href="attendance/payroll-deduction-summary"><svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 9h8M8 13h8M8 17h4"/></svg>สรุป ลากิจ/ขาด หักเงินเดือน @MaintenanceLabel("PAYROLL_DEDUCTION_SUMMARY")</NavLink>
+        }
         @if (PageAvailability.HasAccess("WORK_CALENDAR"))
         {
             <NavLink class="@MenuClass("WORK_CALENDAR")" href="attendance/calendar-settings"><svg class="menu-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v4M16 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/></svg>กำหนดปฏิทินการทำงาน @MaintenanceLabel("WORK_CALENDAR")</NavLink>
         }
         </div>
+        }
         }
 
         @if (PageAvailability.HasAccess("PERMISSIONS") || PageAvailability.HasAccess("LOCAL_ACCOUNTS") ||
@@ -140,7 +159,7 @@
         {
             <button class="menu-section-toggle" type="button" aria-expanded='@IsGroupExpanded("system")'
                     @onclick:stopPropagation="true" @onclick='() => ToggleGroup("system")'>
-                <span>การจัดการระบบ</span><span class='@ChevronClass("system")'>⌄</span>
+                <span>การจัดการระบบ</span><span class="section-chevron" aria-hidden="true">@GroupArrow("system")</span>
             </button>
             @if (IsGroupExpanded("system"))
             {
@@ -171,6 +190,11 @@
         }
         <div class="menu-section-items">
             <NavLink class="menu-link" href="user-guide"><svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5c-3-2-6-2-10-1v15c4-1 7-1 10 1 3-2 6-2 10-1V4c-4-1-7-1-10 1Z"/><path d="M12 5v15"/></svg>คู่มือการใช้งาน</NavLink>
+            <a class="menu-link" href="https://forms.sisthai.com/sisthai1/form/HRM/formperma/T6Q5FHqI9c5O1X8gC4H0ZoFgZyEeaPmjex6VvS08uv0"
+               target="_blank" rel="noopener noreferrer">
+                <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a8 8 0 0 1-8 8H4l1.7-3.4A8 8 0 1 1 20 11.5Z"/><path d="M12 8v4m0 3h.01"/></svg>
+                แจ้งปัญหาการใช้งาน
+            </a>
         </div>
     </nav>
     <LoginDisplay />
@@ -298,11 +322,11 @@
             var to = new DateOnly(year, 12, 31);
             var attendanceTask = PageAvailability.HasAccess("ATTENDANCE_REVIEWS")
                 ? GetListAsync<AttendanceReviewItemDto>(
-                    $"api/attendance/reviews?startDate={from:yyyy-MM-dd}&endDate={to:yyyy-MM-dd}")
+                    $"api/attendance/reviews?startDate={from:O}&endDate={to:O}")
                 : Task.FromResult(new List<AttendanceReviewItemDto>());
             var eventTask = PageAvailability.HasAccess("ATTENDANCE_REVIEWS")
                 ? GetListAsync<AttendanceCalendarEventReviewDto>(
-                    $"api/attendance-calendar-events/reviews?startDate={from:yyyy-MM-dd}&endDate={to:yyyy-MM-dd}")
+                    $"api/attendance-calendar-events/reviews?startDate={from:O}&endDate={to:O}")
                 : Task.FromResult(new List<AttendanceCalendarEventReviewDto>());
 
             await Task.WhenAll(pendingTask, leaveVerifyTask, editTask, cancelTask, quotaActionsTask,
@@ -326,7 +350,8 @@
             var employeeActions = await employeeActionsTask;
             var preEmployeeActions = await preEmployeeActionsTask;
             var localAccountActions = await localAccountActionsTask;
-            var quotaRequestsTask = HasReviewAction(quotaActions)
+            var canReviewQuota = quotaActions.Contains("APPROVE") || quotaActions.Contains("REJECT");
+            var quotaRequestsTask = canReviewQuota
                 ? GetListAsync<LeaveQuotaRequestDto>("api/leave-quota-requests")
                 : Task.FromResult(new List<LeaveQuotaRequestDto>());
             var employeeRequestsTask = HasReviewAction(employeeActions)
@@ -342,7 +367,7 @@
                 : Task.FromResult(new List<LocalPasswordResetRequestDto>());
             await Task.WhenAll(quotaRequestsTask, employeeRequestsTask, preEmployeesTask, passwordResetTask);
 
-            if (HasReviewAction(quotaActions))
+            if (canReviewQuota)
             {
                 var requests = await quotaRequestsTask;
                 next["LEAVE_REQUEST_QUOTA"] = requests.Count(item => item.Status == "PENDING");
@@ -479,8 +504,7 @@
     private bool IsGroupExpanded(string groupKey) =>
         IsDesktopCollapsed || expandedGroups.Contains(groupKey);
 
-    private string ChevronClass(string groupKey) =>
-        IsGroupExpanded(groupKey) ? "section-chevron" : "section-chevron is-collapsed";
+    private string GroupArrow(string groupKey) => IsGroupExpanded(groupKey) ? "▾" : "▸";
 
     private void ToggleGroup(string groupKey)
     {

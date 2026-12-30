@@ -13,6 +13,8 @@ public sealed record CreateLocalAccountRequest(
     string EmployeeId,
     string Username);
 
+public sealed record LocalInitialCredentialsDto(string Username, string InitialPassword);
+
 public sealed record LocalAccountDto(
     string EmployeeId,
     string EmployeeName,

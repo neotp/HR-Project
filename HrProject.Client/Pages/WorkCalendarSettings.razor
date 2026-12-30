@@ -1,7 +1,7 @@
 @page "/attendance/calendar-settings"
 @inject HttpClient Http
 
-<PageTitle>กำหนดปฏิทินการทำงาน | HR Project</PageTitle>
+<PageTitle>กำหนดปฏิทินการทำงาน | HR Management</PageTitle>
 
 <section class="manage-page work-calendar-page">
     <header class="page-header-card">
@@ -14,12 +14,29 @@
                 <a class="btn btn-pdf" href="attendance/calendar-settings/templates">
                     จัดการ Template PDF
                 </a>
-                <a class="btn btn-pdf" href="@($"attendance/calendar-settings/print/saturdays/{SelectedYear}")" target="_blank">
-                    PDF เสาร์ทำงาน
-                </a>
-                <a class="btn btn-pdf" href="@($"attendance/calendar-settings/print/holidays/{SelectedYear}")" target="_blank">
-                    PDF วันหยุด
-                </a>
+                <div class="pdf-actions">
+                    <label class="pdf-year">
+                        ปีสำหรับ PDF
+                        <select @bind="PdfYear" disabled="@(PdfYearOptions.Count == 0)">
+                            @if (PdfYearOptions.Count == 0)
+                            {
+                                <option value="">@PdfYearPlaceholder</option>
+                            }
+                            @foreach (var option in PdfYearOptions)
+                            {
+                                <option value="@option.Year">@option.Year (พ.ศ. @(option.Year + 543))</option>
+                            }
+                        </select>
+                    </label>
+                    <a class="btn btn-pdf" href="@GetPdfLink(WorkingSaturdayType)" target="_blank"
+                       aria-disabled="@(PdfAvailability?.HasWorkingSaturday != true ? "true" : null)">
+                        PDF เสาร์ทำงาน
+                    </a>
+                    <a class="btn btn-pdf" href="@GetPdfLink(PublicHolidayType)" target="_blank"
+                       aria-disabled="@(PdfAvailability?.HasPublicHoliday != true ? "true" : null)">
+                        PDF วันหยุด
+                    </a>
+                </div>
                 <button class="btn btn-secondary-action" type="button"
                         @onclick="() => StartCreate(WorkingSaturdayType)">
                     + วันเสาร์ทำงาน
@@ -109,7 +126,14 @@
                                             @DayTypeText(item.DayType)
                                         </span>
                                     </td>
-                                    <td>@item.Name</td>
+                                    <td>
+                                        @{ var names = item.GetLocalizedNames(); }
+                                        @names.Thai
+                                        @if (!string.IsNullOrEmpty(names.English))
+                                        {
+                                            <div lang="en">@names.English</div>
+                                        }
+                                    </td>
                                     <td class="note-cell">@(item.Note ?? "-")</td>
                                     <td>
                                         <span class="updated-by">@item.UpdatedByName</span>
@@ -164,10 +188,14 @@
                             <span class="field-label">วันที่ <span class="required">*</span></span>
                             <DateOnlyPicker Value="@EditingDate" ValueChanged="value => EditingDate = value ?? EditingDate" AriaLabel="วันที่กำหนด" />
                         </label>
-                        <label class="full-width">
-                            <span class="field-label">ชื่อวัน / รายการ <span class="required">*</span></span>
+                        <label>
+                            <span class="field-label">ชื่อภาษาไทย <span class="required">*</span></span>
                             <input type="text" maxlength="200" @bind="EditingName"
                                    placeholder="เช่น วันขึ้นปีใหม่ หรือ วันเสาร์ทำงานประจำเดือน" />
+                        </label>
+                        <label>
+                            <span class="field-label">ชื่อภาษาอังกฤษ</span>
+                            <input type="text" maxlength="200" @bind="EditingNameEnglish" placeholder="เช่น New Year's Day" />
                         </label>
                         <label class="full-width">
                             หมายเหตุ
@@ -176,17 +204,12 @@
                         </label>
                     </div>
 
-                    @if (EditingDayType == WorkingSaturdayType &&
-                         EditingDate.DayOfWeek != DayOfWeek.Saturday)
-                    {
-                        <div class="form-hint warning">วันเสาร์ทำงานต้องเลือกวันที่ตรงกับวันเสาร์</div>
-                    }
                 }
                 else
                 {
                     <div class="batch-type-row">
                         <label>
-                            <span class="field-label">ประเภท <span class="required">*</span></span>
+                            <span class="field-label">ประเภทเริ่มต้น <span class="required">*</span></span>
                             <SearchableSelect><select @bind="EditingDayType">
                                 <option value="@PublicHolidayType">วันหยุดนักขัตฤกษ์</option>
                                 <option value="@WorkingSaturdayType">วันเสาร์ทำงาน</option>
@@ -239,9 +262,7 @@
                             }
                         </div>
                         <p class="mini-calendar-help">
-                            @(EditingDayType == WorkingSaturdayType
-                                ? "เลือกได้เฉพาะวันเสาร์ วันที่มีจุดคือมีรายการอยู่แล้ว"
-                                : "คลิกวันที่เพื่อเลือกหลายวัน วันที่มีจุดคือมีรายการอยู่แล้ว")
+                            คลิกวันที่เพื่อเลือกหลายวัน วันที่มีจุดคือมีรายการอยู่แล้ว
                         </p>
                     </section>
 
@@ -263,14 +284,26 @@
                             <div class="selected-date-list">
                                 @foreach (var selected in SelectedDates.OrderBy(item => item.Date))
                                 {
-                                    <div class="selected-date-row">
+                                    <div class="selected-date-row" @key="selected.Date">
                                         <div class="selected-date-value">
                                             <strong>@selected.Date.ToString("dd/MM/yyyy")</strong>
                                             <span>@ThaiWeekday(selected.Date.DayOfWeek)</span>
                                         </div>
-                                        <input type="text" maxlength="200" @bind="selected.Name"
-                                               aria-label="ชื่อรายการวันที่ @selected.Date.ToString("dd/MM/yyyy")"
-                                               placeholder="ระบุชื่อวัน / รายการ" />
+                                        <label class="selected-date-type">
+                                            ประเภท
+                                            <select @bind:get="selected.DayType" @bind:set="value => SetSelectedDayType(selected, value ?? selected.DayType)">
+                                                <option value="@PublicHolidayType">วันหยุดนักขัตฤกษ์</option>
+                                                <option value="@WorkingSaturdayType">วันเสาร์ทำงาน</option>
+                                            </select>
+                                        </label>
+                                        <label class="selected-date-name">
+                                            ชื่อภาษาไทย
+                                            <input type="text" maxlength="200" @bind="selected.Name" />
+                                        </label>
+                                        <label class="selected-date-name">
+                                            ชื่อภาษาอังกฤษ
+                                            <input type="text" maxlength="200" @bind="selected.NameEnglish" />
+                                        </label>
                                         <button type="button" aria-label="นำวันที่ออก"
                                                 @onclick="() => RemoveSelectedDate(selected.Date)">×</button>
                                     </div>
@@ -340,6 +373,19 @@
     ];
 
     private int selectedYear = DateTime.Today.Year;
+    private List<PdfCalendarYear> PdfYearOptions = [];
+    private string PdfYearPlaceholder = "กำลังโหลดปี...";
+    private int? pdfYear;
+    private int? PdfYear
+    {
+        get => PdfAvailability?.Year;
+        set => pdfYear = value;
+    }
+
+    private PdfCalendarYear? PdfAvailability =>
+        PdfYearOptions.Find(option => option.Year == (pdfYear ?? SelectedYear))
+        ?? PdfYearOptions.FirstOrDefault();
+
     private int SelectedYear
     {
         get => selectedYear;
@@ -380,11 +426,11 @@
                 return;
 
             editingDayType = value;
-            SelectedDates.Clear();
             SaveError = null;
         }
     }
     private string EditingName = string.Empty;
+    private string EditingNameEnglish = string.Empty;
     private string EditingNote = string.Empty;
     private DateOnly MiniCalendarMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
     private List<SelectedCalendarDate> SelectedDates = [];
@@ -423,8 +469,42 @@
             CurrentUser = null;
         }
 
-        await LoadCalendarDays();
+        await Task.WhenAll(LoadCalendarDays(), LoadPdfYears());
     }
+
+    private async Task LoadPdfYears()
+    {
+        try
+        {
+            var days = await Http.GetFromJsonAsync<List<WorkCalendarDayDto>>("api/work-calendar") ?? [];
+            PdfYearOptions = days
+                .Where(day => day.CalendarDate.Year is >= 2000 and <= 2200)
+                .GroupBy(day => day.CalendarDate.Year)
+                .OrderByDescending(group => group.Key)
+                .Select(group => new PdfCalendarYear(
+                    group.Key,
+                    group.Any(day => day.DayType == PublicHolidayType),
+                    group.Any(day => day.DayType == WorkingSaturdayType)))
+                .ToList();
+            if (!PdfYearOptions.Exists(option => option.Year == pdfYear))
+                pdfYear = null;
+            PdfYearPlaceholder = "ไม่มีปีที่มีข้อมูล";
+        }
+        catch (Exception)
+        {
+            PdfYearOptions = [];
+            PdfYearPlaceholder = "โหลดปีไม่สำเร็จ";
+        }
+    }
+
+    private string? GetPdfLink(string dayType) => (PdfAvailability, dayType) switch
+    {
+        ({ HasWorkingSaturday: true } year, WorkingSaturdayType) =>
+            $"attendance/calendar-settings/print/saturdays/{year.Year}",
+        ({ HasPublicHoliday: true } year, PublicHolidayType) =>
+            $"attendance/calendar-settings/print/holidays/{year.Year}",
+        _ => null
+    };
 
     private async Task LoadCalendarDays()
     {
@@ -465,6 +545,7 @@
         EditingDate = initialDate;
         MiniCalendarMonth = new DateOnly(initialDate.Year, initialDate.Month, 1);
         EditingName = string.Empty;
+        EditingNameEnglish = string.Empty;
         EditingNote = string.Empty;
         SaveError = null;
         IsEditorOpen = true;
@@ -475,7 +556,7 @@
         EditingId = item.Id;
         EditingDate = item.CalendarDate;
         EditingDayType = item.DayType;
-        EditingName = item.Name;
+        (EditingName, EditingNameEnglish) = item.GetLocalizedNames();
         EditingNote = item.Note ?? string.Empty;
         SaveError = null;
         IsEditorOpen = true;
@@ -487,14 +568,6 @@
         if (EditingId.HasValue && string.IsNullOrWhiteSpace(EditingName))
         {
             SaveError = "กรุณาระบุชื่อวันหรือชื่อรายการ";
-            return;
-        }
-
-        if (EditingId.HasValue &&
-            EditingDayType == WorkingSaturdayType &&
-            EditingDate.DayOfWeek != DayOfWeek.Saturday)
-        {
-            SaveError = "วันเสาร์ทำงานต้องเลือกวันที่ตรงกับวันเสาร์เท่านั้น";
             return;
         }
 
@@ -539,7 +612,8 @@
                     EditingName.Trim(),
                     string.IsNullOrWhiteSpace(EditingNote) ? null : EditingNote.Trim(),
                     CurrentUser.EmployeeId,
-                    CurrentUser.EmployeeName);
+                    CurrentUser.EmployeeName,
+                    EditingNameEnglish.Trim());
                 response = await Http.PutAsJsonAsync($"api/work-calendar/{EditingId.Value}", request);
             }
             else
@@ -551,7 +625,9 @@
                         .Select(item => new SaveWorkCalendarDayBatchItem(
                             item.Date,
                             item.Name.Trim(),
-                            string.IsNullOrWhiteSpace(EditingNote) ? null : EditingNote.Trim()))
+                            string.IsNullOrWhiteSpace(EditingNote) ? null : EditingNote.Trim(),
+                            item.NameEnglish.Trim(),
+                            item.DayType))
                         .ToList(),
                     CurrentUser.EmployeeId,
                     CurrentUser.EmployeeName);
@@ -570,8 +646,8 @@
             var savedYear = EditingId.HasValue
                 ? EditingDate.Year
                 : SelectedDates.Min(item => item.Date.Year);
-            SelectedYear = savedYear;
-            await LoadCalendarDays();
+            selectedYear = Math.Clamp(savedYear, 2000, 2200);
+            await Task.WhenAll(LoadCalendarDays(), LoadPdfYears());
             IsEditorOpen = false;
         }
         catch (Exception exception)
@@ -619,7 +695,7 @@
             }
 
             DeletingItem = null;
-            await LoadCalendarDays();
+            await Task.WhenAll(LoadCalendarDays(), LoadPdfYears());
         }
         catch (Exception exception)
         {
@@ -672,8 +748,7 @@
     private bool IsMiniDateDisabled(DateOnly date) =>
         date.Month != MiniCalendarMonth.Month ||
         date.Year != MiniCalendarMonth.Year ||
-        IsDateConfigured(date) ||
-        (EditingDayType == WorkingSaturdayType && date.DayOfWeek != DayOfWeek.Saturday);
+        IsDateConfigured(date);
 
     private bool IsDateConfigured(DateOnly date) =>
         PopupExistingDays.Any(item => item.CalendarDate == date);
@@ -693,10 +768,14 @@
             return;
         }
 
-        var defaultName = EditingDayType == WorkingSaturdayType
-            ? "วันเสาร์ทำงาน"
-            : "วันหยุดนักขัตฤกษ์";
-        SelectedDates.Add(new SelectedCalendarDate(date, defaultName));
+        SelectedDates.Add(new SelectedCalendarDate(date, EditingDayType));
+    }
+
+    private static void SetSelectedDayType(SelectedCalendarDate selected, string dayType)
+    {
+        if (selected.Name == DayTypeText(selected.DayType))
+            selected.Name = DayTypeText(dayType);
+        selected.DayType = dayType;
     }
 
     private void RemoveSelectedDate(DateOnly date) =>
@@ -727,8 +806,6 @@
         var configured = PopupExistingDays.FirstOrDefault(item => item.CalendarDate == date);
         if (configured is not null)
             return $"มีรายการแล้ว: {configured.Name}";
-        if (EditingDayType == WorkingSaturdayType && date.DayOfWeek != DayOfWeek.Saturday)
-            return "เลือกได้เฉพาะวันเสาร์";
         return $"เลือกวันที่ {date:dd/MM/yyyy}";
     }
 
@@ -754,9 +831,13 @@
         _ => "-"
     };
 
-    private sealed class SelectedCalendarDate(DateOnly date, string name)
+    private sealed record PdfCalendarYear(int Year, bool HasPublicHoliday, bool HasWorkingSaturday);
+
+    private sealed class SelectedCalendarDate(DateOnly date, string dayType)
     {
         public DateOnly Date { get; } = date;
-        public string Name { get; set; } = name;
+        public string DayType { get; set; } = dayType;
+        public string Name { get; set; } = DayTypeText(dayType);
+        public string NameEnglish { get; set; } = string.Empty;
     }
 }

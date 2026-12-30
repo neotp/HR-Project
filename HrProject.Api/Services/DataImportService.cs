@@ -377,7 +377,7 @@ public sealed partial class DataImportService(NpgsqlDataSource dataSource)
             {
                 await using var find=new NpgsqlCommand("""
                     SELECT COUNT(*) FROM public.leave_documents WHERE creator_employee_id=@code AND leave_type_id=@type
-                    AND leave_date=@date AND start_time=@time AND status IN ('APPROVED','PENDING_APPROVAL','EDIT_REQUESTED')
+                    AND leave_date=@date AND start_time=@time AND status IN ('APPROVED','PENDING_APPROVAL','EDIT_REQUESTED','CANCEL_REQUESTED')
                     """,c,t);
                 find.Parameters.AddWithValue("code",person.Code);find.Parameters.AddWithValue("type",type[0].Id);
                 find.Parameters.AddWithValue("date",leaveDate);find.Parameters.AddWithValue("time",start);

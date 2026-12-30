@@ -3,7 +3,7 @@
 @using HrProject.Shared.Models
 @inject HttpClient Http
 
-<PageTitle>หัวหน้าแจ้งลาลูกน้อง | HR Project</PageTitle>
+<PageTitle>หัวหน้าแจ้งลาลูกน้อง | HR Management</PageTitle>
 
 <section class="manage-page manager-notification-page">
     <header class="page-header-card">
@@ -239,6 +239,7 @@
             return recipients.Where(recipient =>
                     term.Length == 0 ||
                     recipient.EmployeeName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    recipient.EmployeeEnglishName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                     recipient.EmployeeId.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                     recipient.Department.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                     recipient.Position.Contains(term, StringComparison.OrdinalIgnoreCase) ||

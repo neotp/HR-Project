@@ -18,8 +18,25 @@ public sealed record EmployeeEditRequestDto(
     DateTimeOffset RequestedAt)
 {
     public string RequestedBy { get; init; } = string.Empty;
+    public string EmployeeEnglishName { get; init; } = string.Empty;
     public IReadOnlyList<EmployeeEditRequestAttachmentDto> Attachments { get; init; } = [];
     public int CommentCount { get; init; }
+    public IReadOnlyList<EmployeeFieldChangeDto>? DisplayChanges { get; init; }
+}
+
+public static class EmployeeEditAddressFields
+{
+    public const string IdCardLink = "personal.idCardSameAsCurrent";
+    public const string HouseCurrentLink = "personal.houseRegistrationSameAsCurrent";
+    public const string HouseIdCardLink = "personal.houseRegistrationSameAsIdCard";
+
+    public static bool IsLink(string key) => key is IdCardLink or HouseCurrentLink or HouseIdCardLink;
+
+    public static bool IsAddress(string key) =>
+        IsLink(key) || key == "personal.currentAddress" ||
+        key.StartsWith("personal.residence", StringComparison.Ordinal) ||
+        key.StartsWith("personal.idCard", StringComparison.Ordinal) ||
+        key.StartsWith("personal.houseRegistration", StringComparison.Ordinal);
 }
 
 public sealed record CreateEmployeeEditRequest(

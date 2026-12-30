@@ -9,6 +9,34 @@
     gap: .65rem;
 }
 
+.pdf-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .65rem;
+}
+
+.pdf-year {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .4rem;
+    color: #fff;
+    font-size: .82rem;
+    font-weight: 700;
+}
+
+.pdf-year select {
+    min-height: 42px;
+    max-width: 100%;
+    padding: .4rem .6rem;
+    color: #172442;
+    background: #fff;
+    border: 1px solid #cbd5e1;
+    border-radius: .55rem;
+    font: inherit;
+}
+
 .btn-create,
 .btn-secondary-action,
 .btn-pdf {
@@ -30,6 +58,11 @@
     color: #1d4ed8;
     background: #eff6ff;
     border-color: #93c5fd;
+}
+
+.btn-pdf[aria-disabled="true"] {
+    opacity: .55;
+    pointer-events: none;
 }
 
 .btn-create {
@@ -360,6 +393,7 @@
 
 .batch-type-row select,
 .selected-date-row input,
+.selected-date-type select,
 .batch-note textarea {
     width: 100%;
     padding: .65rem .75rem;
@@ -558,14 +592,15 @@
 }
 
 .selected-date-list {
+    container-type: inline-size;
     max-height: 220px;
     overflow-y: auto;
 }
 
 .selected-date-row {
     display: grid;
-    grid-template-columns: 145px minmax(0, 1fr) 32px;
-    align-items: center;
+    grid-template-columns: minmax(95px, .6fr) minmax(150px, 1fr) repeat(2, minmax(0, 1fr)) 32px;
+    align-items: end;
     gap: .65rem;
     padding: .65rem .8rem;
     border-bottom: 1px solid #f1f5f9;
@@ -586,14 +621,32 @@
     font-size: .7rem;
 }
 
-.selected-date-row input {
+.selected-date-row label {
+    display: grid;
+    min-width: 0;
+    gap: .4rem;
+}
+
+.selected-date-row label {
+    color: #334155;
+    font-size: .8rem;
+    font-weight: 600;
+}
+
+.selected-date-row input,
+.selected-date-type select {
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 2.25rem;
     padding: .5rem .65rem;
     font-size: .8rem;
+    font-weight: 400;
 }
 
 .selected-date-row > button {
     width: 30px;
     height: 30px;
+    margin-bottom: .2rem;
     padding: 0;
     color: #dc2626;
     background: #fff;
@@ -703,6 +756,10 @@
         flex: 1 1 190px;
     }
 
+    .pdf-actions {
+        flex: 1 1 100%;
+    }
+
     .calendar-summary {
         grid-template-columns: 1fr;
     }
@@ -738,13 +795,20 @@
     .mini-calendar-day {
         min-height: 40px;
     }
+}
 
+@container (max-width: 600px) {
     .selected-date-row {
-        grid-template-columns: 1fr 32px;
+        grid-template-columns: minmax(0, 1fr) 32px;
     }
 
-    .selected-date-row input {
+    .selected-date-type,
+    .selected-date-name {
         grid-column: 1 / -1;
-        grid-row: 2;
+    }
+
+    .selected-date-row > button {
+        grid-column: 2;
+        grid-row: 1;
     }
 }

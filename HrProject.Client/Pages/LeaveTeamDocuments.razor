@@ -1,0 +1,213 @@
+@page "/leave/team-documents"
+@page "/leave/team-documents/{EmployeeCode}"
+@page "/attendance/team"
+@page "/attendance/team/{EmployeeCode}"
+@inject HttpClient Http
+@inject NavigationManager Navigation
+@inject PageAvailabilityState PageAvailability
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+@if (member is not null)
+{
+    <LeaveDocuments TeamMember="@member" OpenTeamAttendanceFirst="@attendanceEntry" TeamChartPath="@ChartPath"
+                    @key="(attendanceEntry, member.EmployeeCode)" />
+}
+else
+{
+    <PageTitle>@ChartTitle | HR Management</PageTitle>
+    <section class="manage-page leave-team-page">
+        <header class="page-header-card">
+            <div class="page-header-content">
+                <div class="page-header-text">
+                    <h1>@ChartTitle</h1>
+                    <p>@(attendanceEntry ? "เลือกพนักงานจากผังทีมเพื่อดูการมาทำงานและเอกสารลา" : "เลือกพนักงานจากผังทีมเพื่อดูเอกสารการลาและโควต้า")</p>
+                </div>
+            </div>
+        </header>
+        @if (isLoading)
+        {
+            <p role="status">กำลังโหลดผังทีม...</p>
+        }
+        else if (error is not null)
+        {
+            <p role="alert">@error</p>
+        }
+        else if (roots.Count > 0)
+        {
+            <div class="team-chart" @ref="chartElement">
+                <div class="team-zoom-toolbar" role="group" aria-label="เครื่องมือผังลูกน้อง">
+                    <button type="button" @onclick="() => SetAllBranches(true)">Expand all</button>
+                    <button type="button" @onclick="() => SetAllBranches(false)">Collapse all</button>
+                    <div class="team-zoom-actions" role="group" aria-label="ปรับขนาดผังลูกน้อง">
+                        <button type="button" data-zoom="out" aria-label="ย่อผังลูกน้อง">−</button>
+                        <output aria-live="polite">100%</output>
+                        <button type="button" data-zoom="in" aria-label="ขยายผังลูกน้อง">+</button>
+                        <button type="button" data-zoom="fit">พอดีหน้าจอ</button>
+                        <button type="button" data-zoom="reset">ขนาดจริง</button>
+                    </div>
+                </div>
+                <div class="team-search-toolbar">
+                    <input type="search" aria-label="ค้นหาพนักงานในผังลูกน้อง"
+                           placeholder="รหัสพนักงาน หรือชื่อไทย–อังกฤษ"
+                           @bind="searchText" @bind:event="oninput" @bind:after="SearchTeam" />
+                    @if (!string.IsNullOrWhiteSpace(searchText))
+                    {
+                        <span role="status">@(matchedCodes.Count > 0 ? $"พบ {matchedCodes.Count} คน" : "ไม่พบพนักงาน")</span>
+                    }
+                </div>
+                <div class="team-tree-viewport" tabindex="0" role="region" aria-label="ผังลูกน้อง">
+                    <div class="team-tree-stage">
+                        <ul class="team-tree">
+                            @foreach (var root in roots)
+                            {
+                                <LeaveTeamBranch Member="@root" Reports="@reports" ChartPath="@ChartPath"
+                                                 BranchCommandVersion="@branchCommandVersion" ExpandAllBranches="@expandAllBranches"
+                                                 MatchedCodes="@matchedCodes" SearchBranches="@searchBranches" @key="(attendanceEntry, root.EmployeeCode)" />
+                            }
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        }
+    </section>
+}
+
+@code {
+    [Parameter] public string? EmployeeCode { get; set; }
+
+    private IReadOnlyList<LeaveTeamMemberDto>? team;
+    private Dictionary<string, LeaveTeamMemberDto> membersByCode = new(StringComparer.OrdinalIgnoreCase);
+    private string searchText = string.Empty;
+    private IReadOnlySet<string> matchedCodes = new HashSet<string>();
+    private IReadOnlySet<string> searchBranches = new HashSet<string>();
+    private bool focusSearchResult;
+    private ILookup<string, LeaveTeamMemberDto> reports = Array.Empty<LeaveTeamMemberDto>().ToLookup(x => string.Empty);
+    private IReadOnlyList<LeaveTeamMemberDto> roots = [];
+    private LeaveTeamMemberDto? member;
+    private bool isLoading = true;
+    private string? error;
+    private bool attendanceEntry;
+    private bool chartMounted;
+    private int branchCommandVersion;
+    private bool expandAllBranches;
+    private bool fitAfterCollapse;
+    private ElementReference chartElement;
+    private IJSObjectReference? zoomModule;
+    private string ChartPath => attendanceEntry ? "attendance/team" : "leave/team-documents";
+    private string ChartTitle => attendanceEntry ? "การมาทำงานลูกน้อง" : "เอกสารการลาลูกน้อง";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        error = null;
+        var path = new Uri(Navigation.Uri).GetLeftPart(UriPartial.Path);
+        var relativePath = Navigation.ToBaseRelativePath(path).TrimEnd('/');
+        var fromAttendance = relativePath.Equals("attendance/team", StringComparison.OrdinalIgnoreCase) ||
+            relativePath.StartsWith("attendance/team/", StringComparison.OrdinalIgnoreCase);
+        if (attendanceEntry != fromAttendance)
+        {
+            branchCommandVersion = 0;
+            searchText = string.Empty;
+            SearchTeam();
+        }
+        attendanceEntry = fromAttendance;
+        if (attendanceEntry && (PageAvailability.IsLocalPgsSalesPromoter || !PageAvailability.HasAccess("ATTENDANCE")))
+        {
+            member = null;
+            isLoading = false;
+            error = "คุณไม่มีสิทธิ์ดูการมาทำงานของลูกน้อง";
+            return;
+        }
+        if (team is null)
+        {
+            isLoading = true;
+            try
+            {
+                team = await Http.GetFromJsonAsync<List<LeaveTeamMemberDto>>("api/leave-documents/team") ?? [];
+                membersByCode = team.ToDictionary(item => item.EmployeeCode, StringComparer.OrdinalIgnoreCase);
+                roots = team.Where(item => item.SupervisorCode is null)
+                    .OrderBy(item => EmployeeCodeFormat.Display(item.EmployeeCode), StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+                reports = team.Where(item => item.SupervisorCode is not null)
+                    .ToLookup(item => item.SupervisorCode!, StringComparer.OrdinalIgnoreCase);
+            }
+            catch (HttpRequestException exception)
+            {
+                error = exception.StatusCode == System.Net.HttpStatusCode.Forbidden
+                    ? "คุณไม่มีสิทธิ์ดูผังพนักงาน"
+                    : "โหลดผังทีมไม่สำเร็จ";
+            }
+            finally { isLoading = false; }
+        }
+
+        member = !string.IsNullOrWhiteSpace(EmployeeCode) && membersByCode.TryGetValue(EmployeeCode, out var selected) &&
+            (selected.CanOpenDetails ?? selected.SupervisorCode is not null) ? selected : null;
+        if (member is not null) branchCommandVersion = 0;
+        if (error is null && !string.IsNullOrWhiteSpace(EmployeeCode) && member is null)
+            error = "ไม่พบพนักงานในสายงานที่คุณมีสิทธิ์ดู";
+    }
+
+    private void SearchTeam()
+    {
+        var terms = searchText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var matches = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ancestors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (terms.Length > 0 && team is not null)
+        {
+            foreach (var item in team)
+            {
+                var code = EmployeeCodeFormat.Display(item.EmployeeCode);
+                if (!terms.All(term => code.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    item.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                    item.EnglishName.Contains(term, StringComparison.OrdinalIgnoreCase))) continue;
+
+                matches.Add(item.EmployeeCode);
+                var parentCode = item.SupervisorCode;
+                while (parentCode is not null && ancestors.Add(parentCode) &&
+                    membersByCode.TryGetValue(parentCode, out var parent))
+                    parentCode = parent.SupervisorCode;
+            }
+        }
+        matchedCodes = matches;
+        searchBranches = ancestors;
+        focusSearchResult = matches.Count > 0;
+    }
+
+    private void SetAllBranches(bool expand)
+    {
+        expandAllBranches = expand;
+        fitAfterCollapse = !expand;
+        branchCommandVersion++;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (member is not null || isLoading || error is not null || roots.Count == 0)
+        {
+            chartMounted = false;
+            return;
+        }
+        if (!chartMounted)
+        {
+            zoomModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/leave-team-chart.js?v=20261229-collapse");
+            await zoomModule.InvokeVoidAsync("mount", chartElement);
+            chartMounted = true;
+            focusSearchResult = matchedCodes.Count > 0;
+        }
+        if (focusSearchResult)
+        {
+            focusSearchResult = false;
+            await zoomModule!.InvokeVoidAsync("focusMatch", chartElement);
+        }
+        if (fitAfterCollapse)
+        {
+            fitAfterCollapse = false;
+            await zoomModule!.InvokeVoidAsync("fitChart", chartElement);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (zoomModule is not null) await zoomModule.DisposeAsync();
+    }
+}

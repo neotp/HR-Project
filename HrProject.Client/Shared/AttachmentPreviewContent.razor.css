@@ -1,0 +1,43 @@
+.attachment-content {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: #e2e8f0;
+}
+
+.attachment-tools {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: .45rem;
+    padding: .5rem;
+    border-bottom: 1px solid #dbe3ee;
+    background: #f8fafc;
+}
+
+.attachment-tools button,
+.attachment-tools a {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+    padding: .35rem .65rem;
+    border: 1px solid #cbd5e1;
+    border-radius: .45rem;
+    background: #fff;
+    color: #1e3a5f;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.attachment-tools a { display: inline-flex; align-items: center; }
+.attachment-tools button:disabled { opacity: .5; cursor: default; }
+.attachment-tools output { min-width: 3.25rem; text-align: center; font-variant-numeric: tabular-nums; }
+.attachment-image-viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; user-select: none; cursor: grab; }
+.attachment-image-viewport:active { cursor: grabbing; }
+.attachment-image-viewport img { position: absolute; top: 50%; left: 50%; max-width: none; max-height: none; transform: translate(-50%, -50%); pointer-events: none; }
+.attachment-content iframe { flex: 1; width: 100%; min-height: 0; border: 0; background: #fff; }
+.attachment-load-error { margin: auto; color: #b91c1c; }

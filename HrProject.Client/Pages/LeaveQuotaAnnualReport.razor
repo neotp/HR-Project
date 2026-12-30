@@ -1,8 +1,9 @@
 @page "/leave/quota-annual-report"
+@using System.Globalization
 @inject HttpClient Http
 @inject IJSRuntime JS
 
-<PageTitle>รายงานโควต้าวันลาประจำปี | HR Project</PageTitle>
+<PageTitle>รายงานโควต้าวันลาประจำปี | HR Management</PageTitle>
 
 <section class="manage-page annual-quota-page">
     <header class="page-header-card">
@@ -11,8 +12,8 @@
                 <h1>รายงานโควต้าวันลาประจำปี</h1>
                 <p>ตรวจสอบยอดยกมาจากปีก่อน ยอดที่เพิ่มใหม่ ยอดคงเหลือปัจจุบัน และส่วนเกินที่ไม่นำไปใช้</p>
             </div>
-            <button class="annual-export-button" type="button" disabled="@(isLoading || filteredEmployees.Count == 0)" @onclick="ExportCsv">
-                Export CSV
+            <button class="report-export-button" type="button" disabled="@(isLoading || filteredEmployees.Count == 0)" @onclick="ExportExcel">
+                Export ข้อมูล
             </button>
         </div>
     </header>
@@ -22,13 +23,13 @@
         <section class="content-card annual-criteria-card search-filter-card">
             <div class="content-card-header">ค้นหารายงาน</div>
             <div class="content-card-body">
-                <SearchFilterBar HasActiveFilters="@(selectedLeaveTypeId.Length > 0 || selectedYear != DateTime.Today.Year || showExcessOnly)">
+                <SearchFilterBar HasActiveFilters="@(selectedLeaveTypeIds.Count > 0 || selectedYear != DateTime.Today.Year || showExcessOnly)">
                     <Primary>
                         <input class="filter-keyword" aria-label="คำค้นหา" type="search" placeholder="รหัส ชื่อพนักงาน หรือแผนก" @bind="searchText" @bind:event="oninput" @bind:after="ApplyFilters" />
                     </Primary>
                     <Filters>
                         <div class="annual-criteria-grid">
-                            <label>ประเภทการลา<SearchableSelect><select @bind="selectedLeaveTypeId" @bind:after="ApplyFilters"><option value="">ทั้งหมด</option>@foreach (var leaveType in LeaveTypeOptions) { <option value="@leaveType.Id">@leaveType.Name</option> }</select></SearchableSelect></label>
+                            <div class="multi-search-field"><span>ประเภทการลา</span><CriteriaMultiSelect Options="@LeaveTypeOptions.Select(type => new CriteriaFilterOption(type.Id.ToString(), type.Name)).ToList()" @bind-Values="selectedLeaveTypeIds" @bind-Values:after="ApplyFilters" /></div>
                             <label>ปีโควต้า<SearchableSelect><select @bind="selectedYear" @bind:after="LoadReport">@foreach (var year in Years) { <option value="@year">@year</option> }</select></SearchableSelect></label>
                             <label class="annual-check"><input type="checkbox" @bind="showExcessOnly" @bind:after="ApplyFilters" />แสดงเฉพาะรายการที่มีส่วนเกิน</label>
                             <button class="btn btn-reset" type="button" @onclick="ResetFilters">ล้างข้อมูล</button>
@@ -89,7 +90,7 @@
 @code {
     private int selectedYear = DateTime.Today.Year;
     private string searchText = string.Empty;
-    private string selectedLeaveTypeId = string.Empty;
+    private IReadOnlyCollection<string> selectedLeaveTypeIds = [];
     private bool showExcessOnly;
     private bool isLoading = true;
     private string? loadError;
@@ -147,8 +148,9 @@
             (string.IsNullOrWhiteSpace(searchText) ||
              item.EmployeeId.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
              item.EmployeeName.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
+             item.EmployeeEnglishName.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
              item.Department.Contains(searchText, StringComparison.OrdinalIgnoreCase)) &&
-            (string.IsNullOrWhiteSpace(selectedLeaveTypeId) || item.LeaveTypeId.ToString() == selectedLeaveTypeId))
+            (selectedLeaveTypeIds.Count == 0 || selectedLeaveTypeIds.Contains(item.LeaveTypeId.ToString())))
             .ToList();
 
         filteredEmployees = filteredItems
@@ -172,7 +174,8 @@
 
     private void ResetFilters()
     {
-        searchText = selectedLeaveTypeId = string.Empty;
+        searchText = string.Empty;
+        selectedLeaveTypeIds = [];
         showExcessOnly = false;
         selectedEmployee = null;
         ApplyFilters();
@@ -196,25 +199,26 @@
         }
     }
 
-    private async Task ExportCsv()
+    private async Task ExportExcel()
     {
-        var lines = new List<string>
-        {
-            "รหัสพนักงาน,พนักงาน,แผนก,ปีโควต้า,เหลือจากปีก่อน (ชั่วโมง),เพิ่มใหม่ (ชั่วโมง),คงเหลือปัจจุบัน (ชั่วโมง),ส่วนเกิน (ชั่วโมง),วันที่ประมวลผล"
-        };
-        lines.AddRange(filteredEmployees.Select(employee => string.Join(",",
-            Csv(EmployeeCodeFormat.Display(employee.EmployeeId)), Csv(employee.EmployeeName), Csv(employee.Department),
-            employee.QuotaYear,
-            employee.PreviousYearRemainingHours.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            employee.NewlyAddedHours.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            employee.CurrentRemainingHours.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            employee.ExcessHours.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            Csv(employee.ProcessedAt?.LocalDateTime.ToString("dd/MM/yyyy HH:mm")))));
-        await JS.InvokeVoidAsync("hrDownload.downloadText", $"leave-quota-annual-{selectedYear}.csv", "\uFEFF" + string.Join("\r\n", lines), "text/csv;charset=utf-8");
+        string[] headers = [
+            "รหัสพนักงาน", "พนักงาน", "แผนก", "ปีโควต้า", "เหลือจากปีก่อน (ชั่วโมง)",
+            "เพิ่มใหม่ (ชั่วโมง)", "คงเหลือปัจจุบัน (ชั่วโมง)", "ส่วนเกิน (ชั่วโมง)", "วันที่ประมวลผล"
+        ];
+        var culture = CultureInfo.InvariantCulture;
+        var rows = filteredEmployees.Select(employee => new[] {
+            EmployeeCodeFormat.Display(employee.EmployeeId), employee.EmployeeName, employee.Department,
+            employee.QuotaYear.ToString(culture), employee.PreviousYearRemainingHours.ToString(culture),
+            employee.NewlyAddedHours.ToString(culture), employee.CurrentRemainingHours.ToString(culture),
+            employee.ExcessHours.ToString(culture),
+            employee.ProcessedAt?.LocalDateTime.ToString("dd/MM/yyyy HH:mm", culture) ?? string.Empty
+        }).ToArray();
+        var workbook = EmployeeExportWorkbook.Write(headers, rows, "โควต้าวันลาประจำปี", numericColumns: [3, 4, 5, 6, 7]);
+        await JS.InvokeVoidAsync("hrDownload.downloadBytes", $"leave-quota-annual-{selectedYear}.xlsx",
+            EmployeeExportWorkbook.ContentType, workbook);
     }
 
     private static string Display(string? value) => string.IsNullOrWhiteSpace(value) ? "-" : value;
-    private static string Csv(string? value) => "\"" + (value ?? string.Empty).Replace("\"", "\"\"") + "\"";
     private static int EmployeeSortKey(string value) => int.TryParse(value, out var result) ? result : int.MaxValue;
 
     private sealed record EmployeeAnnualSummary(

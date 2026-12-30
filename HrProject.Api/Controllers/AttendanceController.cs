@@ -22,10 +22,18 @@ public sealed partial class AttendanceController(
         [FromQuery] DateOnly? startDate,
         [FromQuery] DateOnly? endDate,
         [FromQuery] bool includeCalendarItems,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [FromQuery] bool teamView = false)
     {
-        var error = await ValidateOwnEmployee(employeeId, cancellationToken);
-        if (error is not null) return error;
+        if (teamView)
+        {
+            if (!await CanReadTeamAttendance(employeeId, cancellationToken)) return Forbid();
+        }
+        else
+        {
+            var error = await ValidateOwnEmployee(employeeId, cancellationToken);
+            if (error is not null) return error;
+        }
         var from = startDate ?? new DateOnly(DateTime.Today.Year, DateTime.Today.Month, 1);
         var to = endDate ?? from.AddMonths(1).AddDays(-1);
         if (to < from || to.DayNumber - from.DayNumber > 366)
@@ -75,7 +83,7 @@ public sealed partial class AttendanceController(
         if (includeCalendarItems && result.Count > 0)
         {
             var calendarItems = await LoadCalendarItems(result.Select(row => row.Id), employeeId.Trim(),
-                reviewer: false, cancellationToken);
+                reviewer: false, cancellationToken, teamView);
             for (var index = 0; index < result.Count; index++)
             {
                 var row = result[index];
@@ -90,10 +98,14 @@ public sealed partial class AttendanceController(
     public async Task<ActionResult<IReadOnlyList<AttendanceWorkScheduleDayDto>>> GetWorkSchedule(
         [FromQuery] DateOnly startDate,
         [FromQuery] DateOnly endDate,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [FromQuery] string? teamEmployeeId = null)
     {
         var actor = await GetAuthenticatedEmployee(cancellationToken);
         if (actor is null) return Unauthorized();
+        if (teamEmployeeId is not null && !await LeaveTeamHierarchy.CanReadAttendance(
+            dataSource, pageAccessService, actor.Value.EmployeeId, teamEmployeeId,
+            User.HasClaim("auth_source", "LOCAL"), cancellationToken)) return Forbid();
         if (endDate < startDate || endDate.DayNumber - startDate.DayNumber > 366)
             return BadRequest("ช่วงวันที่ต้องไม่เกิน 366 วัน");
 
@@ -111,7 +123,7 @@ public sealed partial class AttendanceController(
             """;
         var result = new List<AttendanceWorkScheduleDayDto>();
         await using var command = dataSource.CreateCommand(sql);
-        command.Parameters.AddWithValue("employee_id", actor.Value.EmployeeId);
+        command.Parameters.AddWithValue("employee_id", teamEmployeeId ?? actor.Value.EmployeeId);
         command.Parameters.AddWithValue("start_date", startDate);
         command.Parameters.AddWithValue("end_date", endDate);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -405,6 +417,8 @@ public sealed partial class AttendanceController(
     }
 
     [HttpPost("{id:long}/responses")]
+    // Ten 10 MiB attachments expand to about 134 MiB when serialized as Base64.
+    [RequestSizeLimit(144L * 1024 * 1024)]
     public async Task<ActionResult<AttendanceResponseDto>> SubmitResponse(
         long id, AttendanceResponseRequest request, CancellationToken cancellationToken)
     {
@@ -417,20 +431,40 @@ public sealed partial class AttendanceController(
 
         var ownerError = await ValidateOwnRecord(id, cancellationToken);
         if (ownerError is not null) return ownerError;
-        var responseBlockReason = await GetResponseBlockReason(id, cancellationToken);
-        if (responseBlockReason is not null)
-            return Conflict(responseBlockReason);
         var actor = await GetAuthenticatedEmployee(cancellationToken);
         if (actor is null) return Unauthorized();
 
-        var availableIssueTypes = await GetAvailableIssueTypes(id, cancellationToken);
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using (var command = new NpgsqlCommand("""
+            SELECT id FROM public.attendance_daily_records WHERE id = @id FOR UPDATE
+            """, connection, transaction))
+        {
+            command.Parameters.AddWithValue("id", id);
+            if (await command.ExecuteScalarAsync(cancellationToken) is null) return NotFound();
+        }
+        var responseBlockReason = await GetResponseBlockReason(id, transaction, cancellationToken);
+        if (responseBlockReason is not null)
+            return Conflict(responseBlockReason);
+
+        await using (var command = new NpgsqlCommand("""
+            SELECT EXISTS (
+                SELECT 1 FROM public.attendance_responses
+                WHERE attendance_daily_id = @id AND status = 'SUBMITTED'
+            )
+            """, connection, transaction))
+        {
+            command.Parameters.AddWithValue("id", id);
+            if ((bool)(await command.ExecuteScalarAsync(cancellationToken))!)
+                return Conflict("รายการนี้มีข้อโต้แย้งรอตรวจสอบอยู่แล้ว");
+        }
+
+        var availableIssueTypes = await GetAvailableIssueTypes(id, transaction, cancellationToken);
         var requestedIssueTypes = NormalizeIssueTypes(request.IssueTypes);
         if (requestedIssueTypes.Count == 0) requestedIssueTypes = availableIssueTypes;
         if (requestedIssueTypes.Count == 0 || requestedIssueTypes.Any(issue => !availableIssueTypes.Contains(issue)))
             return BadRequest("ประเภทข้อโต้แย้งไม่ตรงกับผลการมาทำงานของรายการนี้");
 
-        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         try
         {
             const string insertSql = """
@@ -464,23 +498,7 @@ public sealed partial class AttendanceController(
                 await issueCommand.ExecuteNonQueryAsync(cancellationToken);
             }
 
-            foreach (var attachment in request.Attachments ?? [])
-            {
-                const string attachmentSql = """
-                    INSERT INTO public.attendance_response_attachments
-                        (attendance_response_id, original_file_name, content_type,
-                         file_size_bytes, file_content)
-                    VALUES (@response_id, @file_name, @content_type, @file_size, @file_content)
-                    """;
-                await using var command = new NpgsqlCommand(attachmentSql, connection, transaction);
-                command.Parameters.AddWithValue("response_id", responseId);
-                command.Parameters.AddWithValue("file_name", Path.GetFileName(attachment.FileName));
-                command.Parameters.AddWithValue("content_type", string.IsNullOrWhiteSpace(attachment.ContentType)
-                    ? "application/octet-stream" : attachment.ContentType);
-                command.Parameters.AddWithValue("file_size", attachment.Content.LongLength);
-                command.Parameters.AddWithValue("file_content", NpgsqlDbType.Bytea, attachment.Content);
-                await command.ExecuteNonQueryAsync(cancellationToken);
-            }
+            await InsertResponseAttachments(responseId, request.Attachments ?? [], transaction, cancellationToken);
 
             const string markReviewSql = """
                 UPDATE public.attendance_daily_records
@@ -538,6 +556,60 @@ public sealed partial class AttendanceController(
         }
     }
 
+    [HttpPatch("{id:long}/responses/{responseId:long}")]
+    [RequestSizeLimit(144L * 1024 * 1024)]
+    public async Task<IActionResult> UpdateResponse(
+        long id, long responseId, UpdateAttendanceResponseRequest request, CancellationToken cancellationToken)
+    {
+        var responseText = request.ResponseText?.Trim();
+        if (string.IsNullOrWhiteSpace(responseText))
+            return BadRequest("กรุณากรอกข้อโต้แย้ง");
+        if (responseText.Length > 4000)
+            return BadRequest("ข้อโต้แย้งต้องไม่เกิน 4,000 ตัวอักษร");
+        var newAttachments = request.Attachments ?? [];
+        var attachmentError = ValidateAttachments(newAttachments);
+        if (attachmentError is not null) return BadRequest(attachmentError);
+
+        var ownerError = await ValidateOwnRecord(id, cancellationToken);
+        if (ownerError is not null) return ownerError;
+        var actor = await GetAuthenticatedEmployee(cancellationToken);
+        if (actor is null) return Unauthorized();
+
+        // The guarded update and the review operation lock the same response row.
+        const string sql = """
+            UPDATE public.attendance_responses
+            SET response_text = @text, updated_at = CURRENT_TIMESTAMP
+            WHERE id = @response_id AND attendance_daily_id = @daily_id
+              AND LOWER(submitted_by) = LOWER(@employee_id) AND status = 'SUBMITTED'
+              AND response_text = @original_text
+            """;
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("text", responseText);
+        command.Parameters.AddWithValue("response_id", responseId);
+        command.Parameters.AddWithValue("daily_id", id);
+        command.Parameters.AddWithValue("employee_id", actor.Value.EmployeeId);
+        command.Parameters.AddWithValue("original_text", request.OriginalResponseText);
+        if (await command.ExecuteNonQueryAsync(cancellationToken) == 0)
+            return Conflict("ข้อโต้แย้งนี้ถูกแก้ไขหรือดำเนินการแล้ว กรุณาปิดแล้วเปิดรายการอีกครั้ง");
+
+        var attachments = await LoadResponseAttachments(responseId, cancellationToken, transaction);
+        if (newAttachments.Count > 0)
+        {
+            if (request.OriginalAttachmentCount != attachments.Count)
+                return Conflict("ไฟล์แนบของข้อโต้แย้งมีการเปลี่ยนแปลง กรุณาปิดแล้วเปิดรายการอีกครั้ง");
+            if (attachments.Count + newAttachments.Count > 10)
+                return BadRequest("แนบไฟล์ได้รวมไม่เกิน 10 ไฟล์ต่อข้อโต้แย้ง");
+
+            await InsertResponseAttachments(responseId, newAttachments, transaction, cancellationToken);
+            attachments = await LoadResponseAttachments(responseId, cancellationToken, transaction);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return Ok(attachments);
+    }
+
     [HttpGet("{id:long}/responses/{responseId:long}/attachments/{attachmentId:long}/preview")]
     public async Task<IActionResult> PreviewResponseAttachment(
         long id, long responseId, long attachmentId, CancellationToken cancellationToken)
@@ -568,7 +640,8 @@ public sealed partial class AttendanceController(
         [FromQuery] DateOnly? startDate,
         [FromQuery] DateOnly? endDate,
         [FromQuery] bool includeCalendarItems,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [FromQuery] bool includePresent = false)
     {
         var actor = await GetAuthenticatedEmployee(cancellationToken);
         if (actor is null) return Unauthorized();
@@ -597,7 +670,10 @@ public sealed partial class AttendanceController(
                     WHERE comment.attendance_daily_id=daily.id AND comment.is_active=TRUE),
                    ({AttendanceAdjustmentEligibility}),
                    daily.adjusted_start_time, daily.adjusted_end_time,
-                   COALESCE(daily.time_adjusted_at > daily.calculated_at, FALSE)
+                   COALESCE(daily.time_adjusted_at > daily.calculated_at, FALSE),
+                   REGEXP_REPLACE(COALESCE(NULLIF(BTRIM(basic.full_name_en), ''),
+                       CONCAT_WS(' ', BTRIM(basic.first_name_en), BTRIM(basic.last_name_en))),
+                       '[[:space:]]+', ' ', 'g')
             FROM public.attendance_daily_records daily
             JOIN public.employees employee
               ON employee.employee_code = daily.employee_id AND employee.is_active = TRUE
@@ -609,11 +685,15 @@ public sealed partial class AttendanceController(
                 SELECT id, response_text, status, submitted_by, submitted_by_name, submitted_at
                 FROM public.attendance_responses
                 WHERE attendance_daily_id = daily.id
-                ORDER BY submitted_at DESC, id DESC
+                ORDER BY (status = 'SUBMITTED') DESC, submitted_at DESC, id DESC
                 LIMIT 1
             ) response ON TRUE
             WHERE daily.work_date BETWEEN @start_date AND @end_date
               AND COALESCE(company.exclude_attendance_calculation, FALSE) = FALSE
+              AND NOT EXISTS (
+                  SELECT 1 FROM public.local_pgs_sales_promoter_employees excluded
+                  WHERE excluded.employee_id = employee.employee_code
+              )
               AND schedule.is_work_day
               AND
               (
@@ -621,6 +701,10 @@ public sealed partial class AttendanceController(
                   OR daily.calculated_missing_minutes > 0
                   OR daily.requires_review = TRUE
                   OR daily.time_adjusted_at IS NOT NULL
+                  OR daily.adjusted_late_minutes IS NOT NULL
+                  OR daily.adjusted_missing_minutes IS NOT NULL
+                  OR (@include_present AND daily.final_status = 'PRESENT'
+                      AND daily.late_minutes = 0 AND daily.missing_minutes = 0)
               )
             ORDER BY CASE WHEN daily.requires_review THEN 0 ELSE 1 END,
                      CASE WHEN response.status = 'SUBMITTED' THEN 0 ELSE 1 END,
@@ -632,11 +716,13 @@ public sealed partial class AttendanceController(
             int Late, int Missing, int FinalLate, int FinalMissing, bool RequiresReview, string? ReviewReason,
             long? ResponseId, string? ResponseText, string? ResponseStatus,
             string? SubmittedBy, string? SubmittedByName, DateTimeOffset? SubmittedAt, int CommentCount,
-            bool CanAdjustAttendance, TimeOnly? AdjustedStartTime, TimeOnly? AdjustedEndTime, bool TimeAdjustmentPending)>();
+            bool CanAdjustAttendance, TimeOnly? AdjustedStartTime, TimeOnly? AdjustedEndTime, bool TimeAdjustmentPending,
+            string EmployeeEnglishName)>();
         await using (var command = dataSource.CreateCommand(sql))
         {
             command.Parameters.AddWithValue("start_date", from);
             command.Parameters.AddWithValue("end_date", to);
+            command.Parameters.AddWithValue("include_present", includePresent);
             AddAttendanceAdjustmentScope(command, actor.Value.EmployeeId, allowedActions);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
@@ -654,7 +740,7 @@ public sealed partial class AttendanceController(
                     reader.GetBoolean(22),
                     reader.IsDBNull(23) ? null : reader.GetFieldValue<TimeOnly>(23),
                     reader.IsDBNull(24) ? null : reader.GetFieldValue<TimeOnly>(24),
-                    reader.GetBoolean(25)));
+                    reader.GetBoolean(25), reader.GetString(26)));
         }
 
         var calendarItems = includeCalendarItems && rows.Count > 0
@@ -678,7 +764,8 @@ public sealed partial class AttendanceController(
                 row.RequiresReview, row.ReviewReason, response, row.CommentCount, row.CanAdjustAttendance,
                 row.AdjustedStartTime, row.AdjustedEndTime, row.TimeAdjustmentPending)
             {
-                CalendarItems = calendarItems?.GetValueOrDefault(row.DailyId) ?? []
+                CalendarItems = calendarItems?.GetValueOrDefault(row.DailyId) ?? [],
+                EmployeeEnglishName = row.EmployeeEnglishName
             });
         }
         return Ok(result);
@@ -700,21 +787,34 @@ public sealed partial class AttendanceController(
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using (var command = new NpgsqlCommand("""
+            SELECT daily.id
+            FROM public.attendance_responses response
+            JOIN public.attendance_daily_records daily ON daily.id = response.attendance_daily_id
+            WHERE response.id = @response_id
+            FOR UPDATE OF daily
+            """, connection, transaction))
+        {
+            command.Parameters.AddWithValue("response_id", responseId);
+            if (await command.ExecuteScalarAsync(cancellationToken) is null) return NotFound();
+        }
         long dailyId;
         string statusBefore;
+        string calculatedStatus;
         string responseStatus;
         int currentLateMinutes;
         int currentMissingMinutes;
         string submittedBy;
+        DateOnly workDate;
         const string lockSql = """
             SELECT response.attendance_daily_id, response.status, daily.final_status,
-                   daily.calculated_late_minutes, daily.calculated_missing_minutes,
+                   daily.calculated_status,
                    daily.late_minutes, daily.missing_minutes,
-                   response.submitted_by
+                   response.submitted_by, daily.work_date
             FROM public.attendance_responses response
             JOIN public.attendance_daily_records daily ON daily.id = response.attendance_daily_id
             WHERE response.id = @response_id
-            FOR UPDATE OF response, daily
+            FOR UPDATE OF response
             """;
         await using (var command = new NpgsqlCommand(lockSql, connection, transaction))
         {
@@ -724,9 +824,11 @@ public sealed partial class AttendanceController(
             dailyId = reader.GetInt64(0);
             responseStatus = reader.GetString(1);
             statusBefore = reader.GetString(2);
-            currentLateMinutes = reader.GetInt32(5);
-            currentMissingMinutes = reader.GetInt32(6);
-            submittedBy = reader.GetString(7);
+            calculatedStatus = reader.GetString(3);
+            currentLateMinutes = reader.GetInt32(4);
+            currentMissingMinutes = reader.GetInt32(5);
+            submittedBy = reader.GetString(6);
+            workDate = reader.GetFieldValue<DateOnly>(7);
         }
         if (string.Equals(actor.Value.EmployeeId, submittedBy, StringComparison.OrdinalIgnoreCase))
             return StatusCode(
@@ -734,9 +836,11 @@ public sealed partial class AttendanceController(
                 "ไม่สามารถอนุมัติหรือไม่อนุมัติข้อโต้แย้งที่ตนเองเป็นผู้ส่งได้");
         if (responseStatus != "SUBMITTED")
             return Conflict(responseStatus == "APPROVED" ? "ข้อโต้แย้งนี้อนุมัติแล้ว" : "ข้อโต้แย้งนี้ดำเนินการแล้ว");
-        var responseBlockReason = await GetResponseBlockReason(dailyId, cancellationToken, blockPresent: false);
+        var responseBlockReason = await GetResponseBlockReason(dailyId, transaction, cancellationToken, blockPresent: false);
         if (responseBlockReason is not null)
             return Conflict(responseBlockReason);
+        if (calculatedStatus == "PRESENT" && statusBefore == "PRESENT")
+            return Conflict("ผลการมาทำงานเป็นมาปกติแล้ว ระบบจะปิดข้อโต้แย้งนี้อัตโนมัติ");
 
         var pendingIssueTypes = new List<string>();
         await using (var command = new NpgsqlCommand("""
@@ -841,7 +945,13 @@ public sealed partial class AttendanceController(
         await using (var command = new NpgsqlCommand("""
             UPDATE public.attendance_daily_records
             SET final_status=@final_status, late_minutes=@late_minutes,
-                missing_minutes=@missing_minutes, requires_review=@requires_review,
+                missing_minutes=@missing_minutes,
+                requires_review=EXISTS (
+                    SELECT 1 FROM public.attendance_responses
+                    WHERE attendance_daily_id=@daily_id AND status='SUBMITTED'
+                ),
+                adjusted_late_minutes=CASE WHEN @clear_late_adjustment THEN NULL ELSE adjusted_late_minutes END,
+                adjusted_missing_minutes=CASE WHEN @clear_missing_adjustment THEN NULL ELSE adjusted_missing_minutes END,
                 review_reason=@review_reason,
                 overridden_by=CASE WHEN @is_approval THEN @reviewed_by ELSE overridden_by END,
                 overridden_by_name=CASE WHEN @is_approval THEN @reviewed_by_name ELSE overridden_by_name END,
@@ -854,7 +964,8 @@ public sealed partial class AttendanceController(
             command.Parameters.AddWithValue("final_status", finalStatus);
             command.Parameters.AddWithValue("late_minutes", finalLateMinutes);
             command.Parameters.AddWithValue("missing_minutes", finalMissingMinutes);
-            command.Parameters.AddWithValue("requires_review", pendingCount > 0);
+            command.Parameters.AddWithValue("clear_late_adjustment", decision == "APPROVE" && selectedIssueTypes.Contains("LATE"));
+            command.Parameters.AddWithValue("clear_missing_adjustment", decision == "APPROVE" && selectedIssueTypes.Contains("ABSENT"));
             command.Parameters.AddWithValue("review_reason", resultNote);
             command.Parameters.AddWithValue("has_approval", approvedCount > 0);
             command.Parameters.AddWithValue("is_approval", decision == "APPROVE");
@@ -884,6 +995,17 @@ public sealed partial class AttendanceController(
         }
 
         await transaction.CommitAsync(cancellationToken);
+        var reviewedIssues = string.Join(" และ ", selectedIssueTypes.Select(IssueTypeText));
+        var summary = AttendanceResultEmail.DescribeChange(
+            workDate, statusBefore, currentLateMinutes, currentMissingMinutes,
+            finalStatus, finalLateMinutes, finalMissingMinutes);
+        if (pendingLabels.Count > 0)
+            summary += $"\nยังรอตรวจสอบ {string.Join(" และ ", pendingLabels)}";
+        await workflowNotificationService.SendReviewResultSafely(
+            actor.Value.EmployeeId, submittedBy,
+            decision == "APPROVE" ? "อนุมัติข้อโต้แย้งการมาทำงานแล้ว" : "ไม่อนุมัติข้อโต้แย้งการมาทำงาน",
+            $"หัวข้อที่ตรวจ {reviewedIssues}\n{summary}",
+            $"/open/attendance/{dailyId}", request.ReviewNote);
         return NoContent();
     }
 
@@ -896,7 +1018,8 @@ public sealed partial class AttendanceController(
         return employeeId is null ? NotFound() : await ValidateOwnEmployee(employeeId, cancellationToken);
     }
 
-    private async Task<string?> GetResponseBlockReason(long id, CancellationToken cancellationToken, bool blockPresent = true)
+    private static async Task<string?> GetResponseBlockReason(
+        long id, NpgsqlTransaction transaction, CancellationToken cancellationToken, bool blockPresent = true)
     {
         const string sql = """
             SELECT daily.final_status,
@@ -908,7 +1031,7 @@ public sealed partial class AttendanceController(
             CROSS JOIN LATERAL public.get_employee_work_schedule(daily.employee_id, daily.work_date) schedule
             WHERE daily.id = @id
             """;
-        await using var command = dataSource.CreateCommand(sql);
+        await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
         command.Parameters.AddWithValue("id", id);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken)) return null;
@@ -969,13 +1092,14 @@ public sealed partial class AttendanceController(
             : null;
     }
 
-    private async Task<List<string>> GetAvailableIssueTypes(long attendanceDailyId, CancellationToken cancellationToken)
+    private static async Task<List<string>> GetAvailableIssueTypes(
+        long attendanceDailyId, NpgsqlTransaction transaction, CancellationToken cancellationToken)
     {
         const string sql = """
             SELECT late_minutes, missing_minutes, final_status
             FROM public.attendance_daily_records WHERE id=@id
             """;
-        await using var command = dataSource.CreateCommand(sql);
+        await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
         command.Parameters.AddWithValue("id", attendanceDailyId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken)) return [];
@@ -1050,8 +1174,30 @@ public sealed partial class AttendanceController(
         _ => issueType
     };
 
+    private static async Task InsertResponseAttachments(long responseId,
+        IReadOnlyList<AttendanceAttachmentUploadDto> attachments, NpgsqlTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        const string sql = """
+            INSERT INTO public.attendance_response_attachments
+                (attendance_response_id, original_file_name, content_type, file_size_bytes, file_content)
+            VALUES (@response_id, @file_name, @content_type, @file_size, @file_content)
+            """;
+        foreach (var attachment in attachments)
+        {
+            await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
+            command.Parameters.AddWithValue("response_id", responseId);
+            command.Parameters.AddWithValue("file_name", Path.GetFileName(attachment.FileName));
+            command.Parameters.AddWithValue("content_type", string.IsNullOrWhiteSpace(attachment.ContentType)
+                ? "application/octet-stream" : attachment.ContentType);
+            command.Parameters.AddWithValue("file_size", attachment.Content.LongLength);
+            command.Parameters.AddWithValue("file_content", NpgsqlDbType.Bytea, attachment.Content);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
     private async Task<IReadOnlyList<AttendanceResponseAttachmentDto>> LoadResponseAttachments(
-        long responseId, CancellationToken cancellationToken)
+        long responseId, CancellationToken cancellationToken, NpgsqlTransaction? transaction = null)
     {
         const string sql = """
             SELECT id, original_file_name, content_type, file_size_bytes, uploaded_at
@@ -1060,7 +1206,9 @@ public sealed partial class AttendanceController(
             ORDER BY uploaded_at, id
             """;
         var result = new List<AttendanceResponseAttachmentDto>();
-        await using var command = dataSource.CreateCommand(sql);
+        await using var command = transaction is null
+            ? dataSource.CreateCommand(sql)
+            : new NpgsqlCommand(sql, transaction.Connection, transaction);
         command.Parameters.AddWithValue("response_id", responseId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
@@ -1131,12 +1279,12 @@ public sealed partial class AttendanceController(
         const long maxFileSize = 10 * 1024 * 1024;
         foreach (var attachment in attachments)
         {
-            var fileName = Path.GetFileName(attachment.FileName);
-            var extension = Path.GetExtension(fileName).ToLowerInvariant();
+            var fileName = Path.GetFileName(attachment?.FileName);
+            var extension = Path.GetExtension(fileName)?.ToLowerInvariant();
             if (string.IsNullOrWhiteSpace(fileName) || fileName.Length > 255 ||
                 extension is not (".pdf" or ".jpg" or ".jpeg" or ".png"))
                 return "รองรับไฟล์แนบเฉพาะ PDF, JPG และ PNG";
-            if (attachment.Content is null || attachment.Content.Length == 0 ||
+            if (attachment?.Content is null || attachment.Content.Length == 0 ||
                 attachment.Content.LongLength > maxFileSize)
                 return $"ไฟล์ {fileName} ต้องมีขนาดมากกว่า 0 และไม่เกิน 10 MB";
             if (attachment.ContentType?.Length > 150)

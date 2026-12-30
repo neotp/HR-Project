@@ -1,4 +1,6 @@
+using System.IO.Compression;
 using System.Security.Claims;
+using System.Text.Json;
 using HrProject.Shared.Models;
 using HrProject.Api.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -11,41 +13,73 @@ namespace HrProject.Api.Controllers;
 [ApiController]
 [Route("api/leave-quota-requests")]
 [Authorize(Policy = "HrApiScope")]
-public sealed class LeaveQuotaRequestsController(
+public sealed partial class LeaveQuotaRequestsController(
     NpgsqlDataSource dataSource,
     PageAccessService pageAccessService,
     PageActionPermissionService actionPermissionService,
     WorkflowEmailNotificationService workflowNotificationService,
     ILogger<LeaveQuotaRequestsController> logger) : ControllerBase
 {
+    private const string AttachmentListSql = """
+        (SELECT jsonb_agg(jsonb_build_object('Id', attachment.id, 'FileName', attachment.original_file_name)
+                          ORDER BY attachment.id)
+         FROM public.leave_quota_request_attachments attachment
+         WHERE attachment.leave_quota_request_id = r.id)
+        """;
+
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<LeaveQuotaRequestDto>>> GetAll(
         [FromQuery] string? employeeId,
         [FromQuery] string? status,
         CancellationToken cancellationToken)
     {
-        const string sql = """
+        var actorEmployeeId = await GetActorEmployeeId(cancellationToken);
+        if (string.IsNullOrWhiteSpace(actorEmployeeId) ||
+            !await pageAccessService.HasAccess(actorEmployeeId, "LEAVE_REQUEST_QUOTA", cancellationToken))
+            return Forbid();
+
+        var canViewOtherAttachments = await CanViewOtherAttachments(actorEmployeeId, cancellationToken);
+        const string sql = $"""
             SELECT r.id, r.request_no, r.employee_id, r.leave_type_id,
                    t.name_th, r.quota_year, r.requested_hours,
                    r.approved_hours, r.request_reason, r.status, r.requested_by_name,
                    r.requested_at, r.requested_by,
                    (SELECT COUNT(*)::int FROM public.leave_quota_request_comments comment
-                    WHERE comment.leave_quota_request_id=r.id AND comment.is_active=TRUE)
+                    WHERE comment.leave_quota_request_id=r.id AND comment.is_active=TRUE),
+                   COALESCE(r.document_id, r.id),
+                   CASE WHEN r.document_id IS NULL AND
+                        (@can_view_others OR UPPER(r.requested_by) = UPPER(@actor))
+                        THEN {AttachmentListSql} END,
+                   CASE WHEN review.action = 'CHECK' THEN review.action_by_name END,
+                   CASE WHEN review.action = 'CHECK' THEN review.action_at END
             FROM public.leave_quota_requests r
             JOIN public.leave_types t ON t.id = r.leave_type_id
-            WHERE (@employee_id IS NULL OR r.employee_id = @employee_id)
+            LEFT JOIN LATERAL (
+                SELECT action, action_by_name, action_at
+                FROM public.leave_quota_request_history
+                WHERE leave_quota_request_id = r.id AND action IN ('CHECK', 'UNCHECK')
+                ORDER BY id DESC
+                LIMIT 1
+            ) review ON r.document_id IS NULL
+            WHERE (@employee_id IS NULL OR EXISTS (
+                       SELECT FROM public.leave_quota_requests item
+                       WHERE item.employee_id = @employee_id
+                         AND COALESCE(item.document_id, item.id) = COALESCE(r.document_id, r.id)
+                   ))
               AND (@status IS NULL OR r.status = @status)
-            ORDER BY r.requested_at DESC
+            ORDER BY r.requested_at DESC, COALESCE(r.document_id, r.id) DESC, r.id
             """;
 
-        var result = new List<LeaveQuotaRequestDto>();
+        var result = new List<(long DocumentId, LeaveQuotaRequestDto Request)>();
         await using var command = dataSource.CreateCommand(sql);
         command.Parameters.Add(new NpgsqlParameter<string?>("employee_id", employeeId));
         command.Parameters.Add(new NpgsqlParameter<string?>("status", status));
+        command.Parameters.AddWithValue("actor", actorEmployeeId);
+        command.Parameters.AddWithValue("can_view_others", canViewOtherAttachments);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            result.Add(new LeaveQuotaRequestDto(
+            var request = new LeaveQuotaRequestDto(
                 reader.GetInt64(0),
                 reader.GetString(1),
                 reader.GetString(2),
@@ -58,10 +92,65 @@ public sealed class LeaveQuotaRequestsController(
                 reader.GetString(9),
                 reader.GetString(10),
                 reader.GetFieldValue<DateTimeOffset>(11))
-                { RequestedBy = reader.GetString(12), CommentCount = reader.GetInt32(13) });
+                {
+                    RequestedBy = reader.GetString(12),
+                    CommentCount = reader.GetInt32(13),
+                    Attachments = ReadAttachments(reader, 15),
+                    Check = reader.IsDBNull(17) ? null :
+                        new LeaveQuotaCheckDto(reader.GetString(16), reader.GetFieldValue<DateTimeOffset>(17))
+                };
+            result.Add((reader.GetInt64(14), request));
         }
 
-        return Ok(result);
+        return Ok(result.GroupBy(row => row.DocumentId)
+            .Select(group => BuildDocument(group.Select(row => row.Request).OrderBy(row => row.Id).ToList()))
+            .ToList());
+    }
+
+    private static LeaveQuotaRequestDto BuildDocument(IReadOnlyList<LeaveQuotaRequestDto> rows) =>
+        rows.Count == 1 ? rows[0] : rows[0] with
+        {
+            Items = rows.Select(row => row with { RequestNo = rows[0].RequestNo, Attachments = [], Check = null }).ToList(),
+            RequestedHours = rows.Sum(row => row.RequestedHours),
+            ApprovedHours = rows.Any(row => row.ApprovedHours.HasValue) ? rows.Sum(row => row.ApprovedHours ?? 0) : null
+        };
+
+    [HttpGet("{id:long}/attachment")]
+    [HttpGet("{id:long}/attachments/{attachmentId:long}")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> DownloadAttachment(long id, [FromRoute] long? attachmentId, CancellationToken cancellationToken)
+    {
+        var actorEmployeeId = await GetActorEmployeeId(cancellationToken);
+        if (string.IsNullOrWhiteSpace(actorEmployeeId) ||
+            !await pageAccessService.HasAccess(actorEmployeeId, "LEAVE_REQUEST_QUOTA", cancellationToken))
+            return Forbid();
+
+        await using var command = dataSource.CreateCommand("""
+            SELECT attachment.original_file_name, attachment.content_type, attachment.file_content
+            FROM public.leave_quota_request_attachments attachment
+            JOIN public.leave_quota_requests request ON request.id = attachment.leave_quota_request_id
+            WHERE request.id = @id AND request.document_id IS NULL
+              AND (@can_view_others OR UPPER(request.requested_by) = UPPER(@actor))
+              AND (@attachment_id IS NULL OR attachment.id = @attachment_id)
+            ORDER BY attachment.id
+            LIMIT 1
+            """);
+        command.Parameters.AddWithValue("id", id);
+        command.Parameters.Add(new NpgsqlParameter<long?>("attachment_id", NpgsqlDbType.Bigint) { TypedValue = attachmentId });
+        command.Parameters.AddWithValue("actor", actorEmployeeId);
+        command.Parameters.AddWithValue("can_view_others", await CanViewOtherAttachments(actorEmployeeId, cancellationToken));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+            return NotFound();
+
+        return File(reader.GetFieldValue<byte[]>(2), reader.GetString(1), reader.GetString(0));
+    }
+
+    private async Task<bool> CanViewOtherAttachments(string employeeId, CancellationToken cancellationToken)
+    {
+        var actions = await actionPermissionService.GetAllowedActions(employeeId, "LEAVE_REQUEST_QUOTA", cancellationToken);
+        return actions.Contains("VIEW_ALL") || actions.Contains("APPROVE") ||
+            actions.Contains("REJECT") || actions.Contains("CHECK");
     }
 
     [HttpGet("{id:long}/comments")]
@@ -176,21 +265,25 @@ public sealed class LeaveQuotaRequestsController(
             request.LeaveTypeId <= 0 ||
             request.QuotaYear is < 2000 or > 2200 ||
             request.RequestedHours <= 0 ||
-            string.IsNullOrWhiteSpace(request.RequestReason) ||
-            string.IsNullOrWhiteSpace(request.RequestedBy) ||
-            string.IsNullOrWhiteSpace(request.RequestedByName))
+            string.IsNullOrWhiteSpace(request.RequestedBy))
         {
             return BadRequest("กรุณากรอกข้อมูลคำขอเพิ่มโควต้าให้ครบถ้วน");
         }
 
         var actorEmployeeId = await GetActorEmployeeId(cancellationToken);
-        if (string.IsNullOrWhiteSpace(actorEmployeeId))
+        if (string.IsNullOrWhiteSpace(actorEmployeeId) ||
+            !await pageAccessService.HasAccess(actorEmployeeId, "LEAVE_REQUEST_QUOTA", cancellationToken))
             return Forbid();
         if (!string.Equals(actorEmployeeId, request.RequestedBy, StringComparison.OrdinalIgnoreCase))
             return Forbid();
         if (!await AreDirectReports(actorEmployeeId, [request.EmployeeId.Trim()], cancellationToken))
             return BadRequest("เลือกขอวันลาเพิ่มได้เฉพาะพนักงานที่มี Boss หรือ Reporting To (Leave Approve) เป็นคุณ");
 
+        var attachmentError = ValidateAttachments(request.Attachment, request.Attachments, out var attachments);
+        if (attachmentError is not null) return BadRequest(attachmentError);
+
+        var actorName = await GetEmployeeName(actorEmployeeId, cancellationToken);
+        var reason = request.RequestReason?.Trim() ?? string.Empty;
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         const string insertSql = """
@@ -214,9 +307,9 @@ public sealed class LeaveQuotaRequestsController(
             command.Parameters.AddWithValue("leave_type_id", request.LeaveTypeId);
             command.Parameters.AddWithValue("quota_year", request.QuotaYear);
             command.Parameters.AddWithValue("requested_hours", request.RequestedHours);
-            command.Parameters.AddWithValue("reason", request.RequestReason.Trim());
-            command.Parameters.AddWithValue("requested_by", request.RequestedBy);
-            command.Parameters.AddWithValue("requested_by_name", request.RequestedByName);
+            command.Parameters.AddWithValue("reason", reason);
+            command.Parameters.AddWithValue("requested_by", actorEmployeeId);
+            command.Parameters.AddWithValue("requested_by_name", actorName);
             id = (long)(await command.ExecuteScalarAsync(cancellationToken))!;
         }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
@@ -248,17 +341,20 @@ public sealed class LeaveQuotaRequestsController(
             command.Parameters.AddWithValue("request_id", id);
             command.Parameters.AddWithValue(
                 "details",
-                $"ขอเพิ่มโควต้า {request.RequestedHours:0.##} ชั่วโมง ({request.RequestedHours / 8:0.##} วัน); เหตุผล: {request.RequestReason.Trim()}");
-            command.Parameters.AddWithValue("action_by", request.RequestedBy);
-            command.Parameters.AddWithValue("action_by_name", request.RequestedByName);
+                BuildCreationDetails(request.RequestedHours, reason));
+            command.Parameters.AddWithValue("action_by", actorEmployeeId);
+            command.Parameters.AddWithValue("action_by_name", actorName);
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        foreach (var attachment in attachments)
+            await SaveAttachment(id, attachment, connection, transaction, cancellationToken);
+
         await transaction.CommitAsync(cancellationToken);
-        await SendNotificationSafely(
-            request.RequestedBy,
-            "มีคำขอเพิ่มโควต้าวันลารอตรวจสอบ",
-            $"เลขที่คำขอ {requestNo}\nผู้ขอ: {request.RequestedByName}\nจำนวน: {request.RequestedHours:0.##} ชั่วโมง\nเหตุผล: {request.RequestReason.Trim()}");
+        var notification = $"เลขที่คำขอ {requestNo}\nผู้ขอ: {actorName}\nจำนวน: {request.RequestedHours:0.##} ชั่วโมง";
+        if (reason.Length > 0)
+            notification += $"\nเหตุผล: {reason}";
+        await SendNotificationSafely(actorEmployeeId, "มีคำขอเพิ่มโควต้าวันลารอตรวจสอบ", notification);
         var created = await FindById(id, cancellationToken);
         return CreatedAtAction(nameof(GetAll), created);
     }
@@ -281,19 +377,16 @@ public sealed class LeaveQuotaRequestsController(
 
         if (employeeRequests.Count == 0 ||
             employeeRequests.Count > 200 ||
-            employeeRequests.Any(item =>
-                item.LeaveTypeId <= 0 ||
-                item.RequestedHours <= 0 ||
-                string.IsNullOrWhiteSpace(item.RequestReason)) ||
+            employeeRequests.Any(item => item.LeaveTypeId <= 0 || item.RequestedHours <= 0) ||
             request.QuotaYear is < 2000 or > 2200 ||
-            string.IsNullOrWhiteSpace(request.RequestedBy) ||
-            string.IsNullOrWhiteSpace(request.RequestedByName))
+            string.IsNullOrWhiteSpace(request.RequestedBy))
         {
             return BadRequest("กรุณาเลือกพนักงานและกรอกข้อมูลคำขอให้ครบถ้วน");
         }
 
         var actorEmployeeId = await GetActorEmployeeId(cancellationToken);
-        if (string.IsNullOrWhiteSpace(actorEmployeeId))
+        if (string.IsNullOrWhiteSpace(actorEmployeeId) ||
+            !await pageAccessService.HasAccess(actorEmployeeId, "LEAVE_REQUEST_QUOTA", cancellationToken))
             return Forbid();
         if (!string.Equals(actorEmployeeId, request.RequestedBy, StringComparison.OrdinalIgnoreCase))
             return Forbid();
@@ -305,9 +398,14 @@ public sealed class LeaveQuotaRequestsController(
             return BadRequest("เลือกขอวันลาเพิ่มได้เฉพาะพนักงานที่มี Boss หรือ Reporting To (Leave Approve) เป็นคุณ");
         }
 
+        var attachmentError = ValidateAttachments(request.Attachment, request.Attachments, out var attachments);
+        if (attachmentError is not null) return BadRequest(attachmentError);
+
+        var actorName = await GetEmployeeName(actorEmployeeId, cancellationToken);
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         var createdIds = new List<long>(employeeRequests.Count);
+        string? documentNo = null;
 
         const string insertSql = """
             INSERT INTO public.leave_quota_requests
@@ -331,8 +429,9 @@ public sealed class LeaveQuotaRequestsController(
 
         try
         {
-            foreach (var employeeRequest in employeeRequests)
+            foreach (var employeeRequest in employeeRequests.OrderBy(item => item.EmployeeId, StringComparer.Ordinal))
             {
+                var reason = employeeRequest.RequestReason ?? string.Empty;
                 long id;
                 await using (var command = new NpgsqlCommand(insertSql, connection, transaction))
                 {
@@ -341,31 +440,34 @@ public sealed class LeaveQuotaRequestsController(
                     command.Parameters.AddWithValue("leave_type_id", employeeRequest.LeaveTypeId);
                     command.Parameters.AddWithValue("quota_year", request.QuotaYear);
                     command.Parameters.AddWithValue("requested_hours", employeeRequest.RequestedHours);
-                    command.Parameters.AddWithValue("reason", employeeRequest.RequestReason);
-                    command.Parameters.AddWithValue("requested_by", request.RequestedBy);
-                    command.Parameters.AddWithValue("requested_by_name", request.RequestedByName);
+                    command.Parameters.AddWithValue("reason", reason);
+                    command.Parameters.AddWithValue("requested_by", actorEmployeeId);
+                    command.Parameters.AddWithValue("requested_by_name", actorName);
                     id = (long)(await command.ExecuteScalarAsync(cancellationToken))!;
                 }
 
-                var requestNo = $"LQR-{request.QuotaYear}-{id:000000}";
+                // Each quota row retains its own storage key for history and excess-quota accounting.
+                var requestNo = documentNo is null ? $"LQR-{request.QuotaYear}-{id:000000}" : $"{documentNo}-{createdIds.Count:000}";
                 await using (var command = new NpgsqlCommand(
-                    "UPDATE public.leave_quota_requests SET request_no = @request_no WHERE id = @id",
+                    "UPDATE public.leave_quota_requests SET request_no = @request_no, document_id = @document_id WHERE id = @id",
                     connection,
                     transaction))
                 {
                     command.Parameters.AddWithValue("request_no", requestNo);
+                    command.Parameters.Add(new NpgsqlParameter<long?>("document_id", createdIds.Count == 0 ? null : createdIds[0]));
                     command.Parameters.AddWithValue("id", id);
                     await command.ExecuteNonQueryAsync(cancellationToken);
                 }
+                documentNo ??= requestNo;
 
                 await using (var command = new NpgsqlCommand(historySql, connection, transaction))
                 {
                     command.Parameters.AddWithValue("request_id", id);
                     command.Parameters.AddWithValue(
                         "details",
-                        $"ขอเพิ่มโควต้า {employeeRequest.RequestedHours:0.##} ชั่วโมง ({employeeRequest.RequestedHours / 8:0.##} วัน); เหตุผล: {employeeRequest.RequestReason}");
-                    command.Parameters.AddWithValue("action_by", request.RequestedBy);
-                    command.Parameters.AddWithValue("action_by_name", request.RequestedByName);
+                        BuildCreationDetails(employeeRequest.RequestedHours, reason));
+                    command.Parameters.AddWithValue("action_by", actorEmployeeId);
+                    command.Parameters.AddWithValue("action_by_name", actorName);
                     await command.ExecuteNonQueryAsync(cancellationToken);
                 }
                 createdIds.Add(id);
@@ -378,11 +480,14 @@ public sealed class LeaveQuotaRequestsController(
                 "จึงยังไม่สร้างคำขอทั้งชุด");
         }
 
+        foreach (var attachment in attachments)
+            await SaveAttachment(createdIds[0], attachment, connection, transaction, cancellationToken);
+
         await transaction.CommitAsync(cancellationToken);
         await SendNotificationSafely(
-            request.RequestedBy,
+            actorEmployeeId,
             "มีคำขอเพิ่มโควต้าวันลาแบบหลายรายการรอตรวจสอบ",
-            $"ผู้ขอ: {request.RequestedByName}\nปีโควต้า: {request.QuotaYear}\nจำนวนรายการ: {createdIds.Count}");
+            $"เลขที่คำขอ {documentNo}\nผู้ขอ: {actorName}\nปีโควต้า: {request.QuotaYear}\nจำนวนพนักงาน: {createdIds.Count}");
         var created = new List<LeaveQuotaRequestDto>(createdIds.Count);
         foreach (var id in createdIds)
         {
@@ -391,8 +496,101 @@ public sealed class LeaveQuotaRequestsController(
                 created.Add(item);
         }
 
-        return StatusCode(StatusCodes.Status201Created, created);
+        return StatusCode(StatusCodes.Status201Created, new[] { BuildDocument(created) });
     }
+
+    private static string? ValidateAttachments(
+        LeaveQuotaRequestAttachment? legacyAttachment, IReadOnlyList<LeaveQuotaRequestAttachment>? files,
+        out List<StoredAttachment> attachments)
+    {
+        attachments = [];
+        if ((files?.Count ?? 0) + (legacyAttachment is null ? 0 : 1) > LeaveQuotaRequestAttachment.MaxCount)
+            return LeaveQuotaRequestAttachment.LimitsMessage;
+
+        var uploads = files ?? [];
+        if (legacyAttachment is not null)
+            uploads = [legacyAttachment, .. uploads];
+        if (uploads.Sum(file => (long)(file?.Content?.Length ?? 0)) > LeaveQuotaRequestAttachment.MaxTotalBytes)
+            return LeaveQuotaRequestAttachment.LimitsMessage;
+
+        foreach (var file in uploads)
+        {
+            var attachment = ValidateAttachment(file);
+            if (attachment is null)
+                return LeaveQuotaRequestAttachment.ValidationMessage;
+            attachments.Add(attachment);
+        }
+        return null;
+    }
+
+    private static IReadOnlyList<LeaveQuotaAttachmentDto> ReadAttachments(NpgsqlDataReader reader, int index) =>
+        reader.IsDBNull(index) ? [] : JsonSerializer.Deserialize<LeaveQuotaAttachmentDto[]>(reader.GetString(index)) ?? [];
+
+    private static StoredAttachment? ValidateAttachment(LeaveQuotaRequestAttachment? attachment)
+    {
+        if (attachment?.Content is not { Length: > 0 and <= LeaveQuotaRequestAttachment.MaxBytes } content ||
+            string.IsNullOrWhiteSpace(attachment.FileName))
+            return null;
+
+        var fileName = Path.GetFileName(attachment.FileName.Trim().Replace('\\', '/'));
+        if (fileName.Length > 255 || fileName.Any(char.IsControl))
+            return null;
+
+        var contentType = LeaveQuotaRequestAttachment.GetContentType(fileName);
+        if (contentType is null)
+            return null;
+
+        var bytes = content.AsSpan();
+        var valid = Path.GetExtension(fileName).ToLowerInvariant() switch
+        {
+            ".xls" or ".doc" or ".ppt" => bytes.StartsWith(new byte[] { 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1 }),
+            ".xlsx" => IsZipAttachment(content, "xl/workbook.xml"),
+            ".docx" => IsZipAttachment(content, "word/document.xml"),
+            ".pptx" => IsZipAttachment(content, "ppt/presentation.xml"),
+            ".zip" => IsZipAttachment(content),
+            ".pdf" => bytes.StartsWith("%PDF-"u8),
+            ".jpg" or ".jpeg" => bytes.StartsWith(new byte[] { 0xFF, 0xD8, 0xFF }),
+            ".png" => bytes.StartsWith(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }),
+            ".gif" => bytes.StartsWith("GIF87a"u8) || bytes.StartsWith("GIF89a"u8),
+            ".webp" => bytes.Length >= 12 && bytes.StartsWith("RIFF"u8) && bytes[8..].StartsWith("WEBP"u8),
+            ".csv" or ".txt" => true,
+            _ => false
+        };
+
+        return valid ? new StoredAttachment(fileName, contentType, content) : null;
+    }
+
+    private static bool IsZipAttachment(byte[] content, string? officeEntry = null)
+    {
+        try
+        {
+            using var stream = new MemoryStream(content, writable: false);
+            using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+            return officeEntry is null ? archive.Entries.Count > 0 :
+                archive.GetEntry("[Content_Types].xml") is not null && archive.GetEntry(officeEntry) is not null;
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+    }
+
+    private static async Task SaveAttachment(long documentId, StoredAttachment attachment, NpgsqlConnection connection,
+        NpgsqlTransaction transaction, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("""
+            INSERT INTO public.leave_quota_request_attachments
+                (leave_quota_request_id, original_file_name, content_type, file_content)
+            VALUES (@document_id, @name, @type, @content)
+            """, connection, transaction);
+        command.Parameters.AddWithValue("document_id", documentId);
+        command.Parameters.AddWithValue("name", attachment.FileName);
+        command.Parameters.AddWithValue("type", attachment.ContentType);
+        command.Parameters.Add("content", NpgsqlDbType.Bytea).Value = attachment.Content;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private sealed record StoredAttachment(string FileName, string ContentType, byte[] Content);
 
     private async Task SendNotificationSafely(string senderEmployeeId, string title, string details)
     {
@@ -436,73 +634,119 @@ public sealed class LeaveQuotaRequestsController(
         var actorEmployeeId = await GetActorEmployeeId(cancellationToken);
         if (string.IsNullOrWhiteSpace(actorEmployeeId))
             return Unauthorized();
+        if (!await pageAccessService.HasAccess(actorEmployeeId, "LEAVE_REQUEST_QUOTA", cancellationToken))
+            return Forbid();
         if (!string.Equals(actorEmployeeId, request.ReviewedBy.Trim(), StringComparison.OrdinalIgnoreCase))
             return StatusCode(StatusCodes.Status403Forbidden, "บัญชีผู้ใช้งานไม่ตรงกับผู้ดำเนินการ");
-        var actorName = await GetEmployeeName(actorEmployeeId, cancellationToken);
-
         var actionKey = approve ? "APPROVE" : "REJECT";
-        var hasPermission = await actionPermissionService.HasPermission(
-            actorEmployeeId, "LEAVE_REQUEST_QUOTA", actionKey, cancellationToken);
-        if (!hasPermission)
-        {
-            // VIEW_ALL was the original administrator permission for this page.
-            // Keep it as a compatibility fallback for users configured before
-            // APPROVE and REJECT were introduced as separate actions.
-            hasPermission = await actionPermissionService.HasPermission(
-                actorEmployeeId, "LEAVE_REQUEST_QUOTA", "VIEW_ALL", cancellationToken);
-        }
-        if (!hasPermission)
+        if (!await actionPermissionService.HasPermission(
+                actorEmployeeId, "LEAVE_REQUEST_QUOTA", actionKey, cancellationToken))
             return StatusCode(StatusCodes.Status403Forbidden, "ไม่มีสิทธิ์ดำเนินการคำขอเพิ่มโควต้า");
 
+        var actorName = await GetEmployeeName(actorEmployeeId, cancellationToken);
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
         const string selectSql = """
-            SELECT request.employee_id, request.leave_type_id, request.quota_year,
+            SELECT request.id, request.employee_id, request.leave_type_id, request.quota_year,
                    request.requested_hours, request.status, leave_type.default_hours,
-                   request.requested_by, leave_type.code
+                   request.requested_by, leave_type.code, request.request_no, leave_type.name_th
             FROM public.leave_quota_requests request
             JOIN public.leave_types leave_type ON leave_type.id = request.leave_type_id
-            WHERE request.id = @id
-            FOR UPDATE
+            WHERE (request.id = @id AND request.document_id IS NULL) OR request.document_id = @id
+            ORDER BY request.id
+            FOR UPDATE OF request
             """;
-        string employeeId;
-        long leaveTypeId;
-        short quotaYear;
-        decimal requestedHours;
-        decimal defaultHours;
-        string status;
-        string requestedBy;
-        string leaveTypeCode;
+        var items = new List<QuotaReviewItem>();
         await using (var command = new NpgsqlCommand(selectSql, connection, transaction))
         {
             command.Parameters.AddWithValue("id", id);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            if (!await reader.ReadAsync(cancellationToken))
-                return NotFound("ไม่พบคำขอเพิ่มโควต้า");
-            employeeId = reader.GetString(0);
-            leaveTypeId = reader.GetInt64(1);
-            quotaYear = reader.GetInt16(2);
-            requestedHours = reader.GetDecimal(3);
-            status = reader.GetString(4);
-            defaultHours = reader.GetDecimal(5);
-            requestedBy = reader.GetString(6);
-            leaveTypeCode = reader.GetString(7);
+            while (await reader.ReadAsync(cancellationToken))
+                items.Add(new QuotaReviewItem(reader.GetInt64(0), reader.GetString(1), reader.GetInt64(2),
+                    reader.GetInt16(3), reader.GetDecimal(4), reader.GetString(5), reader.GetDecimal(6),
+                    reader.GetString(7), reader.GetString(8), reader.GetString(9), reader.GetString(10)));
         }
 
-        if (string.Equals(actorEmployeeId, requestedBy, StringComparison.OrdinalIgnoreCase))
+        if (items.Count == 0)
+            return NotFound("ไม่พบคำขอเพิ่มโควต้า");
+        var document = items[0];
+        if (items.Any(item => string.Equals(actorEmployeeId, item.RequestedBy, StringComparison.OrdinalIgnoreCase)))
             return StatusCode(
                 StatusCodes.Status403Forbidden,
                 "ไม่สามารถอนุมัติหรือไม่อนุมัติคำขอเพิ่มวันลาที่ตนเองเป็นผู้ยื่นได้");
 
-        if (status != "PENDING")
+        if (items.Any(item => item.Status != "PENDING"))
             return Conflict("ดำเนินการได้เฉพาะคำขอที่อยู่ในสถานะรออนุมัติ");
 
-        var approvedHours = approve ? request.ApprovedHours : null;
-        if (approve && (!approvedHours.HasValue || approvedHours <= 0 || approvedHours > requestedHours))
-            return BadRequest($"จำนวนที่อนุมัติต้องมากกว่า 0 และไม่เกิน {requestedHours:0.##} ชั่วโมง");
         if (!approve && string.IsNullOrWhiteSpace(request.Remark))
             return BadRequest("กรุณาระบุเหตุผลที่ไม่อนุมัติ");
+
+        var approvalHours = new Dictionary<long, decimal>();
+        if (approve)
+        {
+            if (request.Items is { } approvals)
+            {
+                foreach (var approval in approvals)
+                    if (!approvalHours.TryAdd(approval.RequestId, approval.ApprovedHours))
+                        return BadRequest("รายการอนุมัติของพนักงานซ้ำกัน");
+            }
+            else if (items.Count == 1 && request.ApprovedHours is decimal hours)
+            {
+                approvalHours.Add(document.Id, hours);
+            }
+
+            if (approvalHours.Count != items.Count ||
+                items.Any(item => !approvalHours.TryGetValue(item.Id, out var hours) || hours <= 0))
+                return BadRequest("กรุณาระบุจำนวนที่อนุมัติของพนักงานทุกคนให้มากกว่า 0");
+        }
+
+        var approvalYear = (short)GetBangkokToday().Year;
+        if (approve && items.Any(item => item.QuotaYear != approvalYear || item.IsVacation))
+        {
+            await using var command = new NpgsqlCommand(
+                "SELECT pg_advisory_xact_lock(hashtextextended(@lock_key, 0))", connection, transaction);
+            command.Parameters.AddWithValue("lock_key", $"LEAVE_QUOTA_ANNUAL:{approvalYear}");
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        foreach (var item in items.OrderBy(item => item.EmployeeId, StringComparer.Ordinal).ThenBy(item => item.LeaveTypeId))
+        {
+            decimal? approvedHours = approve ? approvalHours[item.Id] : null;
+            if (!await ApplyReviewItem(connection, transaction, item, approvedHours, approvalYear,
+                    actorEmployeeId, actorName, request.Remark, cancellationToken))
+                return Conflict("คำขอนี้ถูกดำเนินการไปแล้ว");
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        var emailDetails = items.Count == 1
+            ? $"เลขที่คำขอ {document.RequestNo}\nประเภทการลา {document.LeaveTypeName}\nจำนวนที่ขอ {document.RequestedHours:0.##} ชั่วโมง"
+            : $"เลขที่คำขอ {document.RequestNo}\nจำนวนพนักงาน {items.Count} คน\nจำนวนที่ขอรวม {items.Sum(item => item.RequestedHours):0.##} ชั่วโมง";
+        if (approve)
+            emailDetails += $"\nจำนวนที่อนุมัติ {approvalHours.Values.Sum():0.##} ชั่วโมง";
+        await workflowNotificationService.SendReviewResultSafely(
+            actorEmployeeId, document.RequestedBy,
+            approve ? "อนุมัติคำขอเพิ่มวันลาแล้ว" : "ไม่อนุมัติคำขอเพิ่มวันลา",
+            emailDetails, "/leave/request-quota", request.Remark);
+        return NoContent();
+    }
+
+    private sealed record QuotaReviewItem(long Id, string EmployeeId, long LeaveTypeId, short QuotaYear,
+        decimal RequestedHours, string Status, decimal DefaultHours, string RequestedBy, string LeaveTypeCode,
+        string RequestNo, string LeaveTypeName)
+    {
+        public bool IsVacation => string.Equals(LeaveTypeCode, "VACATION", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static async Task<bool> ApplyReviewItem(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        QuotaReviewItem item, decimal? approvedHours, short approvalYear, string actorEmployeeId,
+        string actorName, string? remark, CancellationToken cancellationToken)
+    {
+        var id = item.Id;
+        var employeeId = item.EmployeeId;
+        var leaveTypeId = item.LeaveTypeId;
+        var quotaYear = item.QuotaYear;
+        var approve = approvedHours.HasValue;
 
         const string updateRequestSql = """
             UPDATE public.leave_quota_requests
@@ -520,31 +764,27 @@ public sealed class LeaveQuotaRequestsController(
             command.Parameters.Add(new NpgsqlParameter<decimal?>("approved_hours", approvedHours));
             command.Parameters.AddWithValue("reviewed_by", actorEmployeeId);
             command.Parameters.AddWithValue("reviewed_by_name", actorName);
-            command.Parameters.Add(new NpgsqlParameter<string?>("remark", request.Remark?.Trim()));
+            command.Parameters.Add(new NpgsqlParameter<string?>("remark", remark?.Trim()));
             command.Parameters.AddWithValue("id", id);
             if (await command.ExecuteNonQueryAsync(cancellationToken) == 0)
-                return Conflict("คำขอนี้ถูกดำเนินการไปแล้ว");
+                return false;
         }
 
-        if (approve)
+        if (approvedHours is decimal hours)
         {
-            var approvalYear = (short)GetBangkokToday().Year;
             var isCrossYearApproval = quotaYear != approvalYear;
             var targetQuotaYear = isCrossYearApproval ? approvalYear : quotaYear;
-            var creditedHours = approvedHours!.Value;
+            var creditedHours = hours;
             var excessHours = 0m;
 
-            var isVacation = string.Equals(leaveTypeCode, "VACATION", StringComparison.OrdinalIgnoreCase);
+            var isVacation = item.IsVacation;
             if (isCrossYearApproval || isVacation)
             {
                 const string quotaLockSql = "SELECT pg_advisory_xact_lock(hashtextextended(@lock_key, 0))";
                 await using (var quotaLockCommand = new NpgsqlCommand(quotaLockSql, connection, transaction))
                 {
                     quotaLockCommand.Parameters.AddWithValue(
-                        "lock_key", $"LEAVE_QUOTA_ANNUAL:{targetQuotaYear}");
-                    await quotaLockCommand.ExecuteNonQueryAsync(cancellationToken);
-                    quotaLockCommand.Parameters["lock_key"].Value =
-                        $"LEAVE_QUOTA:{employeeId}:{leaveTypeId}:{targetQuotaYear}";
+                        "lock_key", $"LEAVE_QUOTA:{employeeId}:{leaveTypeId}:{targetQuotaYear}");
                     await quotaLockCommand.ExecuteNonQueryAsync(cancellationToken);
                 }
             }
@@ -565,8 +805,8 @@ public sealed class LeaveQuotaRequestsController(
                 currentQuotaCommand.Parameters.AddWithValue("quota_year", targetQuotaYear);
                 var currentQuotaValue = await currentQuotaCommand.ExecuteScalarAsync(cancellationToken);
                 var currentQuotaHours = currentQuotaValue is null or DBNull ? 0m : Convert.ToDecimal(currentQuotaValue);
-                creditedHours = Math.Min(approvedHours.Value, Math.Max(defaultHours - currentQuotaHours, 0m));
-                excessHours = approvedHours.Value - creditedHours;
+                creditedHours = Math.Min(hours, Math.Max(item.DefaultHours - currentQuotaHours, 0m));
+                excessHours = hours - creditedHours;
             }
 
             const string upsertQuotaSql = """
@@ -616,7 +856,7 @@ public sealed class LeaveQuotaRequestsController(
                 historyCommand.Parameters.AddWithValue("quota_id", quotaId.Value);
                 historyCommand.Parameters.AddWithValue(
                     "details",
-                    $"อนุมัติคำขอเพิ่มโควต้า {approvedHours.Value:0.##} ชั่วโมง; " +
+                    $"อนุมัติคำขอเพิ่มโควต้า {hours:0.##} ชั่วโมง; " +
                     $"เพิ่มเข้าโควต้าปี {targetQuotaYear} จำนวน {creditedHours:0.##} ชั่วโมง; " +
                     $"โควต้ารวม {totalQuotaHours:0.##} ชั่วโมง" +
                     (excessHours > 0 ? $"; ส่วนเกิน {excessHours:0.##} ชั่วโมง" : string.Empty));
@@ -647,7 +887,7 @@ public sealed class LeaveQuotaRequestsController(
                 excessCommand.Parameters.AddWithValue("quota_year", targetQuotaYear);
                 excessCommand.Parameters.AddWithValue("source_id", id);
                 excessCommand.Parameters.AddWithValue("source_year", quotaYear);
-                excessCommand.Parameters.AddWithValue("requested_hours", approvedHours.Value);
+                excessCommand.Parameters.AddWithValue("requested_hours", hours);
                 excessCommand.Parameters.AddWithValue("credited_hours", creditedHours);
                 excessCommand.Parameters.AddWithValue("excess_hours", excessHours);
                 excessCommand.Parameters.AddWithValue(
@@ -670,15 +910,14 @@ public sealed class LeaveQuotaRequestsController(
                 "details",
                 approve
                     ? $"อนุมัติเพิ่มโควต้า {approvedHours!.Value:0.##} ชั่วโมง" +
-                      (string.IsNullOrWhiteSpace(request.Remark) ? string.Empty : $"; หมายเหตุ: {request.Remark.Trim()}")
-                    : $"ไม่อนุมัติคำขอ; เหตุผล: {request.Remark!.Trim()}");
+                      (string.IsNullOrWhiteSpace(remark) ? string.Empty : $"; หมายเหตุ: {remark.Trim()}")
+                    : $"ไม่อนุมัติคำขอ; เหตุผล: {remark!.Trim()}");
             command.Parameters.AddWithValue("action_by", actorEmployeeId);
             command.Parameters.AddWithValue("action_by_name", actorName);
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        await transaction.CommitAsync(cancellationToken);
-        return NoContent();
+        return true;
     }
 
     private async Task<string?> GetActorEmployeeId(CancellationToken cancellationToken)
@@ -723,9 +962,11 @@ public sealed class LeaveQuotaRequestsController(
         long requestId, CancellationToken cancellationToken)
     {
         var actorEmployeeId = await GetActorEmployeeId(cancellationToken);
-        if (string.IsNullOrWhiteSpace(actorEmployeeId)) return Forbid();
+        if (string.IsNullOrWhiteSpace(actorEmployeeId) ||
+            !await pageAccessService.HasAccess(actorEmployeeId, "LEAVE_REQUEST_QUOTA", cancellationToken))
+            return Forbid();
 
-        const string sql = "SELECT requested_by FROM public.leave_quota_requests WHERE id = @id";
+        const string sql = "SELECT requested_by FROM public.leave_quota_requests WHERE id = @id AND document_id IS NULL";
         await using var command = dataSource.CreateCommand(sql);
         command.Parameters.AddWithValue("id", requestId);
         var requestedBy = (string?)await command.ExecuteScalarAsync(cancellationToken);
@@ -734,7 +975,7 @@ public sealed class LeaveQuotaRequestsController(
         if (string.Equals(actorEmployeeId, requestedBy, StringComparison.OrdinalIgnoreCase))
             return null;
 
-        foreach (var action in new[] { "APPROVE", "REJECT" })
+        foreach (var action in new[] { "APPROVE", "REJECT", "CHECK" })
             if (await actionPermissionService.HasPermission(
                     actorEmployeeId, "LEAVE_REQUEST_QUOTA", action, cancellationToken))
                 return null;
@@ -747,19 +988,26 @@ public sealed class LeaveQuotaRequestsController(
         long requestId, CancellationToken cancellationToken)
     {
         await using var command = dataSource.CreateCommand(
-            "SELECT EXISTS(SELECT 1 FROM public.leave_quota_requests WHERE id = @id)");
+            "SELECT EXISTS(SELECT 1 FROM public.leave_quota_requests WHERE id = @id AND document_id IS NULL)");
         command.Parameters.AddWithValue("id", requestId);
         return await command.ExecuteScalarAsync(cancellationToken) is true;
+    }
+
+    private static string BuildCreationDetails(decimal hours, string reason)
+    {
+        var details = $"ขอเพิ่มโควต้า {hours:0.##} ชั่วโมง ({hours / 8:0.##} วัน)";
+        return reason.Length == 0 ? details : $"{details}; เหตุผล: {reason}";
     }
 
     private async Task<string> GetEmployeeName(
         string employeeId, CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT COALESCE(NULLIF(b.full_name_th, ''), NULLIF(b.full_name_en, ''), e.employee_code)
+            SELECT COALESCE(NULLIF(BTRIM(b.full_name_th), ''), NULLIF(BTRIM(b.full_name_en), ''), e.employee_code)
             FROM public.employees e
             LEFT JOIN public.employee_basic_info b ON b.employee_id = e.id
             WHERE UPPER(BTRIM(e.employee_code)) = UPPER(BTRIM(@employee_id))
+            ORDER BY e.is_active DESC NULLS LAST, e.id
             LIMIT 1
             """;
         await using var command = dataSource.CreateCommand(sql);
@@ -829,13 +1077,14 @@ public sealed class LeaveQuotaRequestsController(
 
     private async Task<LeaveQuotaRequestDto?> FindById(long id, CancellationToken cancellationToken)
     {
-        const string sql = """
+        const string sql = $"""
             SELECT r.id, r.request_no, r.employee_id, r.leave_type_id,
                    t.name_th, r.quota_year, r.requested_hours,
                    r.approved_hours, r.request_reason, r.status, r.requested_by_name,
                    r.requested_at, r.requested_by,
                    (SELECT COUNT(*)::int FROM public.leave_quota_request_comments comment
-                    WHERE comment.leave_quota_request_id=r.id AND comment.is_active=TRUE)
+                    WHERE comment.leave_quota_request_id=r.id AND comment.is_active=TRUE),
+                   {AttachmentListSql}
             FROM public.leave_quota_requests r
             JOIN public.leave_types t ON t.id = r.leave_type_id
             WHERE r.id = @id
@@ -851,7 +1100,11 @@ public sealed class LeaveQuotaRequestsController(
             reader.GetDecimal(6), reader.IsDBNull(7) ? null : reader.GetDecimal(7),
             reader.GetString(8), reader.GetString(9),
             reader.GetString(10), reader.GetFieldValue<DateTimeOffset>(11))
-            { RequestedBy = reader.GetString(12), CommentCount = reader.GetInt32(13) };
+            {
+                RequestedBy = reader.GetString(12),
+                CommentCount = reader.GetInt32(13),
+                Attachments = ReadAttachments(reader, 14)
+            };
     }
 
     private async Task<IReadOnlyList<LeaveCommentAttachmentDto>> LoadCommentAttachments(long commentId,CancellationToken cancellationToken)

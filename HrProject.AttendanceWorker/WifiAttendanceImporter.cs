@@ -15,6 +15,7 @@ public sealed class WifiAttendanceImporter(
     private readonly TimeZoneInfo attendanceZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Bangkok");
     private const string SourceSystem = "WIFI";
     private bool warnedMissingConnection;
+    private long retryHistoricalWifiAfterUtcTicks;
 
     public async Task<HashSet<AttendanceKey>> ImportAsync(CancellationToken token)
     {
@@ -87,19 +88,32 @@ public sealed class WifiAttendanceImporter(
 
     internal async Task<DateTime?> ReadEmployeeFirstConnectionAsync(AttendanceKey key, CancellationToken token)
     {
-        if (!settings.Enabled) return null;
+        if (!settings.Enabled || DateTime.UtcNow.Ticks < Volatile.Read(ref retryHistoricalWifiAfterUtcTicks))
+            return null;
+
         var employeesByMac = await LoadEmployeesByMac(token, key.EmployeeId);
         var macs = employeesByMac.Keys.ToArray();
         if (macs.Length == 0) return null;
         ValidateHistoricalSettings();
 
-        await using var source = new NpgsqlConnection(configuration.GetConnectionString("WifiAttendanceDatabase"));
-        await source.OpenAsync(token);
-        var table = await ResolveSourceTable(source, token);
-        var start = TimeZoneInfo.ConvertTimeToUtc(key.WorkDate.ToDateTime(TimeOnly.MinValue), attendanceZone);
-        var end = TimeZoneInfo.ConvertTimeToUtc(key.WorkDate.AddDays(1).ToDateTime(TimeOnly.MinValue), attendanceZone);
-        var matches = await ReadBatch(source, table, macs, start, end, 1, 0, token);
-        return matches.Count == 0 ? null : TimeZoneInfo.ConvertTimeFromUtc(matches[0].StartAt, attendanceZone);
+        try
+        {
+            await using var source = new NpgsqlConnection(configuration.GetConnectionString("WifiAttendanceDatabase"));
+            await source.OpenAsync(token);
+            var table = await ResolveSourceTable(source, token);
+            var start = TimeZoneInfo.ConvertTimeToUtc(key.WorkDate.ToDateTime(TimeOnly.MinValue), attendanceZone);
+            var end = TimeZoneInfo.ConvertTimeToUtc(key.WorkDate.AddDays(1).ToDateTime(TimeOnly.MinValue), attendanceZone);
+            var matches = await ReadBatch(source, table, macs, start, end, 1, 0, token);
+            return matches.Count == 0 ? null : TimeZoneInfo.ConvertTimeFromUtc(matches[0].StartAt, attendanceZone);
+        }
+        catch (NpgsqlException exception) when (!token.IsCancellationRequested &&
+            (exception.IsTransient || exception.SqlState?.StartsWith("08", StringComparison.Ordinal) == true))
+        {
+            Volatile.Write(ref retryHistoricalWifiAfterUtcTicks, DateTime.UtcNow.AddMinutes(1).Ticks);
+            logger.LogWarning(exception,
+                "Historical Wi-Fi attendance source is unavailable; using camera and leave data and retrying Wi-Fi after one minute");
+            return null;
+        }
     }
 
     private async Task<Dictionary<string, string>> LoadEmployeesByMac(
@@ -113,6 +127,10 @@ public sealed class WifiAttendanceImporter(
             JOIN public.employee_company_info company ON company.employee_id = employee.id
             WHERE employee.is_active = TRUE
               AND COALESCE(company.exclude_attendance_calculation, FALSE) = FALSE
+              AND NOT EXISTS (
+                  SELECT 1 FROM public.local_pgs_sales_promoter_employees excluded
+                  WHERE excluded.employee_id = employee.employee_code
+              )
               AND NULLIF(btrim(company.mac_address), '') IS NOT NULL
             GROUP BY regexp_replace(lower(company.mac_address), '[^0-9a-f]', '', 'g')
             HAVING @employee_id IS NULL OR BOOL_OR(employee.employee_code = @employee_id)

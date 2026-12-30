@@ -1,0 +1,227 @@
+@page "/attendance/payroll-deduction-summary"
+@using System.Globalization
+@inject HttpClient Http
+@inject IJSRuntime JS
+
+<PageTitle>สรุป ลากิจ/ขาด หักเงินเดือน | HR Management</PageTitle>
+
+<section class="manage-page">
+    <header class="page-header-card">
+        <div class="page-header-content">
+            <div class="page-header-text">
+                <h1>สรุป ลากิจ/ขาด หักเงินเดือน</h1>
+                <p>สรุปเวลาขาดงานและลากิจไม่รับเงินเดือนที่อนุมัติแล้ว</p>
+            </div>
+            <button type="button" class="report-export-button"
+                    disabled="@(isLoading || isExporting || error is not null || filteredRows.Count == 0)"
+                    @onclick="Export">@(isExporting ? "กำลังเตรียมไฟล์…" : "Export ข้อมูล")</button>
+        </div>
+    </header>
+
+    <section class="content-card search-filter-card">
+        <div class="content-card-body">
+            <SearchFilterBar HasActiveFilters="@(year != CurrentYear || startDate.HasValue || endDate.HasValue)">
+                <Primary>
+                    <input type="search" class="filter-keyword" placeholder="รหัส ชื่อพนักงาน หรือแผนก"
+                           aria-label="ค้นหาพนักงาน" @bind="searchText" @bind:event="oninput" @bind:after="FilterRows" />
+                </Primary>
+                <Filters>
+                    <div class="period-filters">
+                        <label>ปี
+                            <input type="number" min="2020" max="2100" @bind="year" @bind:after="Load" />
+                        </label>
+                        <label>ตั้งแต่วันที่
+                            <DateOnlyPicker @bind-Value="startDate" @bind-Value:after="Load" AriaLabel="ตั้งแต่วันที่" />
+                        </label>
+                        <label>ถึงวันที่
+                            <DateOnlyPicker @bind-Value="endDate" @bind-Value:after="Load" AriaLabel="ถึงวันที่" />
+                        </label>
+                        <button type="button" class="btn btn-reset" @onclick="Reset">ล้างข้อมูล</button>
+                    </div>
+                </Filters>
+            </SearchFilterBar>
+        </div>
+    </section>
+
+    @if (exportError is not null)
+    {
+        <p class="text-danger" role="alert">@exportError</p>
+    }
+
+    @if (!isLoading && error is null)
+    {
+        <div class="deduction-totals" aria-label="ยอดสรุปตามตัวกรอง">
+            <section class="content-card content-card-body">
+                <span>พนักงานที่พบ</span>
+                <strong>@filteredRows.Count.ToString("N0") คน</strong>
+            </section>
+            <section class="content-card content-card-body">
+                <span>พนักงานที่ขาดงาน</span>
+                <strong>@filteredRows.Count(row => row.AbsentMinutes > 0).ToString("N0") คน</strong>
+                <small>รวม @filteredRows.Sum(row => row.AbsentMinutes).ToString("N0") นาที</small>
+            </section>
+            <section class="content-card content-card-body">
+                <span>พนักงานที่ลากิจไม่รับเงินเดือน</span>
+                <strong>@filteredRows.Count(row => row.UnpaidLeaveHours > 0).ToString("N0") คน</strong>
+                <small>รวม @filteredRows.Sum(row => row.UnpaidLeaveHours).ToString("#,0.##") ชั่วโมง</small>
+            </section>
+        </div>
+    }
+
+    <section class="content-card">
+        <div class="content-card-header">สรุปรายพนักงาน</div>
+        <div class="content-card-body" aria-busy="@(isLoading ? "true" : "false")">
+            @if (isLoading)
+            {
+                <p class="mb-0" role="status">กำลังโหลดข้อมูล…</p>
+            }
+            else if (error is not null)
+            {
+                <p class="mb-0 text-danger" role="alert">@error</p>
+            }
+            else if (filteredRows.Count == 0)
+            {
+                <p class="mb-0">ไม่พบรายการตามเงื่อนไขที่เลือก</p>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table employee-table deduction-results">
+                        <thead>
+                            <tr>
+                                <th scope="col">รหัสพนักงาน</th>
+                                <th scope="col">ชื่อพนักงาน</th>
+                                <th scope="col">แผนก</th>
+                                <th scope="col">ขาดงาน (นาที)</th>
+                                <th scope="col">ลากิจไม่รับเงินเดือน (ชั่วโมง)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var row in PagedRows)
+                            {
+                                <tr @key="row.EmployeeId">
+                                    <td>@row.EmployeeId</td>
+                                    <td>@row.EmployeeName</td>
+                                    <td>@row.Department</td>
+                                    <td>@row.AbsentMinutes.ToString("N0")</td>
+                                    <td>@row.UnpaidLeaveHours.ToString("#,0.##")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <Pagination TotalItems="@filteredRows.Count" @bind-CurrentPage="currentPage" @bind-PageSize="pageSize" />
+            }
+        </div>
+    </section>
+</section>
+
+@code {
+    private static int CurrentYear => DateTime.UtcNow.AddHours(7).Year;
+    private int year = CurrentYear;
+    private DateOnly? startDate;
+    private DateOnly? endDate;
+    private int currentPage = 1;
+    private int pageSize = 10;
+    private int loadVersion;
+    private bool isLoading;
+    private bool isExporting;
+    private string? error;
+    private string? exportError;
+    private string searchText = string.Empty;
+    private List<PayrollDeductionSummaryRow> rows = [];
+    private List<PayrollDeductionSummaryRow> filteredRows = [];
+    private IEnumerable<PayrollDeductionSummaryRow> PagedRows => filteredRows.Skip((currentPage - 1) * pageSize).Take(pageSize);
+
+    protected override Task OnInitializedAsync() => Load();
+
+    private async Task Load()
+    {
+        var version = ++loadVersion;
+        error = null;
+        if (year is < 2020 or > 2100 || startDate > endDate)
+        {
+            isLoading = false;
+            error = "กรุณาระบุปีและช่วงวันที่ให้ถูกต้อง";
+            return;
+        }
+
+        isLoading = true;
+        var url = $"api/q-bonus/payroll-deduction-summary?year={year}";
+        if (startDate.HasValue) url += $"&startDate={startDate.Value:O}";
+        if (endDate.HasValue) url += $"&endDate={endDate.Value:O}";
+        try
+        {
+            using var response = await Http.GetAsync(url);
+            if (version != loadVersion) return;
+            if (response.StatusCode == System.Net.HttpStatusCode.Forbidden)
+            {
+                error = "คุณไม่มีสิทธิ์ดูสรุปการขาดงานและลากิจไม่รับเงินเดือน";
+                return;
+            }
+            response.EnsureSuccessStatusCode();
+            var result = await response.Content.ReadFromJsonAsync<List<PayrollDeductionSummaryRow>>();
+            if (version != loadVersion) return;
+            rows = result ?? [];
+            FilterRows();
+        }
+        catch (HttpRequestException)
+        {
+            if (version == loadVersion) error = "โหลดข้อมูลสรุปไม่สำเร็จ กรุณาลองอีกครั้ง";
+        }
+        finally
+        {
+            if (version == loadVersion) isLoading = false;
+        }
+    }
+
+    private void FilterRows()
+    {
+        var term = searchText.Trim();
+        filteredRows = term.Length == 0 ? rows : rows.Where(row =>
+            row.EmployeeId.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+            row.EmployeeName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+            row.EnglishName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+            row.Department.Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
+        currentPage = 1;
+    }
+
+    private Task Reset()
+    {
+        year = CurrentYear;
+        startDate = endDate = null;
+        searchText = string.Empty;
+        return Load();
+    }
+
+    private async Task Export()
+    {
+        if (isLoading || isExporting || error is not null || filteredRows.Count == 0) return;
+
+        isExporting = true;
+        exportError = null;
+        try
+        {
+            string[] headers = [
+                "รหัสพนักงาน", "ชื่อพนักงาน (อังกฤษ)", "ชื่อหัวหน้า (อังกฤษ)", "แผนก",
+                "ขาดงาน (นาที)", "ลากิจไม่รับเงินเดือน (ชั่วโมง)"
+            ];
+            var culture = CultureInfo.InvariantCulture;
+            var values = filteredRows.Select(row => new[] {
+                row.EmployeeId, row.EnglishName, row.SupervisorEnglishName ?? string.Empty, row.Department,
+                row.AbsentMinutes.ToString(culture), row.UnpaidLeaveHours.ToString(culture)
+            }).ToArray();
+            var workbook = EmployeeExportWorkbook.Write(headers, values, "สรุปลากิจและขาดงาน", numericColumns: [4, 5]);
+            await JS.InvokeVoidAsync("hrDownload.downloadBytes", $"payroll-deduction-summary-{year}.xlsx",
+                EmployeeExportWorkbook.ContentType, workbook);
+        }
+        catch (JSException)
+        {
+            exportError = "ดาวน์โหลดไฟล์ Excel ไม่สำเร็จ กรุณาลองอีกครั้ง";
+        }
+        finally
+        {
+            isExporting = false;
+        }
+    }
+}

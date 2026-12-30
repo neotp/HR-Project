@@ -2,7 +2,7 @@
 @inject LocalAuthSession LocalSession
 @inject NavigationManager Navigation
 
-<PageTitle>ความปลอดภัยของบัญชี | HR Project</PageTitle>
+<PageTitle>ความปลอดภัยของบัญชี | HR Management</PageTitle>
 
 <section class="manage-page account-security-page">
     <header class="page-header-card">
@@ -20,19 +20,20 @@
             <div><span>ชื่อผู้ใช้</span><strong>@(LocalSession.Username ?? "-")</strong></div>
             <div><span>พนักงาน</span><strong>@(LocalSession.CurrentUser?.EmployeeName ?? "-")</strong></div>
         </div>
-        <EditForm Model="form" OnValidSubmit="Save" class="security-form">
+        <form class="security-form" @onsubmit="Save" @onsubmit:preventDefault>
             <div class="security-field">
                 <label for="current-password"><span class="field-label">รหัสผ่านปัจจุบัน <span class="required">*</span></span></label>
-                <InputText id="current-password" type="password" @bind-Value="form.CurrentPassword" autocomplete="current-password" />
+                <input id="current-password" type="password" @bind="form.CurrentPassword" @bind:event="oninput" autocomplete="current-password" />
             </div>
             <div class="security-field">
                 <label for="new-password"><span class="field-label">รหัสผ่านใหม่ <span class="required">*</span></span></label>
-                <InputText id="new-password" type="password" @bind-Value="form.NewPassword" autocomplete="new-password" />
-                <small>อย่างน้อย 8 ตัวอักษร และต้องไม่ใช่รหัสผ่านเริ่มต้น</small>
+                <input id="new-password" type="password" @bind="form.NewPassword" @bind:event="oninput" autocomplete="new-password"
+                       aria-describedby="new-password-hint" />
+                <small id="new-password-hint">อย่างน้อย 8 ตัวอักษร และต้องไม่ใช่รหัสผ่านเริ่มต้น</small>
             </div>
             <div class="security-field">
                 <label for="confirm-password"><span class="field-label">ยืนยันรหัสผ่านใหม่ <span class="required">*</span></span></label>
-                <InputText id="confirm-password" type="password" @bind-Value="form.ConfirmPassword" autocomplete="new-password" />
+                <input id="confirm-password" type="password" @bind="form.ConfirmPassword" @bind:event="oninput" autocomplete="new-password" />
             </div>
             @if (!string.IsNullOrWhiteSpace(message))
             {
@@ -44,7 +45,7 @@
                     <span>@(isSaving ? "กำลังเปลี่ยนรหัสผ่าน..." : "เปลี่ยนรหัสผ่าน")</span>
                 </button>
             </div>
-        </EditForm>
+        </form>
     </section>
 </section>
 
@@ -59,6 +60,7 @@
 
     private async Task Save()
     {
+        if (!CanSave) return;
         isSaving = true; success = false; message = null;
         try
         {

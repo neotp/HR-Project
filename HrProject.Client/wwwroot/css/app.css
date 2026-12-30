@@ -29,6 +29,34 @@ a, .btn-link {
     padding-top: 1.1rem;
 }
 
+.detail-field {
+    display: grid;
+    align-content: center;
+    gap: .35rem;
+    min-height: 4.5rem;
+    min-width: 0;
+    padding: .8rem 1rem;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: .55rem;
+}
+
+.detail-field > span {
+    color: #64748b;
+    font-size: .78rem;
+    font-weight: 600;
+}
+
+.detail-field > strong {
+    color: #1e293b;
+    font-size: .95rem;
+    overflow-wrap: anywhere;
+}
+
+.detail-field-content {
+    min-width: 0;
+}
+
 .valid.modified:not([type=checkbox]) {
     outline: 1px solid #26b050;
 }
@@ -386,6 +414,39 @@ article.employee-document-card {
     .local-auth-page { padding: .8rem; }
     .local-auth-card { padding: 2rem 1.3rem 1.8rem; }
 }
+
+.comment-toggle-button {
+    width: 2rem;
+    height: 2rem;
+    display: inline-grid;
+    place-items: center;
+    margin-right: .35rem;
+    padding: 0;
+    color: #475569;
+    background: #f8fafc;
+    border: 1px solid #dbe3ee;
+    border-radius: .4rem;
+    cursor: pointer;
+    vertical-align: middle;
+    transition: color .15s ease, background .15s ease, border-color .15s ease;
+}
+
+.comment-toggle-button:hover {
+    color: #f06432;
+    background: #fff7ed;
+    border-color: #fdba74;
+}
+
+.comment-toggle-button span {
+    display: inline-block;
+    font-size: 1.35rem;
+    line-height: 1;
+    transition: transform .16s ease;
+}
+
+.comment-toggle-button.has-comments[aria-expanded="true"] span { transform: rotate(90deg); }
+.comment-toggle-button.empty span { color: #2563eb; font-weight: 700; transform: none; }
+.comment-toggle-button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 
 /* A leave-comment dialog is rendered from an expanded table row. Lift its
    containing card above filter cards so the fixed dialog is never covered by

@@ -45,10 +45,22 @@ public sealed partial class LeaveDocumentsController(
         [FromQuery] bool viewAll,
         [FromQuery] DateOnly? startDate,
         [FromQuery] DateOnly? endDate,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [FromQuery] bool teamView = false)
     {
         var restrictPendingToApprover = false;
-        if (viewAll)
+        var includePendingApprover = false;
+        if (teamView)
+        {
+            var actor = await ResolveAuthenticatedEmployeeId(cancellationToken);
+            creatorEmployeeId = creatorEmployeeId?.Trim();
+            if (actor is null || string.IsNullOrEmpty(creatorEmployeeId) ||
+                !await LeaveTeamHierarchy.CanRead(dataSource, pageAccessService, actor, creatorEmployeeId, null, cancellationToken))
+                return Forbid();
+            viewAll = false;
+            status = approverEmployeeId = actingEmployeeId = null;
+        }
+        else if (viewAll)
         {
             var authenticatedEmployeeId = await ResolveAuthenticatedEmployeeId(cancellationToken);
             if (string.IsNullOrWhiteSpace(authenticatedEmployeeId) ||
@@ -89,13 +101,9 @@ public sealed partial class LeaveDocumentsController(
                     actingEmployeeId, "LEAVE_PENDING", cancellationToken))
                 return StatusCode(StatusCodes.Status403Forbidden,
                     "ไม่มีสิทธิ์เข้าถึงหน้าเอกสารรออนุมัติ");
-            var canViewAll = await actionPermissionService.HasPermission(
-                    actingEmployeeId, "LEAVE_PENDING", "VIEW_ALL", cancellationToken) ||
-                await actionPermissionService.HasPermission(
-                    actingEmployeeId, "LEAVE_PENDING", "APPROVE", cancellationToken) ||
-                await actionPermissionService.HasPermission(
-                    actingEmployeeId, "LEAVE_PENDING", "REJECT", cancellationToken);
+            var canViewAll = await HasPendingViewAllPermission(actingEmployeeId, cancellationToken);
             restrictPendingToApprover = !canViewAll;
+            includePendingApprover = canViewAll;
         }
         else if (string.Equals(status, "EDIT_REQUESTED", StringComparison.OrdinalIgnoreCase))
         {
@@ -110,7 +118,8 @@ public sealed partial class LeaveDocumentsController(
             restrictPendingToApprover = !canViewAll;
         }
 
-        const string sql = """
+        const string sql = $"""
+            WITH {PendingLeaveApproverSql.Directory}
             SELECT d.id, d.document_no, d.creator_employee_id, d.creator_name,
                    d.creator_department,
                    COALESCE(reporting_approver.employee_code, d.approver_employee_id),
@@ -121,14 +130,22 @@ public sealed partial class LeaveDocumentsController(
                    COALESCE(@acting_employee_id IN
                        (d.approver_employee_id, reporting_approver.employee_code, upper_reporting_approver.employee_code), FALSE),
                    (SELECT COUNT(*)::INT FROM public.leave_document_comments comment
-                    WHERE comment.leave_document_id = d.id)
+                    WHERE comment.leave_document_id = d.id),
+                   REGEXP_REPLACE(COALESCE(NULLIF(BTRIM(creator_basic.full_name_en), ''),
+                       CONCAT_WS(' ', NULLIF(BTRIM(creator_basic.first_name_en), ''),
+                           NULLIF(BTRIM(creator_basic.last_name_en), ''))), '[[:space:]]+', ' ', 'g'),
+                   {PendingLeaveApproverSql.EmployeeCode} AS pending_approver_employee_id,
+                   {PendingLeaveApproverSql.Name} AS pending_approver_name
             FROM public.leave_documents d
             JOIN public.leave_types t ON t.id = d.leave_type_id
             LEFT JOIN public.employees creator_employee
                    ON creator_employee.employee_code = d.creator_employee_id
-                  AND creator_employee.is_active = TRUE
             LEFT JOIN public.employee_company_info creator_company
                    ON creator_company.employee_id = creator_employee.id
+                  AND creator_employee.is_active = TRUE
+            {PendingLeaveApproverSql.Joins}
+            LEFT JOIN public.employee_basic_info creator_basic
+                   ON creator_basic.employee_id = creator_employee.id
             LEFT JOIN LATERAL
             (
                 SELECT approver_employee.id AS employee_row_id,
@@ -190,12 +207,17 @@ public sealed partial class LeaveDocumentsController(
             command.Parameters.Add(new NpgsqlParameter<DateOnly?>("start_date", startDate));
             command.Parameters.Add(new NpgsqlParameter<DateOnly?>("end_date", endDate));
             command.Parameters.AddWithValue("restrict_pending", restrictPendingToApprover);
+            command.Parameters.AddWithValue("view_all", viewAll);
+            command.Parameters.AddWithValue("include_pending_approver", includePendingApprover);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
                 result.Add(ReadDocument(reader) with
                 {
                     CanCurrentUserReview = reader.GetBoolean(18),
-                    CommentCount = reader.GetInt32(19)
+                    CommentCount = reader.GetInt32(19),
+                    CreatorEnglishName = reader.GetString(20),
+                    PendingApproverEmployeeId = reader.IsDBNull(21) ? null : reader.GetString(21),
+                    PendingApproverName = reader.IsDBNull(22) ? null : reader.GetString(22)
                 });
         }
 
@@ -213,12 +235,17 @@ public sealed partial class LeaveDocumentsController(
     public async Task<ActionResult<IReadOnlyList<LeaveDocumentAttachmentDto>>> GetAttachments(
         long id,
         CancellationToken cancellationToken,
-        [FromQuery] bool forVerification = false)
+        [FromQuery] bool forVerification = false,
+        [FromQuery] bool teamView = false)
     {
-        if (!(forVerification
+        if (!(teamView ? await CanReadTeamDocument(id, cancellationToken) : forVerification
             ? await CanAccessVerificationAttachments(id, cancellationToken)
             : await CanAccessAttachments(id, cancellationToken)))
+        {
+            if (!teamView && !forVerification && await CanViewEmptyPendingAttachmentList(id, cancellationToken))
+                return Ok(Array.Empty<LeaveDocumentAttachmentDto>());
             return StatusCode(StatusCodes.Status403Forbidden, "ไม่มีสิทธิ์ดูไฟล์แนบของเอกสารนี้");
+        }
 
         const string sql = """
             SELECT id, original_file_name,
@@ -370,9 +397,10 @@ public sealed partial class LeaveDocumentsController(
         long id,
         long attachmentId,
         CancellationToken cancellationToken,
-        [FromQuery] bool forVerification = false)
+        [FromQuery] bool forVerification = false,
+        [FromQuery] bool teamView = false)
     {
-        if (!(forVerification
+        if (!(teamView ? await CanReadTeamDocument(id, cancellationToken) : forVerification
             ? await CanAccessVerificationAttachments(id, cancellationToken)
             : await CanAccessAttachments(id, cancellationToken)))
             return StatusCode(StatusCodes.Status403Forbidden, "ไม่มีสิทธิ์ดูไฟล์แนบของเอกสารนี้");
@@ -383,12 +411,12 @@ public sealed partial class LeaveDocumentsController(
                    file_content, storage_path
             FROM public.leave_document_attachments
             WHERE id = @attachment_id AND leave_document_id = @document_id
-              AND (NOT @for_verification OR leave_edit_request_id IS NULL)
+              AND (NOT @only_original OR leave_edit_request_id IS NULL)
             """;
         await using var command = dataSource.CreateCommand(sql);
         command.Parameters.AddWithValue("attachment_id", attachmentId);
         command.Parameters.AddWithValue("document_id", id);
-        command.Parameters.AddWithValue("for_verification", forVerification);
+        command.Parameters.AddWithValue("only_original", forVerification || teamView);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
             return NotFound("ไม่พบไฟล์แนบ");
@@ -451,9 +479,48 @@ public sealed partial class LeaveDocumentsController(
         return Ok(result);
     }
 
-    [HttpGet("{id:long}")]
-    public async Task<ActionResult<LeaveDocumentDto>> GetById(long id, CancellationToken cancellationToken)
+    [HttpGet("{id:long}/link-destination")]
+    public async Task<ActionResult<LeaveDocumentLinkDestinationDto>> GetLinkDestination(
+        long id, CancellationToken cancellationToken)
     {
+        var employeeId = await ResolveAuthenticatedEmployeeId(cancellationToken);
+        if (string.IsNullOrWhiteSpace(employeeId)) return Unauthorized();
+
+        string ownerId;
+        string status;
+        await using (var command = dataSource.CreateCommand(
+            "SELECT creator_employee_id, status FROM public.leave_documents WHERE id = @id"))
+        {
+            command.Parameters.AddWithValue("id", id);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken)) return NotFound();
+            ownerId = reader.GetString(0);
+            status = reader.GetString(1);
+        }
+
+        if (string.Equals(employeeId, ownerId, StringComparison.OrdinalIgnoreCase) &&
+            await pageAccessService.HasAccess(employeeId, "LEAVE_DOCUMENTS", cancellationToken))
+            return Ok(new LeaveDocumentLinkDestinationDto("leave/documents"));
+
+        var isPending = status == "PENDING_APPROVAL";
+        var canOpenPending = await pageAccessService.HasAccess(employeeId, "LEAVE_PENDING", cancellationToken);
+        if (canOpenPending && isPending && await HasPendingViewAllPermission(employeeId, cancellationToken))
+            return Ok(new LeaveDocumentLinkDestinationDto("leave/pending"));
+
+        if (canOpenPending && await ValidateReviewer(id, employeeId, "APPROVE", cancellationToken) is null)
+            return Ok(new LeaveDocumentLinkDestinationDto("leave/pending"));
+
+        if (await pageAccessService.HasAccess(employeeId, "LEAVE_ALL_DOCUMENTS", cancellationToken))
+            return Ok(new LeaveDocumentLinkDestinationDto("leave/all-documents"));
+
+        return NotFound();
+    }
+
+    [HttpGet("{id:long}")]
+    public async Task<ActionResult<LeaveDocumentDto>> GetById(
+        long id, CancellationToken cancellationToken, [FromQuery] bool teamView = false)
+    {
+        if (teamView && !await CanReadTeamDocument(id, cancellationToken)) return Forbid();
         var document = await FindDocument(id, cancellationToken);
         if (document is null)
             return NotFound();
@@ -468,8 +535,10 @@ public sealed partial class LeaveDocumentsController(
     }
 
     [HttpGet("{id:long}/history")]
-    public async Task<ActionResult<IReadOnlyList<LeaveDocumentHistoryDto>>> GetHistory(long id, CancellationToken cancellationToken)
+    public async Task<ActionResult<IReadOnlyList<LeaveDocumentHistoryDto>>> GetHistory(
+        long id, CancellationToken cancellationToken, [FromQuery] bool teamView = false)
     {
+        if (teamView && !await CanReadTeamDocument(id, cancellationToken)) return Forbid();
         const string sql = """
             SELECT id, action, details_text, action_by, action_by_name, action_at
             FROM public.leave_document_history
@@ -478,15 +547,21 @@ public sealed partial class LeaveDocumentsController(
             """;
 
         var result = new List<LeaveDocumentHistoryDto>();
+        const string legacyVerifyEditPrefix = "แก้ไขจากหน้า Verify: ";
         await using var command = dataSource.CreateCommand(sql);
         command.Parameters.AddWithValue("document_id", id);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
+            var action = reader.GetString(1);
+            var details = reader.IsDBNull(2) ? null : reader.GetString(2);
+            if (action == "EDIT" && details?.StartsWith(legacyVerifyEditPrefix, StringComparison.Ordinal) == true)
+                details = "แก้ไข: " + details[legacyVerifyEditPrefix.Length..];
+
             result.Add(new LeaveDocumentHistoryDto(
                 reader.GetInt64(0),
-                reader.GetString(1),
-                reader.IsDBNull(2) ? null : reader.GetString(2),
+                action,
+                details,
                 reader.GetString(3),
                 reader.GetString(4),
                 reader.GetFieldValue<DateTimeOffset>(5)));
@@ -516,7 +591,7 @@ public sealed partial class LeaveDocumentsController(
         var leaveType = await FindLeaveType(connection, request.LeaveTypeId, cancellationToken);
         if (leaveType is null)
             return BadRequest("ไม่พบประเภทการลา");
-        var maternityError = await ValidateMaternityRequest(
+        var maternityError = await ValidateLeaveTypeEligibility(
             connection, request.CreatorEmployeeId, leaveType.Code,
             [(request.LeaveDate, request.LeaveHours)], cancellationToken);
         if (maternityError is not null)
@@ -652,7 +727,7 @@ public sealed partial class LeaveDocumentsController(
             return BadRequest("ไม่พบประเภทการลา");
         if (request.Items.Count > 99 && leaveType.Code != MaternityLeavePolicy.FemaleTypeCode)
             return BadRequest("จำนวนรายการวันที่ลาต้องไม่เกิน 99 รายการต่อเอกสารหนึ่งชุด");
-        var maternityError = await ValidateMaternityRequest(
+        var maternityError = await ValidateLeaveTypeEligibility(
             connection, request.CreatorEmployeeId, leaveType.Code,
             request.Items.Select(item => (item.LeaveDate, item.LeaveHours)).ToList(),
             cancellationToken);
@@ -844,7 +919,7 @@ public sealed partial class LeaveDocumentsController(
         var requestedType = await FindLeaveType(connection, request.LeaveTypeId, cancellationToken);
         if (requestedType is null)
             return BadRequest("ไม่พบประเภทการลา");
-        var maternityError = await ValidateMaternityRequest(
+        var maternityError = await ValidateLeaveTypeEligibility(
             connection, creatorEmployeeId, requestedType.Code,
             [(request.LeaveDate, request.LeaveHours)], cancellationToken, transaction);
         if (maternityError is not null)
@@ -1139,6 +1214,7 @@ public sealed partial class LeaveDocumentsController(
         }
 
         var details = $"ขอยกเลิกเอกสาร {documentNo}; เหตุผล: {request.Remark.Trim()}";
+        await SetCancellationDocumentStatus(connection, transaction, id, "CANCEL_REQUESTED", cancellationToken);
         await InsertHistory(
             connection,
             transaction,
@@ -1162,6 +1238,8 @@ public sealed partial class LeaveDocumentsController(
     [RequestSizeLimit(AttachmentRequestLimit)]
     public async Task<IActionResult> SaveEditRequest(long id, SaveLeaveEditRequest request, CancellationToken cancellationToken)
     {
+        if (request.LeaveHours != decimal.Truncate(request.LeaveHours))
+            return BadRequest("กรุณาระบุจำนวนชั่วโมงลาเป็นจำนวนเต็ม");
         if (!IsValid(request.LeaveTypeId, request.LeaveKind, request.LeaveHours, request.RequestReason))
             return BadRequest("กรุณากรอกข้อมูลและเหตุผลในการขอแก้ไขให้ครบถ้วน");
         var attachmentError = ValidateAttachments(request.Attachments);
@@ -1233,7 +1311,7 @@ public sealed partial class LeaveDocumentsController(
         if (hasPendingCancelRequest)
             return Conflict("เอกสารนี้มีคำขอยกเลิกที่รอดำเนินการอยู่ จึงไม่สามารถขอแก้ไขได้");
 
-        var maternityError = await ValidateMaternityRequest(
+        var maternityError = await ValidateLeaveTypeEligibility(
             connection, creatorEmployeeId, requestedTypeCode,
             [(request.LeaveDate, request.LeaveHours)], cancellationToken, transaction);
         if (maternityError is not null)
@@ -1400,13 +1478,17 @@ public sealed partial class LeaveDocumentsController(
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         const string sql = """
+            WITH document AS MATERIALIZED (
+                SELECT id FROM public.leave_documents
+                WHERE id = @document_id AND status IN ('APPROVED', 'CANCEL_REQUESTED')
+                FOR UPDATE
+            )
             UPDATE public.leave_cancel_requests r
             SET status = 'CANCELLED', reviewed_at = CURRENT_TIMESTAMP
-            FROM public.leave_documents d
-            WHERE r.leave_document_id = @document_id
+            FROM document d
+            WHERE r.leave_document_id = d.id
               AND r.status = 'PENDING'
               AND r.requested_by = @action_by
-              AND d.id = r.leave_document_id
             """;
         await using (var command = new NpgsqlCommand(sql, connection, transaction))
         {
@@ -1416,6 +1498,7 @@ public sealed partial class LeaveDocumentsController(
                 return Conflict("ไม่พบคำขอยกเลิกที่รอดำเนินการ หรือผู้ใช้งานไม่ใช่เจ้าของคำขอ");
         }
 
+        await SetCancellationDocumentStatus(connection, transaction, id, "APPROVED", cancellationToken);
         await InsertHistory(connection, transaction, id, "CANCEL_CANCEL_REQUEST",
             "ยกเลิกคำขอยกเลิกเอกสาร", actionBy, actionByName, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -1611,15 +1694,20 @@ public sealed partial class LeaveDocumentsController(
         return MaternityLeavePolicy.AllowedTypeCode(title);
     }
 
-    private static async Task<string?> ValidateMaternityRequest(
+    private static async Task<string?> ValidateLeaveTypeEligibility(
         NpgsqlConnection connection, string employeeId, string leaveTypeCode,
         IReadOnlyList<(DateOnly Date, decimal Hours)> items,
         CancellationToken cancellationToken, NpgsqlTransaction? transaction = null)
     {
-        if (!MaternityLeavePolicy.IsMaternityType(leaveTypeCode))
+        const string ordinationTypeCode = "ORDINATION";
+        if (leaveTypeCode != ordinationTypeCode && !MaternityLeavePolicy.IsMaternityType(leaveTypeCode))
             return null;
         var allowedCode = await GetAllowedMaternityTypeCode(
             connection, employeeId, cancellationToken, transaction);
+        if (leaveTypeCode == ordinationTypeCode)
+            return allowedCode == MaternityLeavePolicy.MaleTypeCode
+                ? null
+                : "ประเภทลาบวชไม่ตรงกับคำนำหน้าชื่อของพนักงาน";
         if (allowedCode is null)
             return "ไม่สามารถระบุคำนำหน้าชื่อเพื่อเลือกประเภทลาคลอดได้ กรุณาตรวจสอบข้อมูลพนักงาน";
         if (allowedCode != leaveTypeCode)
@@ -1651,6 +1739,35 @@ public sealed partial class LeaveDocumentsController(
 
         return await ValidateReviewer(
             documentId, authenticatedEmployeeId, "APPROVE", cancellationToken) is null;
+    }
+
+    private async Task<bool> HasPendingViewAllPermission(string employeeId, CancellationToken cancellationToken) =>
+        await actionPermissionService.HasPermission(employeeId, "LEAVE_PENDING", "VIEW_ALL", cancellationToken) ||
+        await actionPermissionService.HasPermission(employeeId, "LEAVE_PENDING", "APPROVE", cancellationToken) ||
+        await actionPermissionService.HasPermission(employeeId, "LEAVE_PENDING", "REJECT", cancellationToken);
+
+    private async Task<bool> CanViewEmptyPendingAttachmentList(long documentId, CancellationToken cancellationToken)
+    {
+        var employeeId = await ResolveAuthenticatedEmployeeId(cancellationToken);
+        if (string.IsNullOrWhiteSpace(employeeId) ||
+            !await pageAccessService.HasAccess(employeeId, "LEAVE_PENDING", cancellationToken) ||
+            !await HasPendingViewAllPermission(employeeId, cancellationToken))
+            return false;
+
+        // Viewing an empty attachment list does not grant access to files on other employees' documents.
+        const string sql = """
+            SELECT EXISTS (
+                SELECT 1 FROM public.leave_documents document
+                WHERE document.id = @id AND document.status = 'PENDING_APPROVAL'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM public.leave_document_attachments attachment
+                      WHERE attachment.leave_document_id = document.id AND attachment.leave_edit_request_id IS NULL
+                  )
+            )
+            """;
+        await using var command = dataSource.CreateCommand(sql);
+        command.Parameters.AddWithValue("id", documentId);
+        return await command.ExecuteScalarAsync(cancellationToken) is true;
     }
 
     private async Task<string?> ResolveAuthenticatedEmployeeId(CancellationToken cancellationToken)
@@ -1686,12 +1803,15 @@ public sealed partial class LeaveDocumentsController(
                    COALESCE(reporting_approver.full_name, NULLIF(creator_company.leave_approver_name, ''), d.approver_name),
                    t.id, t.code, t.name_th, d.leave_kind, d.leave_date, d.start_time,
                    d.leave_hours, d.leave_reason, d.status, d.created_at,
-                   d.has_medical_certificate
+                   d.has_medical_certificate,
+                   COALESCE(NULLIF(BTRIM(creator_basic.full_name_en), ''),
+                            CONCAT_WS(' ', NULLIF(BTRIM(creator_basic.first_name_en), ''), NULLIF(BTRIM(creator_basic.last_name_en), '')))
             FROM public.leave_documents d
             JOIN public.leave_types t ON t.id = d.leave_type_id
             LEFT JOIN public.employees creator_employee
                    ON creator_employee.employee_code = d.creator_employee_id
                   AND creator_employee.is_active = TRUE
+            LEFT JOIN public.employee_basic_info creator_basic ON creator_basic.employee_id=creator_employee.id
             LEFT JOIN public.employee_company_info creator_company
                    ON creator_company.employee_id = creator_employee.id
             LEFT JOIN LATERAL
@@ -1718,7 +1838,9 @@ public sealed partial class LeaveDocumentsController(
         await using var command = dataSource.CreateCommand(sql);
         command.Parameters.AddWithValue("id", id);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? ReadDocument(reader) : null;
+        return await reader.ReadAsync(cancellationToken)
+            ? ReadDocument(reader) with { CreatorEnglishName = reader.GetString(18) }
+            : null;
     }
 
     private async Task<LeaveEditRequestDto?> FindPendingEditRequest(long documentId, CancellationToken cancellationToken)
@@ -1802,7 +1924,7 @@ public sealed partial class LeaveDocumentsController(
                    r.requested_leave_kind, r.requested_leave_date, r.requested_start_time,
                    r.requested_leave_hours, r.request_reason,
                    d.has_medical_certificate, r.requested_has_medical_certificate,
-                   d.creator_employee_id
+                   d.creator_employee_id, d.document_no, r.requested_by
             FROM public.leave_documents d
             JOIN public.leave_edit_requests r
               ON r.leave_document_id = d.id AND r.status = 'PENDING'
@@ -1829,6 +1951,8 @@ public sealed partial class LeaveDocumentsController(
         bool? currentHasMedicalCertificate;
         bool? requestedHasMedicalCertificate;
         string creatorEmployeeId;
+        string documentNo;
+        string requestedBy;
 
         await using (var command = new NpgsqlCommand(selectSql, connection, transaction))
         {
@@ -1854,6 +1978,8 @@ public sealed partial class LeaveDocumentsController(
             currentHasMedicalCertificate = reader.IsDBNull(14) ? null : reader.GetBoolean(14);
             requestedHasMedicalCertificate = reader.IsDBNull(15) ? null : reader.GetBoolean(15);
             creatorEmployeeId = reader.GetString(16);
+            documentNo = reader.GetString(17);
+            requestedBy = reader.GetString(18);
         }
 
         if (approve && (requestedTypeId != currentTypeId || requestedDate != currentDate || requestedHours != currentHours))
@@ -1972,6 +2098,11 @@ public sealed partial class LeaveDocumentsController(
         await transaction.CommitAsync(cancellationToken);
         if (approve)
             await SyncCalendarSafely(documentId);
+        await workflowNotificationService.SendReviewResultSafely(
+            review.ActionBy, requestedBy,
+            approve ? "อนุมัติคำขอแก้ไขใบลาแล้ว" : "ไม่อนุมัติคำขอแก้ไขใบลา",
+            $"เลขที่เอกสาร {documentNo}",
+            $"/leave/documents?documentId={documentId}", review.Remark);
         return NoContent();
     }
 
@@ -1996,19 +2127,22 @@ public sealed partial class LeaveDocumentsController(
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         const string selectSql = """
-            SELECT r.id, r.request_reason, d.document_no, d.leave_date,
-                   d.start_time, d.status
-            FROM public.leave_cancel_requests r
-            JOIN public.leave_documents d ON d.id = r.leave_document_id
-            WHERE r.leave_document_id = @document_id AND r.status = 'PENDING'
-            FOR UPDATE OF r, d
+            WITH document AS MATERIALIZED (
+                SELECT id, document_no, leave_date FROM public.leave_documents
+                WHERE id = @document_id AND status IN ('APPROVED', 'CANCEL_REQUESTED')
+                FOR UPDATE
+            )
+            SELECT r.id, r.request_reason, d.document_no, d.leave_date, r.requested_by
+            FROM document d
+            JOIN public.leave_cancel_requests r ON r.leave_document_id = d.id
+            WHERE r.status = 'PENDING'
+            FOR UPDATE OF r
             """;
         long requestId;
         string requestReason;
         string documentNo;
         DateOnly leaveDate;
-        TimeOnly startTime;
-        string documentStatus;
+        string requestedBy;
         await using (var command = new NpgsqlCommand(selectSql, connection, transaction))
         {
             command.Parameters.AddWithValue("document_id", documentId);
@@ -2019,8 +2153,7 @@ public sealed partial class LeaveDocumentsController(
             requestReason = reader.GetString(1);
             documentNo = reader.GetString(2);
             leaveDate = reader.GetFieldValue<DateOnly>(3);
-            startTime = reader.GetFieldValue<TimeOnly>(4);
-            documentStatus = reader.GetString(5);
+            requestedBy = reader.GetString(4);
         }
 
         const string updateRequestSql = """
@@ -2040,18 +2173,8 @@ public sealed partial class LeaveDocumentsController(
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        if (approve)
-        {
-            const string cancelDocumentSql = """
-                UPDATE public.leave_documents
-                SET status = 'CANCELLED', cancelled_at = CURRENT_TIMESTAMP
-                WHERE id = @document_id AND status IN ('PENDING_APPROVAL', 'APPROVED')
-                """;
-            await using var command = new NpgsqlCommand(cancelDocumentSql, connection, transaction);
-            command.Parameters.AddWithValue("document_id", documentId);
-            if (await command.ExecuteNonQueryAsync(cancellationToken) == 0)
-                return Conflict("เอกสารไม่อยู่ในสถานะที่ยกเลิกได้");
-        }
+        await SetCancellationDocumentStatus(connection, transaction, documentId,
+            approve ? "CANCELLED" : "APPROVED", cancellationToken);
 
         var details = approve
             ? $"อนุมัติคำขอยกเลิกเอกสาร {documentNo}; เหตุผล: {requestReason}"
@@ -2070,7 +2193,28 @@ public sealed partial class LeaveDocumentsController(
                 review.ActionByName,
                 requestReason);
         }
+        await workflowNotificationService.SendReviewResultSafely(
+            review.ActionBy, requestedBy,
+            approve ? "อนุมัติคำขอยกเลิกใบลาแล้ว" : "ไม่อนุมัติคำขอยกเลิกใบลา",
+            $"เลขที่เอกสาร {documentNo}\nวันที่ลา {leaveDate:dd/MM/yyyy}",
+            $"/leave/documents?documentId={documentId}", review.Remark);
         return NoContent();
+    }
+
+    private static async Task SetCancellationDocumentStatus(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, long documentId,
+        string status, CancellationToken cancellationToken)
+    {
+        const string sql = """
+            UPDATE public.leave_documents
+            SET status = @status,
+                cancelled_at = CASE WHEN @status = 'CANCELLED' THEN CURRENT_TIMESTAMP ELSE cancelled_at END
+            WHERE id = @document_id AND status <> @status
+            """;
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("document_id", documentId);
+        command.Parameters.AddWithValue("status", status);
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static async Task<LeaveTypeDetails?> FindLeaveType(
@@ -2402,6 +2546,8 @@ public sealed partial class LeaveDocumentsController(
         const int maxFileSize = 10 * 1024 * 1024;
         foreach (var attachment in attachments)
         {
+            if (attachment is null)
+                return "ข้อมูลเอกสารแนบไม่ถูกต้อง";
             var extension = Path.GetExtension(Path.GetFileName(attachment.FileName)).ToLowerInvariant();
             if (string.IsNullOrWhiteSpace(attachment.FileName) || attachment.FileName.Length > 255 ||
                 extension is not (".pdf" or ".jpg" or ".jpeg" or ".png"))

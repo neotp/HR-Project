@@ -1,0 +1,78 @@
+[aria-modal="false"].floating-preview-layer {
+    position: static;
+    display: block;
+    width: 0;
+    height: 0;
+    padding: 0;
+    z-index: auto;
+    background: none;
+    pointer-events: none;
+}
+
+[data-floating-preview].floating-preview {
+    position: fixed;
+    top: 4dvh;
+    bottom: auto;
+    width: min(45vw, 52rem);
+    height: min(66dvh, 42rem);
+    max-height: calc(100dvh - 1rem);
+    z-index: 2250;
+    pointer-events: auto;
+}
+
+.floating-preview.floating-preview-calendar { left: max(0.5rem, 2vw); }
+.floating-preview.floating-preview-attachment { left: max(0.5rem, calc(98vw - min(45vw, 52rem))); }
+.floating-preview[data-window-front] { z-index: 2251; }
+
+.floating-preview [data-window-drag] {
+    flex: none;
+    cursor: move;
+    touch-action: none;
+    user-select: none;
+}
+
+.floating-preview[data-window-expanded] [data-window-drag] { cursor: default; }
+.floating-preview .calendar-body { flex: 1; min-height: 0; overflow: auto; }
+.floating-preview .calendar-grid { min-width: 23rem; }
+.floating-preview > footer { flex: none; }
+.floating-preview-actions { display: flex; flex: none; align-items: center; gap: 0.5rem; }
+.floating-preview-actions button { cursor: pointer; }
+
+.floating-preview .floating-preview-expand {
+    display: grid;
+    place-items: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    border: 1px solid #ffffff66;
+    border-radius: 0.3rem;
+    background: transparent;
+    color: inherit;
+    font-size: 1rem;
+    line-height: 1;
+}
+
+.floating-preview-expand::after { content: "↗"; }
+.floating-preview-expand[aria-pressed="true"]::after { content: "↙"; }
+.floating-preview-expand:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+.floating-preview-resize {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 1rem;
+    height: 1rem;
+    border-radius: 0 0 0.3rem 0;
+    background: repeating-linear-gradient(135deg, transparent 0 3px, #64748b 3px 4px)
+        bottom right / 0.65rem 0.65rem no-repeat;
+    cursor: nwse-resize;
+    touch-action: none;
+}
+
+.floating-preview[data-window-expanded] .floating-preview-resize { display: none; }
+.floating-preview[data-window-moving] iframe { pointer-events: none; }
+
+@media (max-width: 760px) {
+    [data-floating-preview].floating-preview { width: calc(100vw - 1.5rem); left: 0.75rem; }
+    .floating-preview.floating-preview-attachment { top: 12dvh; }
+}

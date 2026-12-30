@@ -1,0 +1,43 @@
+@using System.Globalization
+@using System.Diagnostics.CodeAnalysis
+@using System.Numerics
+@using System.Text.RegularExpressions
+@typeparam TValue where TValue : struct, INumber<TValue>
+@inherits InputBase<TValue>
+
+<input type="text" inputmode="@(IsAmount ? "decimal" : "numeric")"
+       @attributes="AdditionalAttributes" @bind="CurrentValueAsString" />
+<ValidationMessage For="@ValueExpression" />
+
+@code {
+    private static bool IsAmount => typeof(TValue) == typeof(decimal);
+    private static readonly CultureInfo NumberCulture = CultureInfo.InvariantCulture;
+    private static readonly Regex NumberPattern = new(
+        IsAmount
+            ? @"\A(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{0,2})?\z|\A\.[0-9]{1,2}\z"
+            : @"\A(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)\z");
+
+    protected override string FormatValueAsString(TValue value) => value.ToString(IsAmount ? "N2" : "N0", NumberCulture);
+
+    protected override bool TryParseValueFromString(
+        string? value, out TValue result, [NotNullWhen(false)] out string? validationErrorMessage)
+    {
+        var text = value?.Trim() ?? string.Empty;
+        result = TValue.Zero;
+        validationErrorMessage = null;
+        if (text.Length == 0)
+            return true;
+
+        var styles = NumberStyles.AllowThousands;
+        if (IsAmount)
+            styles |= NumberStyles.AllowDecimalPoint;
+        if (NumberPattern.IsMatch(text) && TValue.TryParse(text, styles, NumberCulture, out result) &&
+            (!IsAmount || decimal.CreateChecked(result) <= 999_999_999_999.99m))
+            return true;
+
+        validationErrorMessage = IsAmount
+            ? "กรุณากรอกจำนวนเงินตั้งแต่ 0 ถึง 999,999,999,999.99 และทศนิยมไม่เกิน 2 ตำแหน่ง"
+            : "กรุณากรอกจำนวนเต็มตั้งแต่ 0 ขึ้นไป";
+        return false;
+    }
+}

@@ -8,4 +8,5 @@ public sealed record NavigationPendingCountsDto(
     int EmployeeEditRequests,
     int PreEmployees,
     int LocalPasswordResetRequests,
-    int? LeaveVerify = null);
+    int? LeaveVerify = null,
+    bool HasLeaveTeam = false);

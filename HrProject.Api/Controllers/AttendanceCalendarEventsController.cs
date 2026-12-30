@@ -7,21 +7,29 @@ namespace HrProject.Api.Controllers;
 
 [ApiController]
 [Route("api/attendance-calendar-events")]
-public sealed class AttendanceCalendarEventsController(
+public sealed partial class AttendanceCalendarEventsController(
     NpgsqlDataSource dataSource,
     PageAccessService pageAccessService,
     PageActionPermissionService actionPermissionService,
     AttendanceEventOutlookSyncService outlookSyncService,
+    WorkflowEmailNotificationService workflowNotificationService,
     ILogger<AttendanceCalendarEventsController> logger) : ControllerBase
 {
+    private const string EmployeeEventOwnership = "employee_id = @owner";
+    private const string IntegrationEventOwnership = "created_by = @owner AND integration_reference IS NOT NULL";
+
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<AttendanceCalendarEventDto>>> GetAll(
         [FromQuery] DateOnly? startDate,
         [FromQuery] DateOnly? endDate,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [FromQuery] string? teamEmployeeId = null)
     {
         var actor = await GetAuthenticatedEmployee(cancellationToken);
         if (actor is null) return Unauthorized();
+        if (teamEmployeeId is not null && !await LeaveTeamHierarchy.CanReadAttendance(
+            dataSource, pageAccessService, actor.Value.EmployeeId, teamEmployeeId,
+            User.HasClaim("auth_source", "LOCAL"), cancellationToken)) return Forbid();
         var from = startDate ?? new DateOnly(DateTime.Today.Year, DateTime.Today.Month, 1);
         var to = endDate ?? from.AddMonths(1).AddDays(-1);
         if (to < from || to.DayNumber - from.DayNumber > 366)
@@ -37,7 +45,7 @@ public sealed class AttendanceCalendarEventsController(
             """;
         var result = new List<AttendanceCalendarEventDto>();
         await using var command = dataSource.CreateCommand(sql);
-        command.Parameters.AddWithValue("employee_id", actor.Value.EmployeeId);
+        command.Parameters.AddWithValue("employee_id", teamEmployeeId ?? actor.Value.EmployeeId);
         command.Parameters.AddWithValue("start_date", from);
         command.Parameters.AddWithValue("end_date", to);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -51,7 +59,7 @@ public sealed class AttendanceCalendarEventsController(
     {
         var actor = await GetAuthenticatedEmployee(cancellationToken);
         if (actor is null) return Unauthorized();
-        var validationError = Validate(request);
+        var validationError = Validate(request) ?? ValidateRequiredTitle(request);
         if (validationError is not null) return BadRequest(validationError);
         if (!await IsEventTypeAllowed(request.EventType, null, cancellationToken))
             return BadRequest("ประเภท Event ไม่ถูกต้องหรือปิดใช้งานแล้ว");
@@ -70,7 +78,8 @@ public sealed class AttendanceCalendarEventsController(
         AttendanceCalendarEventDto result;
         await using (var command = dataSource.CreateCommand(sql))
         {
-            AddParameters(command, actor.Value.EmployeeId, request);
+            command.Parameters.AddWithValue("employee_id", actor.Value.EmployeeId);
+            AddEventParameters(command, request);
             command.Parameters.AddWithValue("created_by", actor.Value.EmployeeId);
             command.Parameters.AddWithValue("created_by_name", actor.Value.Name);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -87,21 +96,30 @@ public sealed class AttendanceCalendarEventsController(
     {
         var actor = await GetAuthenticatedEmployee(cancellationToken);
         if (actor is null) return Unauthorized();
+        var titleError = ValidateRequiredTitle(request);
+        if (titleError is not null) return BadRequest(titleError);
+        return await UpdateOwnedEvent(id, actor.Value.EmployeeId, EmployeeEventOwnership, request, cancellationToken);
+    }
+
+    private async Task<ActionResult<AttendanceCalendarEventDto>> UpdateOwnedEvent(
+        long id, string owner, string ownershipPredicate, SaveAttendanceCalendarEventRequest request,
+        CancellationToken cancellationToken)
+    {
         var validationError = Validate(request);
         if (validationError is not null) return BadRequest(validationError);
-        var currentEventType = await GetOwnedEventType(id, actor.Value.EmployeeId, cancellationToken);
+        var currentEventType = await GetOwnedEventType(id, owner, ownershipPredicate, cancellationToken);
         if (currentEventType is null) return NotFound();
         if (!await IsEventTypeAllowed(request.EventType, currentEventType, cancellationToken))
             return BadRequest("ประเภท Event ไม่ถูกต้องหรือปิดใช้งานแล้ว");
 
-        const string sql = """
+        var sql = $"""
             UPDATE public.attendance_calendar_events
             SET event_date = @event_date, event_type = @event_type,
                 start_time = @start_time, end_time = @end_time,
                 title = @title, details = @details, status = 'APPROVED',
                 reviewed_by = NULL, reviewed_by_name = NULL, reviewed_at = NULL, review_note = NULL,
                 updated_at = CURRENT_TIMESTAMP
-            WHERE id = @id AND employee_id = @employee_id
+            WHERE id = @id AND {ownershipPredicate}
             RETURNING id, employee_id, event_date, event_type, start_time, end_time,
                       title, details, status, created_by, created_by_name, created_at, updated_at,
                       reviewed_by, reviewed_by_name, reviewed_at, review_note
@@ -110,7 +128,8 @@ public sealed class AttendanceCalendarEventsController(
         await using (var command = dataSource.CreateCommand(sql))
         {
             command.Parameters.AddWithValue("id", id);
-            AddParameters(command, actor.Value.EmployeeId, request);
+            command.Parameters.AddWithValue("owner", owner);
+            AddEventParameters(command, request);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             if (await reader.ReadAsync(cancellationToken)) result = ReadEvent(reader);
         }
@@ -124,12 +143,18 @@ public sealed class AttendanceCalendarEventsController(
     {
         var actor = await GetAuthenticatedEmployee(cancellationToken);
         if (actor is null) return Unauthorized();
-        const string sql = "DELETE FROM public.attendance_calendar_events WHERE id = @id AND employee_id = @employee_id";
+        return await DeleteOwnedEvent(id, actor.Value.EmployeeId, EmployeeEventOwnership, cancellationToken);
+    }
+
+    private async Task<IActionResult> DeleteOwnedEvent(
+        long id, string owner, string ownershipPredicate, CancellationToken cancellationToken)
+    {
+        var sql = $"DELETE FROM public.attendance_calendar_events WHERE id = @id AND {ownershipPredicate}";
         int affected;
         await using (var command = dataSource.CreateCommand(sql))
         {
             command.Parameters.AddWithValue("id", id);
-            command.Parameters.AddWithValue("employee_id", actor.Value.EmployeeId);
+            command.Parameters.AddWithValue("owner", owner);
             affected = await command.ExecuteNonQueryAsync(cancellationToken);
         }
         if (affected == 0) return NotFound();
@@ -158,7 +183,10 @@ public sealed class AttendanceCalendarEventsController(
                    COALESCE(company.department, ''), event.event_date, event.event_type,
                    event_type.name_th, event.start_time, event.end_time, event.title, event.details,
                    event.status, event.created_by, event.created_by_name, event.created_at,
-                   event.reviewed_by, event.reviewed_by_name, event.reviewed_at, event.review_note
+                   event.reviewed_by, event.reviewed_by_name, event.reviewed_at, event.review_note,
+                   REGEXP_REPLACE(COALESCE(NULLIF(BTRIM(basic.full_name_en), ''),
+                       CONCAT_WS(' ', BTRIM(basic.first_name_en), BTRIM(basic.last_name_en))),
+                       '[[:space:]]+', ' ', 'g')
             FROM public.attendance_calendar_events event
             JOIN public.attendance_event_types event_type ON event_type.code = event.event_type
             JOIN public.employees employee ON employee.employee_code = event.employee_id
@@ -185,7 +213,10 @@ public sealed class AttendanceCalendarEventsController(
                 reader.IsDBNull(15) ? null : reader.GetString(15),
                 reader.IsDBNull(16) ? null : reader.GetString(16),
                 reader.IsDBNull(17) ? null : reader.GetFieldValue<DateTimeOffset>(17),
-                reader.IsDBNull(18) ? null : reader.GetString(18)));
+                reader.IsDBNull(18) ? null : reader.GetString(18))
+            {
+                EmployeeEnglishName = reader.GetString(19)
+            });
         return Ok(result);
     }
 
@@ -202,9 +233,14 @@ public sealed class AttendanceCalendarEventsController(
             !await actionPermissionService.HasPermission(actor.Value.EmployeeId, "ATTENDANCE_REVIEWS", decision, cancellationToken))
             return Forbid();
 
-        const string ownerSql = "SELECT created_by, status FROM public.attendance_calendar_events WHERE id = @id";
+        const string ownerSql = """
+            SELECT created_by, status, event_date, COALESCE(NULLIF(title, ''), event_type)
+            FROM public.attendance_calendar_events WHERE id = @id
+            """;
         string createdBy;
         string currentStatus;
+        DateOnly eventDate;
+        string eventTitle;
         await using (var command = dataSource.CreateCommand(ownerSql))
         {
             command.Parameters.AddWithValue("id", id);
@@ -212,6 +248,8 @@ public sealed class AttendanceCalendarEventsController(
             if (!await reader.ReadAsync(cancellationToken)) return NotFound();
             createdBy = reader.GetString(0);
             currentStatus = reader.GetString(1);
+            eventDate = reader.GetFieldValue<DateOnly>(2);
+            eventTitle = reader.GetString(3);
         }
         if (string.Equals(actor.Value.EmployeeId, createdBy, StringComparison.OrdinalIgnoreCase))
             return StatusCode(
@@ -238,6 +276,11 @@ public sealed class AttendanceCalendarEventsController(
         }
         if (affected == 0) return Conflict("Event is no longer pending review");
         await SyncOutlookSafely(id, cancellationToken);
+        await workflowNotificationService.SendReviewResultSafely(
+            actor.Value.EmployeeId, createdBy,
+            decision == "APPROVE" ? "อนุมัติ Event การมาทำงานแล้ว" : "ไม่อนุมัติ Event การมาทำงาน",
+            $"รายการ {eventTitle}\nวันที่ {eventDate:dd/MM/yyyy}",
+            "/attendance", request.ReviewNote);
         return NoContent();
     }
 
@@ -264,6 +307,9 @@ public sealed class AttendanceCalendarEventsController(
         return null;
     }
 
+    private static string? ValidateRequiredTitle(SaveAttendanceCalendarEventRequest request) =>
+        string.IsNullOrWhiteSpace(request.Title) ? AttendanceEventTitleRules.RequiredMessage(request.EventType) : null;
+
     private async Task<bool> IsEventTypeAllowed(
         string eventType, string? currentEventType, CancellationToken cancellationToken)
     {
@@ -283,23 +329,21 @@ public sealed class AttendanceCalendarEventsController(
     }
 
     private async Task<string?> GetOwnedEventType(
-        long id, string employeeId, CancellationToken cancellationToken)
+        long id, string owner, string ownershipPredicate, CancellationToken cancellationToken)
     {
-        const string sql = """
+        var sql = $"""
             SELECT event_type
             FROM public.attendance_calendar_events
-            WHERE id = @id AND employee_id = @employee_id
+            WHERE id = @id AND {ownershipPredicate}
             """;
         await using var command = dataSource.CreateCommand(sql);
         command.Parameters.AddWithValue("id", id);
-        command.Parameters.AddWithValue("employee_id", employeeId);
+        command.Parameters.AddWithValue("owner", owner);
         return (string?)await command.ExecuteScalarAsync(cancellationToken);
     }
 
-    private static void AddParameters(NpgsqlCommand command, string employeeId,
-        SaveAttendanceCalendarEventRequest request)
+    private static void AddEventParameters(NpgsqlCommand command, SaveAttendanceCalendarEventRequest request)
     {
-        command.Parameters.AddWithValue("employee_id", employeeId);
         command.Parameters.AddWithValue("event_date", request.EventDate);
         command.Parameters.AddWithValue("event_type", request.EventType.Trim().ToUpperInvariant());
         command.Parameters.AddWithValue("start_time", request.StartTime);

@@ -1,7 +1,7 @@
 @page "/leave/revisions"
 @inject HttpClient Http
 
-<PageTitle>คำขอแก้ไขและยกเลิกเอกสารการลา | HR Project</PageTitle>
+<PageTitle>คำขอแก้ไขและยกเลิกเอกสารการลา | HR Management</PageTitle>
 
 <section class="manage-page revisions-page">
     <header class="page-header-card">
@@ -19,18 +19,17 @@
         <div class="content-card-body">
             <SearchFilterBar HasActiveFilters="@(selectedLeaveTypes.Count > 0 || startDate.HasValue || endDate.HasValue)">
                 <Primary>
-                    <input type="search" class="filter-keyword" aria-label="คำค้นหา" @bind="searchText" @bind:event="oninput" @onkeydown="SearchOnEnter" placeholder="เลขที่เอกสาร ชื่อพนักงาน หรือแผนก" />
+                    <input type="search" class="filter-keyword" aria-label="คำค้นหา"
+                           @bind="searchText" @bind:event="oninput" @bind:after="Search"
+                           placeholder="เลขที่เอกสาร ชื่อพนักงาน หรือแผนก" />
                 </Primary>
-                <Actions>
-                    <button class="btn btn-primary" type="button" @onclick="Search">ค้นหา</button>
-                </Actions>
                 <Filters>
                     <div class="criteria-grid">
                         <div class="criteria-field"><span class="criteria-field-label">ประเภทการลา</span>
                             <CriteriaMultiSelect Options="@LeaveTypeFilterOptions" Values="@selectedLeaveTypes" ValuesChanged="SetLeaveTypeFilters" />
                         </div>
-                        <label>วันที่ลาเริ่มต้น<DateTimePicker @bind-Value="startDate" AriaLabel="วันที่ลาเริ่มต้น" /></label>
-                        <label>วันที่ลาสิ้นสุด<DateTimePicker @bind-Value="endDate" AriaLabel="วันที่ลาสิ้นสุด" /></label>
+                        <label>วันที่ลาเริ่มต้น<DateTimePicker @bind-Value="startDate" @bind-Value:after="Search" AriaLabel="วันที่ลาเริ่มต้น" /></label>
+                        <label>วันที่ลาสิ้นสุด<DateTimePicker @bind-Value="endDate" @bind-Value:after="Search" AriaLabel="วันที่ลาสิ้นสุด" /></label>
                         <div class="criteria-actions">
                             <button class="btn btn-reset" type="button" @onclick="Reset">ล้างข้อมูล</button>
                         </div>
@@ -58,8 +57,8 @@
             {
                 <div class="bulk-toolbar">
                     <label class="bulk-select-all">
-                        <span>เลือกทั้งหมด</span>
-                        <input type="checkbox" checked="@AreAllPageItemsSelected" @onchange="ToggleCurrentPage" />
+                        <span>เลือกทั้งหมดทุกหน้า</span>
+                        <input type="checkbox" aria-label="เลือกทั้งหมดทุกหน้าตามตัวกรอง" checked="@AreAllMatchingItemsSelected" disabled="@(isBulkSaving || SelectableDocumentIds.Count == 0)" @onchange="ToggleAllMatching" />
                     </label>
                     @if (!string.IsNullOrWhiteSpace(bulkMessage))
                     {
@@ -78,7 +77,7 @@
                     <table class="table employee-table revision-table mobile-card-table">
                         <thead>
                             <tr>
-                                <th class="select-column"><input type="checkbox" aria-label="เลือกทั้งหมดในหน้านี้" checked="@AreAllPageItemsSelected" @onchange="ToggleCurrentPage" /></th>
+                                <th class="select-column"><input type="checkbox" aria-label="เลือกทั้งหมดทุกหน้าตามตัวกรอง" checked="@AreAllMatchingItemsSelected" disabled="@(isBulkSaving || SelectableDocumentIds.Count == 0)" @onchange="ToggleAllMatching" /></th>
                                 <th>เลขที่เอกสาร</th>
                                 <th class="person-name-column">ผู้ขอลา</th>
                                 <th>แผนก</th>
@@ -99,13 +98,13 @@
                                 @foreach (var document in PagedDocuments)
                                 {
                                     <tr class="revision-document-row @(expandedCommentDocumentId == document.Id ? "comment-row-open" : null)">
-                                        <td class="select-column"><input type="checkbox" aria-label="เลือก @document.DocumentNo" disabled="@(IsOwnRequest(document))" checked="@selectedIds.Contains(document.Id)" @onchange="eventArgs => ToggleItem(document.Id, (bool?)eventArgs.Value == true)" /></td>
+                                        <td class="select-column"><input type="checkbox" aria-label="เลือก @document.DocumentNo" disabled="@(isBulkSaving || IsOwnRequest(document))" checked="@selectedIds.Contains(document.Id)" @onchange="eventArgs => ToggleItem(document.Id, (bool?)eventArgs.Value == true)" /></td>
                                         <td>
                                             <CommentToggleButton CommentCount="@document.CommentCount"
                                                                  IsExpanded="@(expandedCommentDocumentId == document.Id)"
                                                                  AriaLabel="@($"ความคิดเห็นของ {document.DocumentNo}")"
                                                                  OnToggle="() => ToggleComments(document.Id)" />
-                                            <LeaveDocumentHoverPreview Document="@document" ShowEditRequestDetails="true"><button class="document-number" type="button" @onclick="() => OpenDocument(document)">@document.DocumentNo</button></LeaveDocumentHoverPreview>
+                                            <button class="document-number" type="button" @onclick="() => OpenDocument(document)">@document.DocumentNo</button>
                                         </td>
                                         <td class="person-name-column">@document.CreatorName</td>
                                         <td>@document.CreatorDepartment</td>
@@ -161,6 +160,10 @@
                             <span><strong>วันที่ลา:</strong> @selectedDocument.LeaveDate.ToString("dd/MM/yyyy")</span>
                             <span><strong>เวลาเริ่มต้น:</strong> @selectedDocument.StartTime.ToString("HH:mm")</span>
                             <span><strong>จำนวนชั่วโมง:</strong> @selectedDocument.LeaveHours.ToString("0.##") ชั่วโมง</span>
+                            @if (LeaveMedicalCertificate.AppliesTo(selectedDocument.LeaveTypeCode, selectedDocument.LeaveTypeName))
+                            {
+                                <span><strong>ใบรับรองแพทย์:</strong> @LeaveMedicalCertificate.Text(selectedDocument.HasMedicalCertificate)</span>
+                            }
                             <span><strong>วันที่ส่งคำขอ:</strong> @cancelRequest.RequestedAt.LocalDateTime.ToString("dd/MM/yyyy HH:mm")</span>
                         </div>
                         <label class="request-reason">
@@ -171,6 +174,11 @@
                 }
                 else if (selectedDocument.PendingEditRequest is { } request)
                 {
+                    var currentIsSickLeave = LeaveMedicalCertificate.AppliesTo(selectedDocument.LeaveTypeCode, selectedDocument.LeaveTypeName);
+                    var requestedTypeCode = leaveTypes.FirstOrDefault(type => type.Id == request.RequestedLeaveTypeId)?.Code;
+                    var requestedIsSickLeave = LeaveMedicalCertificate.AppliesTo(requestedTypeCode, request.RequestedLeaveTypeName);
+                    var certificateChanged = currentIsSickLeave != requestedIsSickLeave ||
+                        selectedDocument.HasMedicalCertificate != request.RequestedHasMedicalCertificate;
                     <div class="comparison-grid">
                         <section class="comparison-card current">
                             <h3>ข้อมูลเอกสารเดิม</h3>
@@ -179,9 +187,9 @@
                             <label>วันที่ลา<span class="comparison-value">@selectedDocument.LeaveDate.ToString("dd/MM/yyyy")</span></label>
                             <label>เวลาเริ่มต้น<span class="comparison-value">@selectedDocument.StartTime.ToString("HH:mm")</span></label>
                             <label>จำนวนชั่วโมง<span class="comparison-value">@selectedDocument.LeaveHours.ToString("0.##")</span></label>
-                            @if (IsSickType(selectedDocument.LeaveTypeId) || IsSickType(request.RequestedLeaveTypeId))
+                            @if (currentIsSickLeave || requestedIsSickLeave)
                             {
-                                <label>ใบรับรองแพทย์<span class="comparison-value">@MedicalCertificateText(selectedDocument.HasMedicalCertificate, IsSickType(selectedDocument.LeaveTypeId))</span></label>
+                                <label>ใบรับรองแพทย์<span class="comparison-value">@MedicalCertificateText(selectedDocument.HasMedicalCertificate, currentIsSickLeave)</span></label>
                             }
                         </section>
                         <section class="comparison-card requested">
@@ -206,11 +214,11 @@
                                 <span>จำนวนชั่วโมง @ChangeBadge(selectedDocument.LeaveHours != request.RequestedLeaveHours)</span>
                                 <span class="comparison-value">@request.RequestedLeaveHours.ToString("0.##")</span>
                             </label>
-                            @if (IsSickType(selectedDocument.LeaveTypeId) || IsSickType(request.RequestedLeaveTypeId))
+                            @if (currentIsSickLeave || requestedIsSickLeave)
                             {
-                                <label class="@ChangedClass(selectedDocument.HasMedicalCertificate != request.RequestedHasMedicalCertificate)">
-                                    <span>ใบรับรองแพทย์ @ChangeBadge(selectedDocument.HasMedicalCertificate != request.RequestedHasMedicalCertificate)</span>
-                                    <span class="comparison-value">@MedicalCertificateText(request.RequestedHasMedicalCertificate, IsSickType(request.RequestedLeaveTypeId))</span>
+                                <label class="@ChangedClass(certificateChanged)">
+                                    <span>ใบรับรองแพทย์ @ChangeBadge(certificateChanged)</span>
+                                    <span class="comparison-value">@MedicalCertificateText(request.RequestedHasMedicalCertificate, requestedIsSickLeave)</span>
                                 </label>
                             }
                         </section>
@@ -303,8 +311,8 @@
     private CurrentMicrosoftUserDto? currentUser;
     private long? expandedCommentDocumentId;
     private List<LeaveDocumentDto> PageDocuments => PagedDocuments.ToList();
-    private List<LeaveDocumentDto> PageSelectableDocuments => PageDocuments.Where(item => !IsOwnRequest(item)).ToList();
-    private bool AreAllPageItemsSelected => PageSelectableDocuments.Count > 0 && PageSelectableDocuments.All(item => selectedIds.Contains(item.Id));
+    private List<long> SelectableDocumentIds => filteredDocuments.Where(item => !IsOwnRequest(item)).Select(item => item.Id).ToList();
+    private bool AreAllMatchingItemsSelected => selectedIds.Count > 0 && SelectableDocumentIds.All(selectedIds.Contains);
 
     private void ToggleComments(long documentId) =>
         expandedCommentDocumentId=expandedCommentDocumentId==documentId?null:documentId;
@@ -374,25 +382,27 @@
         Search();
     }
 
-    private void SearchOnEnter(KeyboardEventArgs args)
-    {
-        if (args.Key == "Enter") Search();
-    }
-
     private void Search()
     {
         currentPage = 1;
+        RefreshResults();
+    }
+
+    private void RefreshResults()
+    {
         filteredDocuments = documents.Where(document =>
             HasPendingRequest(document) &&
             (string.IsNullOrWhiteSpace(searchText) ||
              document.DocumentNo.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
              document.CreatorName.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
+             document.CreatorEnglishName.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
              document.CreatorDepartment.Contains(searchText, StringComparison.OrdinalIgnoreCase)) &&
             (selectedLeaveTypes.Count == 0 || selectedLeaveTypes.Contains(document.LeaveTypeName)) &&
             (!startDate.HasValue || document.LeaveDate >= DateOnly.FromDateTime(startDate.Value)) &&
             (!endDate.HasValue || document.LeaveDate <= DateOnly.FromDateTime(endDate.Value)))
             .ToList();
-        selectedIds.IntersectWith(filteredDocuments.Select(item => item.Id));
+        currentPage = Pagination.ClampPage(currentPage, filteredDocuments.Count, pageSize);
+        selectedIds.IntersectWith(SelectableDocumentIds);
     }
 
     private void Reset()
@@ -514,7 +524,7 @@
             }
 
             documents.RemoveAll(item => item.Id == selectedDocument.Id);
-            Search();
+            RefreshResults();
             selectedDocument = null;
         }
         catch (Exception exception)
@@ -533,13 +543,15 @@
         bulkMessage = null;
     }
 
-    private void ToggleCurrentPage(ChangeEventArgs eventArgs)
+    private void ToggleAllMatching(ChangeEventArgs eventArgs)
     {
-        var selected = (bool?)eventArgs.Value == true;
-        foreach (var item in PageSelectableDocuments)
-        {
-            if (selected) selectedIds.Add(item.Id); else selectedIds.Remove(item.Id);
-        }
+        if (isBulkSaving)
+            return;
+
+        if (eventArgs.Value is true)
+            selectedIds.UnionWith(SelectableDocumentIds);
+        else
+            selectedIds.ExceptWith(SelectableDocumentIds);
         bulkMessage = null;
     }
 
@@ -564,7 +576,7 @@
         }
         documents.RemoveAll(item => succeeded.Contains(item.Id));
         selectedIds.ExceptWith(succeeded);
-        Search();
+        RefreshResults();
         bulkSucceeded = failed.Count == 0;
         bulkMessage = failed.Count == 0
             ? $"อนุมัติคำขอแก้ไขเรียบร้อย {succeeded.Count} รายการ"
@@ -596,7 +608,7 @@
         }
         documents.RemoveAll(item => succeeded.Contains(item.Id));
         selectedIds.ExceptWith(succeeded);
-        Search();
+        RefreshResults();
         bulkSucceeded = failed.Count == 0;
         bulkMessage = failed.Count == 0 ? $"ไม่อนุมัติคำขอแก้ไขเรียบร้อย {succeeded.Count} รายการ" : $"สำเร็จ {succeeded.Count} รายการ; ไม่สำเร็จ: {string.Join(", ", failed)}";
         if (failed.Count == 0) bulkRejectRemark = string.Empty;
@@ -630,20 +642,8 @@
         (document.PendingCancelRequest?.RequestedAt ?? document.PendingEditRequest?.RequestedAt)?
             .LocalDateTime.ToString("dd/MM/yyyy HH:mm") ?? "-";
 
-    private bool IsSickType(long leaveTypeId) =>
-        string.Equals(
-            leaveTypes.FirstOrDefault(type => type.Id == leaveTypeId)?.Code,
-            "SICK",
-            StringComparison.OrdinalIgnoreCase);
-
-    private static string MedicalCertificateText(bool? value, bool isSickLeave) => !isSickLeave
-        ? "ไม่ใช้กับประเภทการลานี้"
-        : value switch
-        {
-            true => "มีใบรับรองแพทย์",
-            false => "ไม่มีใบรับรองแพทย์",
-            _ => "ไม่ระบุ"
-        };
+    private static string MedicalCertificateText(bool? value, bool isSickLeave) =>
+        isSickLeave ? LeaveMedicalCertificate.Text(value) : "ไม่ใช้กับประเภทการลานี้";
 
     private static string ChangedClass(bool changed) =>
         changed ? "field-changed" : string.Empty;

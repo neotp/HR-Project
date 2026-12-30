@@ -164,6 +164,9 @@ public sealed class WorkCalendarTemplatesController(
             return "รูปแบบสีใน Template ไม่ถูกต้อง";
         if (settings.LogoPosition is not ("LEFT" or "RIGHT")) return "ตำแหน่งโลโก้ไม่ถูกต้อง";
         if (settings.TitleAlignment is not ("LEFT" or "CENTER" or "RIGHT")) return "การจัดแนวหัวข้อไม่ถูกต้อง";
+        if (settings.HiddenItemNameMonths is null || settings.HiddenItemNameMonths.Count > 12 ||
+            settings.HiddenItemNameMonths.Any(month => month is < 1 or > 12))
+            return "เดือนที่ซ่อนชื่อรายการต้องอยู่ระหว่างเดือนมกราคมถึงธันวาคม";
         if (settings.TitleThai?.Length > 500 || settings.TitleEnglish?.Length > 500 ||
             settings.IntroText?.Length > 3000 || settings.PolicyText?.Length > 3000 ||
             settings.FooterThai?.Length > 2000 || settings.FooterEnglish?.Length > 2000)

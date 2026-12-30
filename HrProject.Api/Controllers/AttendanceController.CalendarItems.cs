@@ -1,12 +1,49 @@
+using HrProject.Api.Services;
 using HrProject.Shared.Models;
+using Microsoft.AspNetCore.Mvc;
 using NpgsqlTypes;
 
 namespace HrProject.Api.Controllers;
 
 public sealed partial class AttendanceController
 {
+    [HttpGet("reviews/daily/{dailyId:long}/calendar")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<IReadOnlyList<LeaveQuotaCalendarDay>>> GetReviewCalendar(
+        long dailyId, [FromQuery] DateOnly month, CancellationToken cancellationToken)
+    {
+        var actor = await GetAuthenticatedEmployee(cancellationToken);
+        if (actor is null) return Unauthorized();
+        if (!await pageAccessService.HasAccess(actor.Value.EmployeeId, "ATTENDANCE_REVIEWS", cancellationToken))
+            return Forbid();
+        if (!AttendanceCalendarPreview.IsValidMonth(month))
+            return BadRequest("กรุณาระบุวันที่ 1 ของเดือนที่ต้องการดู");
+
+        await using var command = dataSource.CreateCommand("""
+            SELECT daily.employee_id
+            FROM public.attendance_daily_records daily
+            JOIN public.employees employee ON employee.employee_code = daily.employee_id AND employee.is_active
+            WHERE daily.id = @daily_id
+            """);
+        command.Parameters.AddWithValue("daily_id", dailyId);
+        if (await command.ExecuteScalarAsync(cancellationToken) is not string employeeId)
+            return NotFound();
+
+        var showLeaveType = string.Equals(actor.Value.EmployeeId, employeeId, StringComparison.OrdinalIgnoreCase) ||
+            await pageAccessService.HasAccess(actor.Value.EmployeeId, "LEAVE_ALL_DOCUMENTS", cancellationToken);
+        return Ok(await AttendanceCalendarPreview.LoadAsync(dataSource, employeeId, month, showLeaveType, cancellationToken));
+    }
+
+    private async Task<bool> CanReadTeamAttendance(string employeeId, CancellationToken token)
+    {
+        var actor = await GetAuthenticatedEmployee(token);
+        return actor is not null && await LeaveTeamHierarchy.CanReadAttendance(dataSource, pageAccessService,
+            actor.Value.EmployeeId, employeeId, User.HasClaim("auth_source", "LOCAL"), token);
+    }
+
     private async Task<Dictionary<long, List<AttendanceCalendarItemDto>>> LoadCalendarItems(
-        IEnumerable<long> dailyIds, string actorEmployeeId, bool reviewer, CancellationToken cancellationToken)
+        IEnumerable<long> dailyIds, string actorEmployeeId, bool reviewer, CancellationToken cancellationToken,
+        bool teamView = false)
     {
         var canViewOwnLeave = await pageAccessService.HasAccess(actorEmployeeId, "LEAVE_DOCUMENTS", cancellationToken);
         var canViewAllLeave = reviewer &&
@@ -31,7 +68,7 @@ public sealed partial class AttendanceController
             JOIN public.leave_types leave_type ON leave_type.id = leave.leave_type_id
             CROSS JOIN LATERAL (
                 SELECT (@can_view_own_leave AND day.employee_id = @actor) AS own_document,
-                       (@can_view_all_leave OR (@can_view_own_leave AND day.employee_id = @actor)) AS can_open
+                       (NOT @team_view AND (@can_view_all_leave OR (@can_view_own_leave AND day.employee_id = @actor))) AS can_open
             ) access
             LEFT JOIN LATERAL public.get_employee_work_schedule(day.employee_id, day.work_date) schedule ON TRUE
             WHERE leave.status NOT IN ('REJECTED', 'CANCELLED')
@@ -57,6 +94,7 @@ public sealed partial class AttendanceController
         command.Parameters.AddWithValue("actor", actorEmployeeId);
         command.Parameters.AddWithValue("can_view_own_leave", canViewOwnLeave);
         command.Parameters.AddWithValue("can_view_all_leave", canViewAllLeave);
+        command.Parameters.AddWithValue("team_view", teamView);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {

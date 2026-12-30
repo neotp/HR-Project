@@ -32,14 +32,13 @@ public static class LotusNotesNoShowOutboxService
         var payload = new Dictionary<string, string>
         {
             ["IdNumber"] = nationalId,
+            ["CANCELSTART"] = "1",
             ["CANCELSTARTREM"] = reason.Trim(),
             ["CANCELSTARTBY"] = actorName.Trim(),
             ["CANCELSTARTAT"] = confirmedAt.ToOffset(TimeSpan.FromHours(7))
                 .ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
         };
         var employeeCode = employee.EmployeeCode?.Trim() ?? string.Empty;
-        if (employeeCode.Length > 0)
-            payload["Code_Emp"] = employeeCode;
 
         const string sql = """
             INSERT INTO public.lotus_notes_employee_outbox

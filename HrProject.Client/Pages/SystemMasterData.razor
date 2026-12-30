@@ -1,7 +1,7 @@
 @page "/system/master-data"
 @inject HttpClient Http
 
-<PageTitle>จัดการข้อมูลพื้นฐานระบบ | HR Project</PageTitle>
+<PageTitle>จัดการข้อมูลพื้นฐานระบบ | HR Management</PageTitle>
 
 <section class="manage-page master-page">
     <header class="page-header-card">
@@ -324,15 +324,19 @@
                             <div><h3>วันและเวลาทำงาน</h3><p>เลือกวันที่ต้องคิด Attendance และกำหนดเวลาเริ่ม–เลิก รวมช่วงพักของแต่ละวัน</p></div>
                             <label>มีผลตั้งแต่ <input type="date" value="@editWorkScheduleEffectiveFrom" @onchange="e => editWorkScheduleEffectiveFrom = e.Value?.ToString() ?? string.Empty" /></label>
                         </div>
+                        <label class="master-active-check">
+                            <input type="checkbox" @bind="editTreatEightHourLeaveAsFullDay" />
+                            นับใบลาที่อนุมัติ 8 ชั่วโมงขึ้นไปเป็นลาเต็มวันในการคำนวณการมาทำงาน
+                        </label>
                         <div class="schedule-day-rows">
                             @foreach (var day in editWorkScheduleDays)
                             {
                                 <div class="schedule-day-row">
                                     <label class="schedule-day-toggle"><input type="checkbox" @bind="day.Enabled" /> @DayName(day.IsoDayOfWeek)</label>
-                                    <label>เริ่ม <select class="schedule-time-input" @bind="day.StartTime" disabled="@(!day.Enabled)">@foreach (var time in TimeOptions) { <option value="@time">@time</option> }</select></label>
-                                    <label>เลิก <select class="schedule-time-input" @bind="day.EndTime" disabled="@(!day.Enabled)">@foreach (var time in TimeOptions) { <option value="@time">@time</option> }</select></label>
-                                    <label>พักเริ่ม <select class="schedule-time-input" @bind="day.BreakStartTime" disabled="@(!day.Enabled)">@foreach (var time in TimeOptions) { <option value="@time">@time</option> }</select></label>
-                                    <label>พักสิ้นสุด <select class="schedule-time-input" @bind="day.BreakEndTime" disabled="@(!day.Enabled)">@foreach (var time in TimeOptions) { <option value="@time">@time</option> }</select></label>
+                                    <label>เริ่ม <select class="schedule-time-input" @bind="day.StartTime" disabled="@(!day.Enabled)">@foreach (var time in GetTimeOptions(day.StartTime)) { <option value="@time">@time</option> }</select></label>
+                                    <label>เลิก <select class="schedule-time-input" @bind="day.EndTime" disabled="@(!day.Enabled)">@foreach (var time in GetTimeOptions(day.EndTime)) { <option value="@time">@time</option> }</select></label>
+                                    <label>พักเริ่ม <select class="schedule-time-input" @bind="day.BreakStartTime" disabled="@(!day.Enabled)">@foreach (var time in GetTimeOptions(day.BreakStartTime)) { <option value="@time">@time</option> }</select></label>
+                                    <label>พักสิ้นสุด <select class="schedule-time-input" @bind="day.BreakEndTime" disabled="@(!day.Enabled)">@foreach (var time in GetTimeOptions(day.BreakEndTime)) { <option value="@time">@time</option> }</select></label>
                                 </div>
                             }
                         </div>
@@ -386,9 +390,11 @@
     private string editParentItemId = string.Empty;
     private string editBusinessUnitItemId = string.Empty;
     private string editWorkScheduleEffectiveFrom = BangkokToday.ToString("yyyy-MM-dd");
+    private bool editTreatEightHourLeaveAsFullDay;
     private static DateOnly BangkokToday => DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7));
-    private static readonly IReadOnlyList<string> TimeOptions = Enumerable.Range(0, 24)
-        .Select(hour => new TimeOnly(hour, 0).ToString("HH:mm"))
+    private static readonly IReadOnlyList<string> TimeOptions = Enumerable.Range(0, 48)
+        .Select(slot => TimeOnly.MinValue.AddMinutes(slot * 30)
+            .ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture))
         .ToArray();
     private List<EditableWorkScheduleDay> editWorkScheduleDays = DefaultWorkScheduleDays();
 
@@ -547,6 +553,7 @@
         editParentItemId = string.Empty;
         editBusinessUnitItemId = string.Empty;
         editWorkScheduleEffectiveFrom = BangkokToday.ToString("yyyy-MM-dd");
+        editTreatEightHourLeaveAsFullDay = false;
         editWorkScheduleDays = DefaultWorkScheduleDays();
         saveError = null;
         isEditorOpen = true;
@@ -632,6 +639,7 @@
             ? item.EffectiveFrom
             : BangkokToday;
         editWorkScheduleEffectiveFrom = effectiveDate.ToString("yyyy-MM-dd");
+        editTreatEightHourLeaveAsFullDay = item.TreatEightHourLeaveAsFullDay;
         editWorkScheduleDays = Enumerable.Range(1, 7).Select(isoDay =>
         {
             var rule = item.Days.FirstOrDefault(day => day.IsoDayOfWeek == isoDay);
@@ -714,7 +722,8 @@
                     return;
                 }
                 var request = new SaveWorkScheduleMasterRequest(
-                    editCode, editNameTh, editNameEn, editDisplayOrder, editIsActive, effectiveFrom, days);
+                    editCode, editNameTh, editNameEn, editDisplayOrder, editIsActive, effectiveFrom, days,
+                    editTreatEightHourLeaveAsFullDay);
                 response = editingId.HasValue
                     ? await Http.PutAsJsonAsync($"api/system-master-data/work-schedules/{editingId.Value}", request)
                     : await Http.PostAsJsonAsync("api/system-master-data/work-schedules", request);
@@ -788,6 +797,10 @@
 
     private static List<EditableWorkScheduleDay> DefaultWorkScheduleDays() => Enumerable.Range(1, 7)
         .Select(day => new EditableWorkScheduleDay { IsoDayOfWeek = day, Enabled = day <= 5 }).ToList();
+
+    private static IEnumerable<string> GetTimeOptions(string currentTime) => TimeOptions.Contains(currentTime)
+        ? TimeOptions
+        : TimeOptions.Append(currentTime).OrderBy(time => time, StringComparer.Ordinal);
 
     private static bool TryTime(string value, out TimeOnly time) => TimeOnly.TryParseExact(
         value, "HH:mm", System.Globalization.CultureInfo.InvariantCulture,

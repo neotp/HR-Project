@@ -6,7 +6,8 @@
 .q-bonus-results { min-width: 85rem; }
 .q-bonus-results th { vertical-align: bottom; }
 .q-bonus-results .bonus-number { text-align: right; font-variant-numeric: tabular-nums; }
-.q-bonus-results td.bonus-number, .bonus-code { white-space: nowrap; }
+.q-bonus-results td.bonus-number, .bonus-code, .bonus-name, .bonus-department,
+.bonus-expand, .bonus-detail-date { white-space: nowrap; }
 .bonus-name { min-width: 13rem; }
 .bonus-department { min-width: 9rem; }
 .bonus-expand {

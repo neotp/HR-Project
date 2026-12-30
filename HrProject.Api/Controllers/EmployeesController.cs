@@ -10,10 +10,12 @@ namespace HrProject.Api.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-public sealed class EmployeesController(
+public sealed partial class EmployeesController(
     NpgsqlDataSource dataSource,
     PageActionPermissionService actionPermissionService,
-    PageAccessService pageAccessService) : ControllerBase
+    PageAccessService pageAccessService,
+    IConfiguration configuration,
+    LotusNotesOutboxSignal lotusNotesOutboxSignal) : ControllerBase
 {
     private const string ListResponsibilityProvince = """
         COALESCE(NULLIF((
@@ -61,7 +63,7 @@ public sealed class EmployeesController(
                c.company_name, c.company_code, c.business_unit, c.division,
                c.department, c.section_name, c.position_name, c.job_code,
                c.supervisor_name, c.leave_approver_name, c.functional_supervisor_name,
-               c.buddy_name, c.employment_type, c.work_schedule, c.work_location,
+               COALESCE(NULLIF(BTRIM(buddy.full_name_th), ''), c.buddy_name), c.employment_type, c.work_schedule, c.work_location,
                c.employee_status, c.internal_extension, c.direct_phone,
                c.company_mobile, c.mac_address, c.branch_code, c.branch_name,
                {ListResponsibilityProvince} AS responsibility_province,
@@ -74,10 +76,13 @@ public sealed class EmployeesController(
                COALESCE(c.leave_approver_employee_id, '') AS leave_approver_employee_id,
                {ListBrands} AS brands,
                {ListCommGroups} AS comm_groups,
-               COALESCE(c.email2, '') AS email2
+               COALESCE(c.email2, '') AS email2,
+               c.buddy_employee_id, c.last_working_date
         FROM public.employees e
         LEFT JOIN public.employee_basic_info b ON b.employee_id = e.id
         LEFT JOIN public.employee_company_info c ON c.employee_id = e.id
+        LEFT JOIN public.employees buddy_employee ON buddy_employee.employee_code = c.buddy_employee_id
+        LEFT JOIN public.employee_basic_info buddy ON buddy.employee_id = buddy_employee.id
         """;
 
     // List screens never display the full Base64 profile image. Avoid reading and
@@ -201,17 +206,15 @@ public sealed class EmployeesController(
         [FromQuery] string? search, CancellationToken cancellationToken)
     {
         var term = (search ?? string.Empty).Trim();
-        await using var command = dataSource.CreateCommand(BaseListSelect + """
+        await using var command = dataSource.CreateCommand(BaseListSelect + $"""
              WHERE e.is_active = TRUE
                AND COALESCE(BTRIM(c.employee_status), '') <> 'ลาออก'
                AND (@search = '' OR
                     e.employee_code ILIKE '%' || @search || '%' OR
                     COALESCE(b.full_name_th, '') ILIKE '%' || @search || '%' OR
-                    COALESCE(b.full_name_en, '') ILIKE '%' || @search || '%' OR
                     COALESCE(b.first_name_th, '') ILIKE '%' || @search || '%' OR
                     COALESCE(b.last_name_th, '') ILIKE '%' || @search || '%' OR
-                    COALESCE(b.first_name_en, '') ILIKE '%' || @search || '%' OR
-                    COALESCE(b.last_name_en, '') ILIKE '%' || @search || '%')
+                    {EnglishNameMatches("@search")})
              ORDER BY e.employee_code
              LIMIT 50
             """);
@@ -223,63 +226,89 @@ public sealed class EmployeesController(
         return Ok(result);
     }
 
+    private const string ListCompanyNameSql = "BTRIM(COALESCE(c.company_name, c.company_code, ''))";
+    private const string ListCompanyFilterSql = $"(cardinality(@company)=0 OR {ListCompanyNameSql} = ANY(@company))";
+
     [HttpGet("filter-options")]
     public async Task<ActionResult<EmployeeListFilterOptions>> GetFilterOptions(
-        [FromQuery] string? businessUnit,
-        [FromQuery] string? department,
-        [FromQuery] string? position,
-        [FromQuery] string? productBusinessUnit,
-        [FromQuery] string? brand,
-        [FromQuery] string? commGroup,
+        [FromQuery] string[]? company,
+        [FromQuery] string[]? businessUnit,
+        [FromQuery] string[]? department,
+        [FromQuery] string[]? position,
+        [FromQuery] string[]? productBusinessUnit,
+        [FromQuery] string[]? brand,
+        [FromQuery] string[]? commGroup,
         CancellationToken cancellationToken)
     {
-        var selectedBusinessUnit = (businessUnit ?? string.Empty).Trim();
-        var selectedDepartment = (department ?? string.Empty).Trim();
-        var selectedPosition = (position ?? string.Empty).Trim();
-        var selectedProductBusinessUnit = (productBusinessUnit ?? string.Empty).Trim();
-        var selectedBrand = (brand ?? string.Empty).Trim();
-        var selectedCommGroup = (commGroup ?? string.Empty).Trim();
+        var selectedCompany = NormalizeFilterValues(company);
+        var selectedBusinessUnit = NormalizeFilterValues(businessUnit);
+        var selectedDepartment = NormalizeFilterValues(department);
+        var selectedPosition = NormalizeFilterValues(position);
+        var selectedProductBusinessUnit = NormalizeFilterValues(productBusinessUnit);
+        var selectedBrand = NormalizeFilterValues(brand);
+        var selectedCommGroup = NormalizeFilterValues(commGroup);
 
-        var businessUnits = await ReadDistinctValuesWithParameters("""
+        var companies = await ReadDistinctValuesWithParameters($"""
+            SELECT DISTINCT {ListCompanyNameSql}
+            FROM public.employees e JOIN public.employee_company_info c ON c.employee_id=e.id
+            WHERE e.is_active=TRUE AND COALESCE(BTRIM(c.employee_status),'')<>'ลาออก'
+              AND {ListCompanyNameSql}<>''
+              AND (cardinality(@bu)=0 OR BTRIM(c.business_unit) = ANY(@bu))
+              AND (cardinality(@department)=0 OR BTRIM(c.department) = ANY(@department))
+              AND (cardinality(@position)=0 OR BTRIM(c.position_name) = ANY(@position))
+            ORDER BY 1
+            """,
+            [
+                ("bu", selectedBusinessUnit),
+                ("department", selectedDepartment),
+                ("position", selectedPosition)
+            ], cancellationToken);
+        var businessUnits = await ReadDistinctValuesWithParameters($"""
             SELECT DISTINCT BTRIM(c.business_unit)
             FROM public.employees e JOIN public.employee_company_info c ON c.employee_id=e.id
             WHERE e.is_active=TRUE AND COALESCE(BTRIM(c.employee_status),'')<>'ลาออก'
               AND COALESCE(BTRIM(c.business_unit),'')<>''
-              AND (@department='' OR BTRIM(c.department)=@department)
-              AND (@position='' OR BTRIM(c.position_name)=@position)
+              AND {ListCompanyFilterSql}
+              AND (cardinality(@department)=0 OR BTRIM(c.department) = ANY(@department))
+              AND (cardinality(@position)=0 OR BTRIM(c.position_name) = ANY(@position))
             ORDER BY 1
             """,
             [
+                ("company", selectedCompany),
                 ("department", selectedDepartment),
                 ("position", selectedPosition)
             ], cancellationToken);
-        var departments = await ReadDistinctValuesWithParameters("""
+        var departments = await ReadDistinctValuesWithParameters($"""
             SELECT DISTINCT BTRIM(c.department)
             FROM public.employees e JOIN public.employee_company_info c ON c.employee_id=e.id
             WHERE e.is_active=TRUE AND COALESCE(BTRIM(c.employee_status),'')<>'ลาออก'
               AND COALESCE(BTRIM(c.department),'')<>''
-              AND (@bu='' OR BTRIM(c.business_unit)=@bu)
-              AND (@position='' OR BTRIM(c.position_name)=@position)
+              AND {ListCompanyFilterSql}
+              AND (cardinality(@bu)=0 OR BTRIM(c.business_unit) = ANY(@bu))
+              AND (cardinality(@position)=0 OR BTRIM(c.position_name) = ANY(@position))
             ORDER BY 1
             """,
             [
+                ("company", selectedCompany),
                 ("bu", selectedBusinessUnit),
                 ("position", selectedPosition)
             ], cancellationToken);
-        var positions = await ReadDistinctValuesWithParameters("""
+        var positions = await ReadDistinctValuesWithParameters($"""
             SELECT DISTINCT BTRIM(c.position_name)
             FROM public.employees e JOIN public.employee_company_info c ON c.employee_id=e.id
             WHERE e.is_active=TRUE AND COALESCE(BTRIM(c.employee_status),'')<>'ลาออก'
               AND COALESCE(BTRIM(c.position_name),'')<>''
-              AND (@bu='' OR BTRIM(c.business_unit)=@bu)
-              AND (@department='' OR BTRIM(c.department)=@department)
+              AND {ListCompanyFilterSql}
+              AND (cardinality(@bu)=0 OR BTRIM(c.business_unit) = ANY(@bu))
+              AND (cardinality(@department)=0 OR BTRIM(c.department) = ANY(@department))
             ORDER BY 1
             """,
             [
+                ("company", selectedCompany),
                 ("bu", selectedBusinessUnit),
                 ("department", selectedDepartment)
             ], cancellationToken);
-        var provinces = await ReadDistinctValues("""
+        var provinces = await ReadDistinctValuesWithParameters("""
             SELECT DISTINCT value FROM (
                 SELECT BTRIM(master.name_th) AS value
                 FROM public.employee_responsibility_provinces link
@@ -293,7 +322,7 @@ public sealed class EmployeesController(
                      regexp_split_to_table(COALESCE(c.responsibility_province,''), '[,|;]') value
                 WHERE e.is_active=TRUE AND COALESCE(BTRIM(c.employee_status),'')<>'ลาออก'
             ) AS province_values WHERE value<>'' ORDER BY value
-            """, null, cancellationToken);
+            """, [], cancellationToken);
         var productBusinessUnits = await ReadDistinctValuesWithParameters("""
             SELECT DISTINCT BTRIM(product_bu.product_business_unit_name)
             FROM public.employee_product_targets target
@@ -305,8 +334,8 @@ public sealed class EmployeesController(
             LEFT JOIN public.employee_company_info c ON c.employee_id=e.id
             WHERE target.is_current=TRUE
               AND COALESCE(BTRIM(c.employee_status),'')<>'ลาออก'
-              AND (@brand='' OR LOWER(BTRIM(brand.brand_name))=LOWER(@brand))
-              AND (@comm_group='' OR LOWER(BTRIM(comm.comm_group_name))=LOWER(@comm_group))
+              AND (cardinality(@brand)=0 OR LOWER(BTRIM(brand.brand_name)) IN (SELECT LOWER(filter_value) FROM unnest(@brand) AS filter_value))
+              AND (cardinality(@comm_group)=0 OR LOWER(BTRIM(comm.comm_group_name)) IN (SELECT LOWER(filter_value) FROM unnest(@comm_group) AS filter_value))
             ORDER BY 1
             """,
             [("brand", selectedBrand), ("comm_group", selectedCommGroup)], cancellationToken);
@@ -321,8 +350,8 @@ public sealed class EmployeesController(
             LEFT JOIN public.employee_company_info c ON c.employee_id=e.id
             WHERE target.is_current=TRUE
               AND COALESCE(BTRIM(c.employee_status),'')<>'ลาออก'
-              AND (@product_bu='' OR LOWER(BTRIM(product_bu.product_business_unit_name))=LOWER(@product_bu))
-              AND (@comm_group='' OR LOWER(BTRIM(comm.comm_group_name))=LOWER(@comm_group))
+              AND (cardinality(@product_bu)=0 OR LOWER(BTRIM(product_bu.product_business_unit_name)) IN (SELECT LOWER(filter_value) FROM unnest(@product_bu) AS filter_value))
+              AND (cardinality(@comm_group)=0 OR LOWER(BTRIM(comm.comm_group_name)) IN (SELECT LOWER(filter_value) FROM unnest(@comm_group) AS filter_value))
             ORDER BY 1
             """,
             [("product_bu", selectedProductBusinessUnit), ("comm_group", selectedCommGroup)], cancellationToken);
@@ -337,14 +366,14 @@ public sealed class EmployeesController(
             LEFT JOIN public.employee_company_info c ON c.employee_id=e.id
             WHERE target.is_current=TRUE
               AND COALESCE(BTRIM(c.employee_status),'')<>'ลาออก'
-              AND (@product_bu='' OR LOWER(BTRIM(product_bu.product_business_unit_name))=LOWER(@product_bu))
-              AND (@brand='' OR LOWER(BTRIM(brand.brand_name))=LOWER(@brand))
+              AND (cardinality(@product_bu)=0 OR LOWER(BTRIM(product_bu.product_business_unit_name)) IN (SELECT LOWER(filter_value) FROM unnest(@product_bu) AS filter_value))
+              AND (cardinality(@brand)=0 OR LOWER(BTRIM(brand.brand_name)) IN (SELECT LOWER(filter_value) FROM unnest(@brand) AS filter_value))
             ORDER BY 1
             """,
             [("product_bu", selectedProductBusinessUnit), ("brand", selectedBrand)], cancellationToken);
         return Ok(new EmployeeListFilterOptions(
             businessUnits, departments, positions, provinces,
-            productBusinessUnits, brands, commGroups));
+            productBusinessUnits, brands, commGroups) { Companies = companies });
     }
 
     [HttpGet("resigned")]
@@ -361,14 +390,35 @@ public sealed class EmployeesController(
         }
 
         var result = new List<Employee>();
-        await using var command = dataSource.CreateCommand(
-            BaseListSelect + """
-                 WHERE BTRIM(COALESCE(c.employee_status, '')) = 'ลาออก'
-                 ORDER BY e.employee_code
-                """);
+        await using var command = dataSource.CreateCommand($$"""
+            SELECT resigned.*, (
+                SELECT substring(history.details_text FROM 'ลาออก ([0-9]{4}-[0-9]{2}-[0-9]{2})$')
+                FROM public.employee_activity_history history
+                WHERE history.employee_id = resigned.id
+                  AND history.action_key = 'DATA_IMPORT'
+                  AND history.action_by IN ('LOTUS_RESIGNED_HISTORY', 'LOTUS_EMPLOYEE_IMPORT')
+                  AND history.details_text ~ 'ลาออก [0-9]{4}-[0-9]{2}-[0-9]{2}$'
+                ORDER BY history.action_at DESC, history.id DESC
+                LIMIT 1
+            ) AS imported_resignation_date
+            FROM (
+                {{BaseListSelect}}
+                WHERE BTRIM(COALESCE(c.employee_status, '')) = 'ลาออก'
+            ) resigned
+            ORDER BY resigned.employee_code
+            """);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var importedDateOrdinal = reader.GetOrdinal("imported_resignation_date");
         while (await reader.ReadAsync(cancellationToken))
-            result.Add(RedactToBasic(ReadBaseEmployee(reader)));
+        {
+            var employee = ReadBaseEmployee(reader);
+            employee.ResignationDate = employee.LastWorkingDate;
+            if (employee.ResignationDate is null && !reader.IsDBNull(importedDateOrdinal) &&
+                DateOnly.TryParseExact(reader.GetString(importedDateOrdinal), "yyyy-MM-dd",
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out var importedDate))
+                employee.ResignationDate = importedDate;
+            result.Add(RedactToBasic(employee));
+        }
         return Ok(result);
     }
 
@@ -400,15 +450,20 @@ public sealed class EmployeesController(
             await actionPermissionService.HasPermission(
                 viewerEmployeeId, "EMPLOYEES", action, cancellationToken);
 
-        var canViewPersonal = isOwner || await Has("VIEW_PERSONAL");
+        var canViewPersonal = isOwner || await Has("VIEW_PERSONAL") || await Has("EDIT_PERSONAL");
         var canViewCompany = isOwner || await Has("VIEW_COMPANY") || await Has("EDIT_INTERNAL");
+        var canViewBasicCurrentAddress = await Has("VIEW_BASIC_CURRENT_ADDRESS");
         var canViewAccounting = await Has("VIEW_ACCOUNTING") || await Has("EDIT_ACCOUNTING");
         var canViewWork = isOwner || await Has("VIEW_WORK_HISTORY") || await Has("EDIT_WORK_HISTORY");
-        var canViewEducation = isOwner || await Has("VIEW_EDUCATION");
+        var canViewEducation = isOwner || await Has("VIEW_EDUCATION") || await Has("EDIT_EDUCATION");
         var canViewTraining = isOwner || await Has("VIEW_TRAINING") || await Has("EDIT_TRAINING");
-        var canViewTax = isOwner || await Has("VIEW_TAX_DEDUCTION");
+        var canViewTax = isOwner || await Has("VIEW_TAX_DEDUCTION") || await Has("EDIT_TAX_DEDUCTION");
+        if (canViewCompany)
+            employee.CurrentWorkScheduleDisplay = await LoadCurrentWorkScheduleDisplay(id, cancellationToken);
+
         return Ok(RedactForViewer(employee, canViewPersonal, canViewCompany,
-            canViewAccounting, canViewWork, canViewEducation, canViewTraining, canViewTax));
+            canViewAccounting, canViewWork, canViewEducation, canViewTraining, canViewTax,
+            canViewBasicCurrentAddress));
     }
 
     private static Employee RedactForViewer(
@@ -419,9 +474,17 @@ public sealed class EmployeesController(
         bool canViewWork = false,
         bool canViewEducation = false,
         bool canViewTraining = false,
-        bool canViewTax = false)
+        bool canViewTax = false,
+        bool canViewBasicCurrentAddress = false)
     {
         if (!canViewPersonal) RedactPersonalData(employee);
+        if (!canViewPersonal && !canViewBasicCurrentAddress)
+        {
+            employee.CurrentAddress = string.Empty;
+            employee.ResidenceSubdistrict = string.Empty;
+            employee.ResidenceDistrict = string.Empty;
+            employee.ResidencePostalCode = string.Empty;
+        }
         if (!canViewCompany) RedactCompanyData(employee);
         if (!canViewAccounting) RedactAccountingData(employee);
         if (!canViewWork) RedactWorkData(employee);
@@ -449,7 +512,17 @@ public sealed class EmployeesController(
         employee.Religion = string.Empty;
         employee.BloodType = string.Empty;
         employee.IdCardAddress = string.Empty;
+        employee.IdCardProvince = string.Empty;
+        employee.IdCardDistrict = string.Empty;
+        employee.IdCardSubdistrict = string.Empty;
+        employee.IdCardPostalCode = string.Empty;
+        employee.IdCardSameAsCurrent = false;
         employee.HouseRegistrationAddress = string.Empty;
+        employee.HouseRegistrationProvince = string.Empty;
+        employee.HouseRegistrationDistrict = string.Empty;
+        employee.HouseRegistrationSubdistrict = string.Empty;
+        employee.HouseRegistrationPostalCode = string.Empty;
+        employee.HouseRegistrationSameAsCurrent = false;
         employee.HouseRegistrationSameAsIdCard = false;
         employee.EmergencyContactName = string.Empty;
         employee.EmergencyContactPhone = string.Empty;
@@ -478,12 +551,15 @@ public sealed class EmployeesController(
         employee.Section = string.Empty;
         employee.EmploymentType = string.Empty;
         employee.WorkLocation = string.Empty;
-        employee.EmployeeStatus = string.Empty;
+        if (employee.EmployeeStatus != EmployeeStatusValues.Resigned)
+            employee.EmployeeStatus = string.Empty;
         employee.BuddyName = string.Empty;
+        employee.BuddyEmployeeId = null;
         employee.DirectPhone = string.Empty;
         employee.ProductsResponsible = string.Empty;
         employee.FunctionalSupervisorName = string.Empty;
         employee.WorkSchedule = string.Empty;
+        employee.CurrentWorkScheduleDisplay = null;
         employee.JobCode = string.Empty;
         employee.BranchCode = string.Empty;
         employee.AppointmentDate = null;
@@ -505,6 +581,7 @@ public sealed class EmployeesController(
         employee.SocialSecurityNumber = string.Empty;
         employee.TaxpayerIdentificationNumber = string.Empty;
         employee.SalaryAccountNumber = string.Empty;
+        employee.SavingsLotteryNumber = null;
     }
 
     private static void RedactWorkData(Employee employee)
@@ -563,7 +640,7 @@ public sealed class EmployeesController(
         CancellationToken cancellationToken)
     {
         var authenticatedEmployeeId = await ResolveAuthenticatedEmployeeId(cancellationToken);
-        if (!await CanViewPersonalDocuments(id, authenticatedEmployeeId, cancellationToken))
+        if (!await CanViewPersonalDocuments(authenticatedEmployeeId, cancellationToken))
             return StatusCode(StatusCodes.Status403Forbidden, "ไม่มีสิทธิ์ดูเอกสารส่วนตัว");
 
         const string sql = """
@@ -599,7 +676,8 @@ public sealed class EmployeesController(
         CancellationToken cancellationToken)
     {
         var authenticatedEmployeeId = await ResolveAuthenticatedEmployeeId(cancellationToken);
-        if (!await HasEmployeeAction(authenticatedEmployeeId, "VIEW_RECRUIT_DOCUMENTS", cancellationToken))
+        if (!await HasEmployeeAction(authenticatedEmployeeId, "VIEW_RECRUIT_DOCUMENTS", cancellationToken) &&
+            !await HasEmployeeAction(authenticatedEmployeeId, "MANAGE_RECRUIT_DOCUMENTS", cancellationToken))
             return StatusCode(StatusCodes.Status403Forbidden, "ไม่มีสิทธิ์ดูเอกสาร Recruit");
 
         const string sql = """
@@ -642,17 +720,11 @@ public sealed class EmployeesController(
             return BadRequest($"กรุณาระบุลิงก์แบบเต็มที่ขึ้นต้นด้วย {RecruitDocumentUrl.SupportedFormats}");
         }
 
-        const string employeeSql = "SELECT EXISTS (SELECT 1 FROM public.employees WHERE id = @id)";
-        await using (var employeeCommand = dataSource.CreateCommand(employeeSql))
-        {
-            employeeCommand.Parameters.AddWithValue("id", id);
-            if (!((bool?)await employeeCommand.ExecuteScalarAsync(cancellationToken) ?? false))
-                return NotFound("ไม่พบข้อมูลพนักงาน");
-        }
-
         var actorName = await ResolveEmployeeName(authenticatedEmployeeId!, cancellationToken);
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        if (await CheckEmployeeEditable(connection, transaction, cancellationToken, employeeId: id) is { } editError)
+            return editError;
         const string insertSql = """
             INSERT INTO public.employee_recruit_document_links
                 (employee_id, link_url, added_by, added_by_name)
@@ -697,6 +769,8 @@ public sealed class EmployeesController(
         var actorName = await ResolveEmployeeName(authenticatedEmployeeId!, cancellationToken);
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        if (await CheckEmployeeEditable(connection, transaction, cancellationToken, employeeId: id) is { } editError)
+            return editError;
         const string sql = """
             UPDATE public.employee_recruit_document_links
             SET is_active = FALSE,
@@ -739,6 +813,9 @@ public sealed class EmployeesController(
         var authenticatedEmployeeId = await ResolveAuthenticatedEmployeeId(cancellationToken);
         if (!await HasEmployeeAction(authenticatedEmployeeId, "VIEW_CHANGE_HISTORY", cancellationToken))
             return StatusCode(StatusCodes.Status403Forbidden, "ไม่มีสิทธิ์ดูประวัติการเปลี่ยนแปลงข้อมูลพนักงาน");
+
+        var canViewAccounting = await HasEmployeeAction(authenticatedEmployeeId, "VIEW_ACCOUNTING", cancellationToken) ||
+            await HasEmployeeAction(authenticatedEmployeeId, "EDIT_ACCOUNTING", cancellationToken);
 
         const string sql = """
             SELECT request.id, request.request_no, request.status, request.request_reason,
@@ -816,6 +893,8 @@ public sealed class EmployeesController(
                 var actionByName = activityReader.GetString(4);
                 var actionAt = activityReader.GetFieldValue<DateTimeOffset>(5);
                 var changes = ReadFieldChanges(activityReader.GetString(6));
+                if (!canViewAccounting)
+                    changes = changes.Where(change => change.FieldKey != "accounting.savingsLotteryNumber").ToList();
                 result.Add(new EmployeeChangeHistoryDto(
                     -historyId,
                     action switch
@@ -824,6 +903,7 @@ public sealed class EmployeesController(
                         "PERSONAL_DOCUMENT_DELETED" => "ลบเอกสารส่วนตัว",
                         "RECRUIT_DOCUMENT_LINK_ADDED" => "เพิ่มลิงก์เอกสาร Recruit",
                         "RECRUIT_DOCUMENT_LINK_DELETED" => "ลบลิงก์เอกสาร Recruit",
+                        "EMPLOYEE_PERSONAL_UPDATED" => "แก้ไขข้อมูลส่วนบุคคล",
                         "EMPLOYEE_INTERNAL_UPDATED" => "แก้ไขข้อมูลภายในบริษัท",
                         "EMPLOYEE_ACCOUNTING_UPDATED" => "แก้ไขข้อมูลทางบัญชี",
                         "EMPLOYEE_WORK_UPDATED" => "แก้ไขประวัติการทำงาน",
@@ -860,14 +940,6 @@ public sealed class EmployeesController(
         if (validationError is not null)
             return BadRequest(validationError);
 
-        const string employeeSql = "SELECT EXISTS (SELECT 1 FROM public.employees WHERE id = @id)";
-        await using (var employeeCommand = dataSource.CreateCommand(employeeSql))
-        {
-            employeeCommand.Parameters.AddWithValue("id", id);
-            if (!((bool?)await employeeCommand.ExecuteScalarAsync(cancellationToken) ?? false))
-                return NotFound("ไม่พบข้อมูลพนักงาน");
-        }
-
         var actorName = await ResolveEmployeeName(authenticatedEmployeeId!, cancellationToken);
         const string insertSql = """
             INSERT INTO public.employee_personal_documents
@@ -880,6 +952,8 @@ public sealed class EmployeesController(
             """;
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        if (await CheckEmployeeEditable(connection, transaction, cancellationToken, employeeId: id) is { } editError)
+            return editError;
         foreach (var attachment in request.Attachments)
         {
             await using var command = new NpgsqlCommand(insertSql, connection, transaction);
@@ -913,6 +987,8 @@ public sealed class EmployeesController(
         var actorName = await ResolveEmployeeName(authenticatedEmployeeId!, cancellationToken);
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        if (await CheckEmployeeEditable(connection, transaction, cancellationToken, employeeId: id) is { } editError)
+            return editError;
         const string sql = """
             UPDATE public.employee_personal_documents
             SET is_active = FALSE,
@@ -958,7 +1034,7 @@ public sealed class EmployeesController(
         CancellationToken cancellationToken)
     {
         var authenticatedEmployeeId = await ResolveAuthenticatedEmployeeId(cancellationToken);
-        if (!await CanViewPersonalDocuments(id, authenticatedEmployeeId, cancellationToken))
+        if (!await CanViewPersonalDocuments(authenticatedEmployeeId, cancellationToken))
             return StatusCode(StatusCodes.Status403Forbidden, "ไม่มีสิทธิ์ดูเอกสารส่วนตัว");
 
         const string sql = """
@@ -998,6 +1074,9 @@ public sealed class EmployeesController(
 
         employee.EmployeeCode = EmployeeCodeFormat.NormalizeNew(employee.EmployeeCode);
         employee.EmployeeStatus = EmployeeStatusValues.Normalize(employee.EmployeeStatus);
+        employee.SavingsLotteryNumber = employee.SavingsLotteryNumber?.Trim();
+        if (employee.SavingsLotteryNumber?.Length > 50)
+            return BadRequest("เลขสลากออมสินต้องไม่เกิน 50 ตัวอักษร");
         if (!EmployeeCodeFormat.IsValid(employee.EmployeeCode))
             return BadRequest("รหัสพนักงานต้องเป็นตัวเลข 6 หลัก เช่น 004193");
 
@@ -1027,7 +1106,14 @@ public sealed class EmployeesController(
             await UpsertEmployeeTabs(connection, transaction, employee, cancellationToken);
             await ReplaceResponsibilityProvinces(connection, transaction, employee.Id, employee.ResponsibilityProvinces, employee.ResponsibilityProvince, cancellationToken);
             await ReplaceHistories(connection, transaction, employee.Id, employee, cancellationToken);
+            var bossNotesEmail = await LotusNotesEmployeeOutbox.FindBossNotesEmailAsync(connection, transaction,
+                employee.SupervisorEmployeeId, employee.SupervisorName, cancellationToken);
+            var queuedForLotusNotes = await LotusNotesEmployeeOutbox.QueueAsync(
+                connection, transaction, configuration, "EMPLOYEE_CREATED", null, employee.Id,
+                employee.EmployeeCode, employee.FullName, employee.NationalId,
+                LotusNotesEmployeePayloadBuilder.Build(employee, bossNotesEmail), cancellationToken);
             await transaction.CommitAsync(cancellationToken);
+            if (queuedForLotusNotes) lotusNotesOutboxSignal.Notify();
         }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
         {
@@ -1046,16 +1132,17 @@ public sealed class EmployeesController(
     }
 
     [HttpPost("export")]
-    public async Task<ActionResult<IReadOnlyList<Employee>>> ExportEmployees(
+    public async Task<ActionResult> ExportEmployees(
         EmployeeExportSelectionRequest request,
         CancellationToken cancellationToken)
     {
         var authenticatedEmployeeId = await ResolveAuthenticatedEmployeeId(cancellationToken);
         if (string.IsNullOrWhiteSpace(authenticatedEmployeeId))
             return Unauthorized();
+        var exportAction = request.BasicOnly ? "EXPORT_BASIC" : "EXPORT";
         if (!await pageAccessService.HasAccess(authenticatedEmployeeId, "EMPLOYEES", cancellationToken) ||
             !await actionPermissionService.HasPermission(
-                authenticatedEmployeeId, "EMPLOYEES", "EXPORT", cancellationToken))
+                authenticatedEmployeeId, "EMPLOYEES", exportAction, cancellationToken))
         {
             return StatusCode(StatusCodes.Status403Forbidden, "ไม่มีสิทธิ์ Export ข้อมูลพนักงาน");
         }
@@ -1066,14 +1153,155 @@ public sealed class EmployeesController(
         if (employeeIds.Count > 5000)
             return BadRequest("Export ได้ไม่เกิน 5,000 คนต่อครั้ง");
 
-        var employees = new List<Employee>(employeeIds.Count);
-        foreach (var employeeId in employeeIds)
+        if (request.BasicOnly)
+            return Ok(await LoadBasicExportRows(employeeIds, cancellationToken));
+
+        return Ok(await LoadFullExportRows(employeeIds, request.IncludeProfileImages, cancellationToken));
+    }
+
+    private async Task<IReadOnlyList<Employee>> LoadFullExportRows(
+        IReadOnlyList<int> employeeIds, bool includeProfileImages, CancellationToken cancellationToken)
+    {
+        var employeesById = new Dictionary<long, Employee>(employeeIds.Count);
+        var select = includeProfileImages ? BaseSelect : BaseListSelect;
+        await using (var command = dataSource.CreateCommand(select + " WHERE e.id = ANY(@ids)"))
         {
-            var employee = await FindById(employeeId, cancellationToken);
-            if (employee is not null)
-                employees.Add(employee);
+            command.Parameters.AddWithValue("ids", employeeIds.Select(id => (long)id).ToArray());
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var employee = ReadBaseEmployee(reader);
+                employeesById.Add(employee.Id, employee);
+            }
         }
-        return Ok(employees);
+
+        if (employeesById.Count == 0) return [];
+        await LoadEmployeeDetails(dataSource, employeesById, cancellationToken);
+        var employees = employeeIds.Where(id => employeesById.ContainsKey(id))
+            .Select(id => employeesById[id]).ToArray();
+        var names = await LoadEnglishNamesForExport(employees.SelectMany(employee =>
+            employee.ReportingToAssignments.Select(assignment => assignment.ApproverEmployeeCode)
+                .Append(employee.SupervisorEmployeeId)
+                .Append(employee.LeaveApproverEmployeeId)), cancellationToken);
+        foreach (var employee in employees)
+        {
+            employee.SupervisorName = EnglishNameForExport(
+                names, employee.SupervisorEmployeeId, employee.SupervisorName);
+            employee.LeaveApproverName = EnglishNameForExport(
+                names, employee.LeaveApproverEmployeeId, employee.LeaveApproverName);
+            foreach (var assignment in employee.ReportingToAssignments)
+            {
+                assignment.ApproverName = EnglishNameForExport(
+                    names, assignment.ApproverEmployeeCode, assignment.ApproverName);
+            }
+        }
+        return employees;
+    }
+
+    private const string EnglishExportName = """
+        COALESCE(NULLIF(BTRIM(export_person.full_name_en), ''),
+                 BTRIM(CONCAT_WS(' ', NULLIF(BTRIM(export_person.first_name_en), ''),
+                                      NULLIF(BTRIM(export_person.last_name_en), ''))))
+        """;
+
+    private async Task<IReadOnlyDictionary<string, string>> LoadEnglishNamesForExport(
+        IEnumerable<string> employeeCodes, CancellationToken cancellationToken)
+    {
+        var codes = employeeCodes.Select(code => code.Trim())
+            .Where(code => code.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (codes.Length == 0)
+            return names;
+
+        const string sql = $"""
+            SELECT e.employee_code, {EnglishExportName}
+            FROM public.employees e
+            JOIN public.employee_basic_info export_person ON export_person.employee_id = e.id
+            WHERE e.employee_code = ANY(@codes)
+            """;
+        await using var command = dataSource.CreateCommand(sql);
+        command.Parameters.AddWithValue("codes", codes);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var name = reader.GetString(1);
+            if (name.Length > 0) names[reader.GetString(0)] = name;
+        }
+        return names;
+    }
+
+    private static string EnglishNameForExport(
+        IReadOnlyDictionary<string, string> names, string employeeCode, string storedName)
+    {
+        if (names.TryGetValue(employeeCode.Trim(), out var englishName))
+            return englishName;
+
+        var legacyName = storedName.Trim();
+        return legacyName.Any(char.IsAsciiLetter) &&
+               !legacyName.Any(character => character is >= '\u0E00' and <= '\u0E7F')
+            ? legacyName
+            : string.Empty;
+    }
+
+    private async Task<IReadOnlyList<EmployeeBasicExportRow>> LoadBasicExportRows(
+        IReadOnlyList<int> employeeIds, CancellationToken cancellationToken)
+    {
+        const string sql = $"""
+            SELECT e.employee_code, b.title,
+                   COALESCE(NULLIF(BTRIM(b.full_name_th), ''),
+                            BTRIM(CONCAT_WS(' ', b.first_name_th, b.last_name_th))),
+                   b.full_name_en, b.nickname, c.email2, c.company_mobile, b.personal_mobile,
+                   c.internal_extension, c.position_name, c.business_unit, c.department,
+                   c.supervisor_name, c.leave_approver_name, {ListResponsibilityProvince},
+                   c.branch_name, personal.residence_province, c.start_date,
+                   {ListBrands}, {ListCommGroups}, c.checklist_type,
+                   COALESCE((
+                       SELECT json_agg(json_build_object(
+                           'ReportingTypeId', type.id,
+                           'ReportingTypeName', type.name_th,
+                           'ApproverName', {EnglishExportName})
+                           ORDER BY type.display_order, type.id)::text
+                       FROM public.system_master_items type
+                       LEFT JOIN public.employee_reporting_to relation
+                           ON relation.reporting_type_id = type.id AND relation.employee_id = e.id
+                       LEFT JOIN public.employee_basic_info export_person ON export_person.employee_id = relation.approver_employee_id
+                       WHERE type.category_code = 'REPORTING_TO_TYPE' AND type.is_active = TRUE
+                         AND UPPER(type.item_code) <> 'LEAVE_APPROVE'
+                   ), '[]'),
+                   c.supervisor_employee_id, c.leave_approver_employee_id
+            FROM public.employees e
+            LEFT JOIN public.employee_basic_info b ON b.employee_id = e.id
+            LEFT JOIN public.employee_company_info c ON c.employee_id = e.id
+            LEFT JOIN public.employee_personal_info personal ON personal.employee_id = e.id
+            WHERE e.id = ANY(@employee_ids) AND e.is_active = TRUE
+              AND COALESCE(BTRIM(c.employee_status), '') <> 'ลาออก'
+            ORDER BY e.employee_code
+            """;
+        var rows = new List<(EmployeeBasicExportRow Row, string SupervisorCode, string LeaveApproverCode)>(employeeIds.Count);
+        await using var command = dataSource.CreateCommand(sql);
+        command.Parameters.AddWithValue("employee_ids", employeeIds.Select(id => (long)id).ToArray());
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var row = new EmployeeBasicExportRow(
+                    EmployeeCodeFormat.Display(S(reader, 0)), S(reader, 1), S(reader, 2), S(reader, 3),
+                    S(reader, 4), S(reader, 5), S(reader, 6), S(reader, 7), S(reader, 8), S(reader, 9),
+                    S(reader, 10), S(reader, 11), S(reader, 12), S(reader, 13), S(reader, 14), S(reader, 15),
+                    S(reader, 16), D(reader, 17), S(reader, 18), S(reader, 19), S(reader, 20),
+                    JsonSerializer.Deserialize<List<EmployeeReportingTo>>(reader.GetString(21)) ?? []);
+                rows.Add((row, S(reader, 22), S(reader, 23)));
+            }
+        }
+
+        var names = await LoadEnglishNamesForExport(
+            rows.Select(item => item.SupervisorCode).Concat(rows.Select(item => item.LeaveApproverCode)),
+            cancellationToken);
+        return rows.Select(item => item.Row with
+        {
+            SupervisorName = EnglishNameForExport(names, item.SupervisorCode, item.Row.SupervisorName),
+            LeaveApproverName = EnglishNameForExport(names, item.LeaveApproverCode, item.Row.LeaveApproverName)
+        }).ToList();
     }
 
     [HttpPut("{id:int}/self-service")]
@@ -1168,10 +1396,17 @@ public sealed class EmployeesController(
         if (!await WorkScheduleValueValidator.IsKnownAsync(
                 dataSource, submitted.WorkSchedule, cancellationToken))
             return BadRequest(WorkScheduleValueValidator.InvalidMessage);
+        var isResigning = EmployeeStatusValues.Normalize(submitted.EmployeeStatus) == EmployeeStatusValues.Resigned;
+        if (isResigning && (submitted.LastWorkingDate is not { } lastWorkingDate || lastWorkingDate == default))
+            return BadRequest("กรุณาระบุวันสุดท้ายที่ปฏิบัตงาน");
+        if (!isResigning)
+            submitted.LastWorkingDate = null;
         var activityChanges = BuildDirectChanges("internal", existing, submitted);
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        if (await CheckEmployeeEditable(connection, transaction, cancellationToken, employeeId: id) is { } editError)
+            return editError;
         try
         {
             const string basicSql = """
@@ -1198,9 +1433,15 @@ public sealed class EmployeesController(
                     supervisor_employee_id = @supervisor_employee_id,
                     leave_approver_name = @approver,
                     leave_approver_employee_id = @leave_approver_employee_id,
-                    buddy_name = @buddy, employment_type = @employment_type,
+                    buddy_name = @buddy,
+                    buddy_employee_id = CASE
+                        WHEN @buddy_selected THEN @buddy_employee_id
+                        WHEN buddy_name IS DISTINCT FROM @buddy THEN NULL
+                        ELSE buddy_employee_id END,
+                    employment_type = @employment_type,
                     work_schedule = @schedule,
                     employee_status = @status,
+                    last_working_date = @last_working_date,
                     internal_extension = @extension, direct_phone = @direct,
                     company_mobile = @company_mobile,
                     branch_name = @branch_name,
@@ -1223,9 +1464,12 @@ public sealed class EmployeesController(
                 Add(command, "approver", submitted.LeaveApproverName);
                 Add(command, "leave_approver_employee_id", submitted.LeaveApproverEmployeeId);
                 Add(command, "buddy", submitted.BuddyName);
+                Add(command, "buddy_employee_id", submitted.BuddyEmployeeId);
+                command.Parameters.AddWithValue("buddy_selected", submitted.BuddyEmployeeId is not null);
                 Add(command, "employment_type", submitted.EmploymentType);
                 Add(command, "schedule", submitted.WorkSchedule);
                 Add(command, "status", submitted.EmployeeStatus); Add(command, "extension", submitted.InternalExtension);
+                AddDate(command, "last_working_date", submitted.LastWorkingDate);
                 Add(command, "direct", submitted.DirectPhone); Add(command, "company_mobile", submitted.CompanyMobile);
                 Add(command, "branch_name", submitted.BranchName); Add(command, "province", JoinResponsibilityProvinces(submitted.ResponsibilityProvinces, submitted.ResponsibilityProvince));
                 Add(command, "checklist", submitted.ChecklistType); Add(command, "products", submitted.ProductsResponsible);
@@ -1249,7 +1493,10 @@ public sealed class EmployeesController(
                 "แก้ไขข้อมูลภายในบริษัทโดยตรง", "EMPLOYEE", id,
                 authenticatedEmployeeId, await ResolveEmployeeName(authenticatedEmployeeId, cancellationToken),
                 cancellationToken, activityChanges);
+            var queuedForLotusNotes = await QueueDirectEditForLotusNotes(
+                connection, transaction, existing, activityChanges, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
+            if (queuedForLotusNotes) lotusNotesOutboxSignal.Notify();
         }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
         {
@@ -1269,6 +1516,9 @@ public sealed class EmployeesController(
             return BadRequest(exception.Message);
         }
 
+        if (isResigning &&
+            !await pageAccessService.HasAccess(authenticatedEmployeeId, "EMPLOYEES_RESIGNED", cancellationToken))
+            return NoContent();
         return await GetById(id, cancellationToken);
     }
 
@@ -1285,6 +1535,7 @@ public sealed class EmployeesController(
         {
             "accounting" => "EDIT_ACCOUNTING",
             "work" => "EDIT_WORK_HISTORY",
+            "education" => "EDIT_EDUCATION",
             "training" => "EDIT_TRAINING",
             _ => string.Empty
         };
@@ -1296,27 +1547,34 @@ public sealed class EmployeesController(
         var existing = await FindById(id, cancellationToken);
         if (existing is null)
             return NotFound();
+        var savingsLotteryNumber = submitted.SavingsLotteryNumber?.Trim();
+        if (normalizedSection == "accounting" && savingsLotteryNumber?.Length > 50)
+            return BadRequest("เลขสลากออมสินต้องไม่เกิน 50 ตัวอักษร");
+        submitted.SavingsLotteryNumber = savingsLotteryNumber;
         var activityChanges = BuildDirectChanges(normalizedSection, existing, submitted);
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        if (await CheckEmployeeEditable(connection, transaction, cancellationToken, employeeId: id) is { } editError)
+            return editError;
         if (normalizedSection == "accounting")
         {
             await using var command = new NpgsqlCommand("""
-                INSERT INTO public.employee_accounting_info
+                INSERT INTO public.employee_accounting_info AS accounting
                     (employee_id, bank_name, bank_branch, account_name, account_number,
                      account_type, promptpay_id, social_security_number,
-                     taxpayer_identification_number, salary_account_number)
+                     taxpayer_identification_number, salary_account_number, savings_lottery_number)
                 VALUES
                     (@id, @bank, @branch, @account_name, @account_number,
-                     @account_type, @promptpay, @social_security, @taxpayer_id, @salary_account)
+                     @account_type, @promptpay, @social_security, @taxpayer_id, @salary_account, NULLIF(@savings_lottery, ''))
                 ON CONFLICT (employee_id) DO UPDATE SET
                     bank_name=EXCLUDED.bank_name, bank_branch=EXCLUDED.bank_branch,
                     account_name=EXCLUDED.account_name, account_number=EXCLUDED.account_number,
                     account_type=EXCLUDED.account_type, promptpay_id=EXCLUDED.promptpay_id,
                     social_security_number=EXCLUDED.social_security_number,
                     taxpayer_identification_number=EXCLUDED.taxpayer_identification_number,
-                    salary_account_number=EXCLUDED.salary_account_number
+                    salary_account_number=EXCLUDED.salary_account_number,
+                    savings_lottery_number=NULLIF(COALESCE(@savings_lottery, accounting.savings_lottery_number), '')
                 """, connection, transaction);
             command.Parameters.AddWithValue("id", (long)id);
             Add(command, "bank", submitted.BankName); Add(command, "branch", submitted.BankBranch);
@@ -1325,11 +1583,16 @@ public sealed class EmployeesController(
             Add(command, "social_security", submitted.SocialSecurityNumber);
             Add(command, "taxpayer_id", submitted.TaxpayerIdentificationNumber);
             Add(command, "salary_account", submitted.SalaryAccountNumber);
+            command.Parameters.Add("savings_lottery", NpgsqlDbType.Text).Value = (object?)savingsLotteryNumber ?? DBNull.Value;
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
         else if (normalizedSection == "work")
         {
             await ReplaceWorkHistory(connection, transaction, id, submitted.WorkHistory ?? [], cancellationToken);
+        }
+        else if (normalizedSection == "education")
+        {
+            await ReplaceEducationHistory(connection, transaction, id, submitted.EducationHistory ?? [], cancellationToken);
         }
         else
         {
@@ -1339,10 +1602,64 @@ public sealed class EmployeesController(
         var actorName = await ResolveEmployeeName(actor, cancellationToken);
         await InsertEmployeeActivityHistory(
             connection, transaction, id, $"EMPLOYEE_{normalizedSection.ToUpperInvariant()}_UPDATED",
-            $"แก้ไข{normalizedSection}โดยตรง", "EMPLOYEE", id,
+            normalizedSection == "education" ? "แก้ไขประวัติการศึกษาโดยตรง" : $"แก้ไข{normalizedSection}โดยตรง",
+            "EMPLOYEE", id,
             actor, actorName, cancellationToken, activityChanges);
+        var queuedForLotusNotes = await QueueDirectEditForLotusNotes(
+            connection, transaction, existing, activityChanges, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        if (queuedForLotusNotes) lotusNotesOutboxSignal.Notify();
         return await GetById(id, cancellationToken);
+    }
+
+    private async Task<bool> QueueDirectEditForLotusNotes(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, Employee existing,
+        IReadOnlyCollection<EmployeeFieldChangeDto> changes, CancellationToken token)
+    {
+        if (changes.Count == 0) return false;
+
+        var identity = await EmployeeEditRequestsController.GetLotusNotesIdentity(
+            connection, transaction, existing.Id, token);
+        if (!LotusNotesEmployeeOutbox.IsValidKey(identity.NationalId)) return false;
+        var changesThaiNameParts = changes.Any(change => change.FieldKey is "firstName" or "lastName");
+        var changesFullName = changes.Any(change => change.FieldKey == "thaiFullName");
+        var name = changesThaiNameParts && !changesFullName
+            ? $"{identity.FirstName} {identity.LastName}".Trim()
+            : identity.EmployeeName;
+        var bossNotesEmail = changes.Any(LotusNotesEmployeePayloadBuilder.IsBossChange)
+            ? await LotusNotesEmployeeOutbox.FindBossNotesEmailAsync(connection, transaction,
+                identity.SupervisorEmployeeId, identity.SupervisorName, token)
+            : null;
+        var payload = LotusNotesEmployeePayloadBuilder.BuildApprovedChanges(
+            changes, name, identity.EmergencyContactAddress, identity.Addresses, bossNotesEmail);
+        var previousKey = existing.NationalId?.Trim();
+        var key = LotusNotesEmployeeOutbox.IsValidKey(previousKey) ? previousKey : identity.NationalId;
+        return await LotusNotesEmployeeOutbox.QueueAsync(
+            connection, transaction, configuration, "EMPLOYEE_UPDATED", null, existing.Id,
+            existing.EmployeeCode, name, key, payload, token);
+    }
+
+    internal static async Task<ActionResult?> CheckEmployeeEditable(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken cancellationToken,
+        long? employeeId = null, string? employeeCode = null)
+    {
+        var key = employeeId.HasValue ? "id" : "employee_code";
+        await using var employeeCommand = new NpgsqlCommand(
+            $"SELECT id FROM public.employees WHERE {key} = @key FOR UPDATE", connection, transaction);
+        employeeCommand.Parameters.AddWithValue("key", employeeId.HasValue
+            ? (object)employeeId.Value
+            : employeeCode!.Trim());
+        if (await employeeCommand.ExecuteScalarAsync(cancellationToken) is not long id)
+            return new NotFoundObjectResult("ไม่พบข้อมูลพนักงาน");
+
+        await using var statusCommand = new NpgsqlCommand(
+            "SELECT BTRIM(employee_status) FROM public.employee_company_info WHERE employee_id = @id FOR UPDATE",
+            connection, transaction);
+        statusCommand.Parameters.AddWithValue("id", id);
+        var status = (await statusCommand.ExecuteScalarAsync(cancellationToken)) as string;
+        return status == EmployeeStatusValues.Resigned
+            ? new ConflictObjectResult("พนักงานที่ลาออกแล้วสามารถดูข้อมูลได้อย่างเดียว")
+            : null;
     }
 
     internal static async Task<long?> ApplyApprovedChanges(
@@ -1362,18 +1679,28 @@ public sealed class EmployeesController(
         if (!employeeId.HasValue)
             return null;
 
+        await ApplyEmployeeChanges(connection, transaction, employeeId.Value, changes, cancellationToken);
+        return employeeId.Value;
+    }
+
+    private static async Task ApplyEmployeeChanges(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        long employeeId,
+        IEnumerable<EmployeeFieldChangeDto> changes,
+        CancellationToken cancellationToken)
+    {
         var syncMatchingAddresses = false;
         foreach (var change in changes)
         {
-            await ApplyApprovedChange(connection, transaction, employeeId.Value, change, cancellationToken);
+            await ApplyApprovedChange(connection, transaction, employeeId, change, cancellationToken);
             syncMatchingAddresses |= change.FieldKey == "personal.currentAddress" ||
                 change.FieldKey.StartsWith("personal.residence", StringComparison.Ordinal) ||
                 change.FieldKey.StartsWith("personal.idCard", StringComparison.Ordinal) ||
                 change.FieldKey.StartsWith("personal.houseRegistration", StringComparison.Ordinal);
         }
         if (syncMatchingAddresses)
-            await SyncMatchingAddresses(connection, transaction, employeeId.Value, cancellationToken);
-        return employeeId.Value;
+            await SyncMatchingAddresses(connection, transaction, employeeId, cancellationToken);
     }
 
     internal static async Task<Employee?> FindByEmail(
@@ -1446,6 +1773,14 @@ public sealed class EmployeesController(
     private async Task<Employee?> FindById(int id, CancellationToken cancellationToken) =>
         await FindById(dataSource, id, cancellationToken);
 
+    private static string EnglishNameMatches(string parameter) => $"""
+        strpos(
+            lower(regexp_replace(concat_ws(chr(31), b.full_name_en,
+                concat_ws(' ', btrim(b.first_name_en), btrim(b.last_name_en))), '[[:space:]]+', ' ', 'g')),
+            lower(regexp_replace({parameter}, '[[:space:]]+', ' ', 'g'))
+        ) > 0
+        """;
+
     private static readonly string ListKeywordPredicate = $"""
            AND (
                 strpos(lower(concat_ws(chr(31),
@@ -1453,13 +1788,14 @@ public sealed class EmployeesController(
                          THEN lpad(BTRIM(e.employee_code), {EmployeeCodeFormat.Length}, '0') ELSE BTRIM(e.employee_code) END,
                     b.title, COALESCE(NULLIF(BTRIM(b.full_name_th), ''),
                                       BTRIM(CONCAT_WS(' ', b.first_name_th, b.last_name_th))),
-                    b.full_name_en, b.nickname, c.email2, c.company_mobile, b.personal_mobile, c.internal_extension,
+                    b.nickname, c.email2, c.company_mobile, b.personal_mobile, c.internal_extension,
                     c.position_name, c.business_unit, c.department, c.supervisor_name, c.leave_approver_name,
                     {ListResponsibilityProvince}, c.branch_name,
                     (SELECT p.residence_province FROM public.employee_personal_info p WHERE p.employee_id=e.id),
                     to_char(c.start_date, 'DD/MM/YYYY'), to_char(c.start_date, 'YYYY-MM-DD'),
                     {ListBrands}, {ListCommGroups}, c.checklist_type
                 )), lower(@keyword)) > 0
+                OR {EnglishNameMatches("@keyword")}
                 OR EXISTS (
                     SELECT 1
                     FROM public.employee_reporting_to relation
@@ -1475,25 +1811,36 @@ public sealed class EmployeesController(
            )
         """;
 
-    private static string BuildListWhere(bool hasKeyword) => """
+    private static string BuildListWhere(bool hasKeyword) => $"""
          WHERE e.is_active = TRUE
            AND COALESCE(BTRIM(c.employee_status), '') <> 'ลาออก'
            AND (@employee_code = '' OR e.employee_code = @employee_code)
-           AND (@business_unit = '' OR BTRIM(COALESCE(c.business_unit, '')) = @business_unit)
-           AND (@department = '' OR BTRIM(COALESCE(c.department, '')) = @department)
-           AND (@position = '' OR BTRIM(COALESCE(c.position_name, '')) = @position)
+           AND {ListCompanyFilterSql}
+           AND (cardinality(@business_unit)=0 OR BTRIM(COALESCE(c.business_unit, '')) = ANY(@business_unit))
+           AND (cardinality(@department)=0 OR BTRIM(COALESCE(c.department, '')) = ANY(@department))
+           AND (cardinality(@position)=0 OR BTRIM(COALESCE(c.position_name, '')) = ANY(@position))
            AND (@extension = '' OR COALESCE(c.internal_extension, '') ILIKE '%' || @extension || '%')
            AND (@supervisor = '' OR strpos(lower(c.supervisor_name), lower(@supervisor)) > 0)
-           AND (@province = '' OR
+           AND (@supervisor_code = '' OR BTRIM(c.supervisor_employee_id) = @supervisor_code OR (
+                NULLIF(BTRIM(c.supervisor_employee_id), '') IS NULL AND EXISTS (
+                    SELECT 1
+                    FROM public.employees supervisor
+                    JOIN public.employee_basic_info b ON b.employee_id=supervisor.id
+                    WHERE supervisor.employee_code=@supervisor_code
+                      AND REGEXP_REPLACE(UPPER(BTRIM(COALESCE(c.supervisor_name, ''))), '\s+', ' ', 'g')
+                          = ANY({PageAccessService.ManagerNameAliasesSql})
+                )
+           ))
+           AND (cardinality(@province)=0 OR
                 EXISTS (
                     SELECT 1 FROM public.employee_responsibility_provinces province_link
                     JOIN public.system_master_items province ON province.id=province_link.province_id
-                    WHERE province_link.employee_id=e.id AND LOWER(BTRIM(province.name_th))=LOWER(@province)
+                    WHERE province_link.employee_id=e.id AND LOWER(BTRIM(province.name_th)) IN (SELECT LOWER(filter_value) FROM unnest(@province) AS filter_value)
                 ) OR EXISTS (
                     SELECT 1 FROM regexp_split_to_table(COALESCE(c.responsibility_province,''), '[,|;]') value
-                    WHERE LOWER(BTRIM(value))=LOWER(@province)
+                    WHERE LOWER(BTRIM(value)) IN (SELECT LOWER(filter_value) FROM unnest(@province) AS filter_value)
                 ))
-           AND ((@product_bu = '' AND @brand = '' AND @comm_group = '') OR EXISTS (
+           AND ((cardinality(@product_bu)=0 AND cardinality(@brand)=0 AND cardinality(@comm_group)=0) OR EXISTS (
                 SELECT 1
                 FROM public.employee_product_targets target
                 JOIN public.product_business_units product_bu
@@ -1501,9 +1848,9 @@ public sealed class EmployeesController(
                 JOIN public.brands brand ON brand.id=target.brand_id AND brand.is_active=TRUE
                 JOIN public.comm_groups comm ON comm.id=target.comm_group_id AND comm.is_active=TRUE
                 WHERE target.employee_id=e.id AND target.is_current=TRUE
-                  AND (@product_bu='' OR LOWER(BTRIM(product_bu.product_business_unit_name))=LOWER(@product_bu))
-                  AND (@brand='' OR LOWER(BTRIM(brand.brand_name))=LOWER(@brand))
-                  AND (@comm_group='' OR LOWER(BTRIM(comm.comm_group_name))=LOWER(@comm_group))
+                  AND (cardinality(@product_bu)=0 OR LOWER(BTRIM(product_bu.product_business_unit_name)) IN (SELECT LOWER(filter_value) FROM unnest(@product_bu) AS filter_value))
+                  AND (cardinality(@brand)=0 OR LOWER(BTRIM(brand.brand_name)) IN (SELECT LOWER(filter_value) FROM unnest(@brand) AS filter_value))
+                  AND (cardinality(@comm_group)=0 OR LOWER(BTRIM(comm.comm_group_name)) IN (SELECT LOWER(filter_value) FROM unnest(@comm_group) AS filter_value))
            ))
         """ + (hasKeyword ? "\n" + ListKeywordPredicate : string.Empty);
 
@@ -1511,31 +1858,31 @@ public sealed class EmployeesController(
         NpgsqlCommand command, EmployeeListFilterRequest request, string? keyword)
     {
         command.Parameters.AddWithValue("employee_code", (request.EmployeeCode ?? string.Empty).Trim());
-        command.Parameters.AddWithValue("business_unit", (request.BusinessUnit ?? string.Empty).Trim());
-        command.Parameters.AddWithValue("department", (request.Department ?? string.Empty).Trim());
-        command.Parameters.AddWithValue("position", (request.Position ?? string.Empty).Trim());
+        command.Parameters.AddWithValue("company", NormalizeFilterValues(request.Companies));
+        command.Parameters.AddWithValue("business_unit", NormalizeFilterValues(request.BusinessUnits, request.BusinessUnit));
+        command.Parameters.AddWithValue("department", NormalizeFilterValues(request.Departments, request.Department));
+        command.Parameters.AddWithValue("position", NormalizeFilterValues(request.Positions, request.Position));
         command.Parameters.AddWithValue("extension", (request.InternalExtension ?? string.Empty).Trim());
         command.Parameters.AddWithValue("supervisor", (request.SupervisorName ?? string.Empty).Trim());
-        command.Parameters.AddWithValue("province", (request.ResponsibilityProvince ?? string.Empty).Trim());
-        command.Parameters.AddWithValue("product_bu", (request.ProductBusinessUnit ?? string.Empty).Trim());
-        command.Parameters.AddWithValue("brand", (request.Brand ?? string.Empty).Trim());
-        command.Parameters.AddWithValue("comm_group", (request.CommGroup ?? string.Empty).Trim());
+        command.Parameters.AddWithValue("supervisor_code", (request.SupervisorEmployeeCode ?? string.Empty).Trim());
+        command.Parameters.AddWithValue("province", NormalizeFilterValues(request.ResponsibilityProvinces, request.ResponsibilityProvince));
+        command.Parameters.AddWithValue("product_bu", NormalizeFilterValues(request.ProductBusinessUnits, request.ProductBusinessUnit));
+        command.Parameters.AddWithValue("brand", NormalizeFilterValues(request.Brands, request.Brand));
+        command.Parameters.AddWithValue("comm_group", NormalizeFilterValues(request.CommGroups, request.CommGroup));
         if (!string.IsNullOrEmpty(keyword))
             command.Parameters.AddWithValue("keyword", keyword);
     }
 
-    private async Task<List<string>> ReadDistinctValues(
-        string sql, (string Name, string Value)? parameter, CancellationToken cancellationToken)
-    {
-        IReadOnlyList<(string Name, string Value)> parameters = parameter.HasValue
-            ? [parameter.Value]
-            : [];
-        return await ReadDistinctValuesWithParameters(sql, parameters, cancellationToken);
-    }
+    private static string[] NormalizeFilterValues(IEnumerable<string>? values, string? legacyValue = null) =>
+        (values ?? []).Append(legacyValue ?? string.Empty)
+            .Where(value => !string.IsNullOrWhiteSpace(value))
+            .Select(value => value.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
 
     private async Task<List<string>> ReadDistinctValuesWithParameters(
         string sql,
-        IReadOnlyList<(string Name, string Value)> parameters,
+        IReadOnlyList<(string Name, object Value)> parameters,
         CancellationToken cancellationToken)
     {
         await using var command = dataSource.CreateCommand(sql);
@@ -1562,11 +1909,7 @@ public sealed class EmployeesController(
         }
         if (employee is null)
             return null;
-        await LoadReportingTo(source, employee, cancellationToken);
-        await LoadPersonal(source, employee, cancellationToken);
-        await LoadFamily(source, employee, cancellationToken);
-        await LoadAccounting(source, employee, cancellationToken);
-        await LoadHistories(source, employee, cancellationToken);
+        await LoadEmployeeDetails(source, new Dictionary<long, Employee> { [employee.Id] = employee }, cancellationToken);
         return employee;
     }
 
@@ -1594,39 +1937,72 @@ public sealed class EmployeesController(
         SupervisorEmployeeId = S(reader, 47), LeaveApproverEmployeeId = S(reader, 48),
         Brand = S(reader, 49), Brands = SplitResponsibilityProvinces(S(reader, 49)),
         CommGroup = S(reader, 50), CommGroups = SplitResponsibilityProvinces(S(reader, 50)),
-        Email2 = S(reader, 51)
+        Email2 = S(reader, 51), BuddyEmployeeId = S(reader, 52), LastWorkingDate = D(reader, 53)
     };
 
-    private static async Task LoadReportingTo(NpgsqlDataSource source, Employee employee, CancellationToken token)
+    private async Task<string?> LoadCurrentWorkScheduleDisplay(int employeeId, CancellationToken cancellationToken)
     {
         const string sql = """
+            WITH assignment AS (
+                SELECT master_item_id
+                FROM public.employee_work_schedule_assignments
+                WHERE employee_id = @employee_id AND effective_from <= @today
+                ORDER BY effective_from DESC LIMIT 1
+            ), current_version AS (
+                SELECT version.id
+                FROM assignment
+                JOIN public.work_schedule_versions version ON version.master_item_id = assignment.master_item_id
+                WHERE version.effective_from <= @today
+                ORDER BY version.effective_from DESC LIMIT 1
+            ), time_groups AS (
+                SELECT start_time, end_time, MIN(iso_day_of_week) AS first_day,
+                       MAX(iso_day_of_week) AS last_day, COUNT(*) AS day_count,
+                       STRING_AGG(day_names[iso_day_of_week], '/' ORDER BY iso_day_of_week) AS combined_days,
+                       day_names
+                FROM current_version
+                JOIN public.work_schedule_days day ON day.version_id = current_version.id
+                CROSS JOIN (VALUES (ARRAY['จ.','อ.','พ.','พฤ.','ศ.','ส.','อา.'])) names(day_names)
+                GROUP BY start_time, end_time, day_names
+            )
+            SELECT STRING_AGG(
+                       CASE WHEN first_day = last_day THEN day_names[first_day]
+                            WHEN day_count = last_day - first_day + 1 THEN day_names[first_day] || '–' || day_names[last_day]
+                            ELSE combined_days END
+                       || ' ' || LEFT(start_time::text, 5) || '–' || LEFT(end_time::text, 5),
+                       ', ' ORDER BY first_day
+                   ) || ' น.'
+            FROM time_groups
+            """;
+        await using var command = dataSource.CreateCommand(sql);
+        command.Parameters.AddWithValue("employee_id", (long)employeeId);
+        command.Parameters.AddWithValue("today", DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7)));
+        return await command.ExecuteScalarAsync(cancellationToken) as string;
+    }
+
+    private const string ReportingToSelect = """
             SELECT type.id, type.item_code, type.name_th,
                    COALESCE(approver.employee_code, ''),
                    COALESCE(NULLIF(BTRIM(b.full_name_th), ''),
-                            BTRIM(CONCAT_WS(' ', b.first_name_th, b.last_name_th)), '')
-            FROM public.system_master_items type
+                            BTRIM(CONCAT_WS(' ', b.first_name_th, b.last_name_th)), ''), requested.employee_id
+            FROM unnest(@ids) AS requested(employee_id)
+            CROSS JOIN public.system_master_items type
             LEFT JOIN public.employee_reporting_to relation
-                ON relation.reporting_type_id = type.id AND relation.employee_id = @employee_id
+                ON relation.reporting_type_id = type.id AND relation.employee_id = requested.employee_id
             LEFT JOIN public.employees approver ON approver.id = relation.approver_employee_id
             LEFT JOIN public.employee_basic_info b ON b.employee_id = approver.id
             WHERE type.category_code = 'REPORTING_TO_TYPE' AND type.is_active = TRUE
             ORDER BY type.display_order, type.id
             """;
-        await using var command = source.CreateCommand(sql);
-        command.Parameters.AddWithValue("employee_id", (long)employee.Id);
-        await using var reader = await command.ExecuteReaderAsync(token);
-        while (await reader.ReadAsync(token))
+
+    private static void ReadReportingTo(Employee employee, NpgsqlDataReader reader) =>
+        employee.ReportingToAssignments.Add(new EmployeeReportingTo
         {
-            employee.ReportingToAssignments.Add(new EmployeeReportingTo
-            {
-                ReportingTypeId = reader.GetInt64(0),
-                ReportingTypeCode = reader.GetString(1),
-                ReportingTypeName = reader.GetString(2),
-                ApproverEmployeeCode = reader.GetString(3),
-                ApproverName = reader.GetString(4)
-            });
-        }
-    }
+            ReportingTypeId = reader.GetInt64(0),
+            ReportingTypeCode = reader.GetString(1),
+            ReportingTypeName = reader.GetString(2),
+            ApproverEmployeeCode = reader.GetString(3),
+            ApproverName = reader.GetString(4)
+        });
 
     private static async Task SetReportingTo(
         NpgsqlConnection connection, NpgsqlTransaction transaction, long employeeId,
@@ -1679,9 +2055,7 @@ public sealed class EmployeesController(
             typeId > 0;
     }
 
-    private static async Task LoadPersonal(NpgsqlDataSource source, Employee employee, CancellationToken token)
-    {
-        const string sql = """
+    private const string PersonalSelect = """
             SELECT national_id, birth_date, gender, religion, blood_type, residence_province, current_address,
                    id_card_address, house_registration_address,
                    emergency_contact_name, emergency_contact_phone, emergency_contact_address,
@@ -1693,13 +2067,20 @@ public sealed class EmployeesController(
                    house_registration_postal_code,
                    emergency_contact_province, emergency_contact_district,
                    emergency_contact_subdistrict, emergency_contact_postal_code,
-                   house_registration_same_as_id_card
-            FROM public.employee_personal_info WHERE employee_id = @id
+                   house_registration_same_as_id_card, employee_id
+            FROM public.employee_personal_info
             """;
-        await using var command = source.CreateCommand(sql);
+
+    internal static async Task LoadPersonal(NpgsqlDataSource source, Employee employee, CancellationToken token)
+    {
+        await using var command = source.CreateCommand(PersonalSelect + " WHERE employee_id = @id");
         command.Parameters.AddWithValue("id", (long)employee.Id);
         await using var reader = await command.ExecuteReaderAsync(token);
-        if (!await reader.ReadAsync(token)) return;
+        if (await reader.ReadAsync(token)) ReadPersonal(employee, reader);
+    }
+
+    private static void ReadPersonal(Employee employee, NpgsqlDataReader reader)
+    {
         employee.NationalId = S(reader, 0); employee.BirthDate = D(reader, 1);
         employee.Gender = S(reader, 2); employee.Religion = S(reader, 3); employee.BloodType = S(reader, 4);
         employee.ResidenceProvince = S(reader, 5); employee.CurrentAddress = S(reader, 6);
@@ -1719,21 +2100,18 @@ public sealed class EmployeesController(
         employee.HouseRegistrationSameAsIdCard = reader.GetBoolean(29);
     }
 
-    private static async Task LoadFamily(NpgsqlDataSource source, Employee employee, CancellationToken token)
-    {
-        const string sql = """
+    private const string FamilySelect = """
             SELECT family_member_name, family_relationship, family_phone, family_occupation,
                    marital_status, is_marriage_registered, spouse_title, spouse_name, marriage_date,
                    spouse_has_income, spouse_national_id, spouse_passport_id, spouse_passport_name,
                    spouse_passport_file_name, uneducated_child_count, studying_child_count,
                    life_insurance_amount, parent_support_deduction_amount,
-                   spouse_parent_deduction_amount, current_address_map_url
-            FROM public.employee_family_info WHERE employee_id = @id
+                   spouse_parent_deduction_amount, current_address_map_url, employee_id
+            FROM public.employee_family_info
             """;
-        await using var command = source.CreateCommand(sql);
-        command.Parameters.AddWithValue("id", (long)employee.Id);
-        await using var reader = await command.ExecuteReaderAsync(token);
-        if (!await reader.ReadAsync(token)) return;
+
+    private static void ReadFamily(Employee employee, NpgsqlDataReader reader)
+    {
         employee.FamilyMemberName=S(reader,0); employee.FamilyRelationship=S(reader,1);
         employee.FamilyPhone=S(reader,2); employee.FamilyOccupation=S(reader,3);
         employee.MaritalStatus=S(reader,4); employee.IsMarriageRegistered=B(reader,5);
@@ -1746,19 +2124,15 @@ public sealed class EmployeesController(
         employee.CurrentAddressMapUrl=S(reader,19);
     }
 
-    private static async Task LoadAccounting(NpgsqlDataSource source, Employee employee, CancellationToken token)
-    {
-        const string sql = """
+    private const string AccountingSelect = """
             SELECT bank_name, bank_branch, account_name, account_number,
                    account_type, promptpay_id, social_security_number,
-                   taxpayer_identification_number, salary_account_number
+                   taxpayer_identification_number, salary_account_number, savings_lottery_number, employee_id
             FROM public.employee_accounting_info
-            WHERE employee_id = @id
             """;
-        await using var command = source.CreateCommand(sql);
-        command.Parameters.AddWithValue("id", (long)employee.Id);
-        await using var reader = await command.ExecuteReaderAsync(token);
-        if (!await reader.ReadAsync(token)) return;
+
+    private static void ReadAccounting(Employee employee, NpgsqlDataReader reader)
+    {
         employee.BankName = S(reader, 0);
         employee.BankBranch = S(reader, 1);
         employee.BankAccountName = S(reader, 2);
@@ -1768,31 +2142,61 @@ public sealed class EmployeesController(
         employee.SocialSecurityNumber = S(reader, 6);
         employee.TaxpayerIdentificationNumber = S(reader, 7);
         employee.SalaryAccountNumber = S(reader, 8);
+        employee.SavingsLotteryNumber = S(reader, 9);
     }
 
-    private static async Task LoadHistories(NpgsqlDataSource source, Employee employee, CancellationToken token)
+    private static async Task LoadEmployeeDetails(
+        NpgsqlDataSource source, IReadOnlyDictionary<long, Employee> employees, CancellationToken token)
     {
-        await using (var command = source.CreateCommand("SELECT period_text, business_unit, department_name, position_name, brand_name, comm_group_name, company_name FROM public.employee_work_history WHERE employee_id=@id ORDER BY display_order"))
+        const string employeeFilter = " WHERE employee_id = ANY(@ids)";
+        const string historyOrder = " ORDER BY employee_id, display_order";
+        (string Sql, Action<Employee, NpgsqlDataReader> Read)[] sections =
+        [
+            (ReportingToSelect, ReadReportingTo),
+            (PersonalSelect + employeeFilter, ReadPersonal),
+            (FamilySelect + employeeFilter, ReadFamily),
+            (AccountingSelect + employeeFilter, ReadAccounting),
+            ("SELECT period_text, business_unit, department_name, position_name, brand_name, comm_group_name, company_name, employee_id " +
+                "FROM public.employee_work_history" + employeeFilter + historyOrder,
+                (employee, reader) => employee.WorkHistory.Add(new EmployeeWorkHistoryItem
+                {
+                    Period = S(reader, 0), BusinessUnit = S(reader, 1), Department = S(reader, 2), Position = S(reader, 3),
+                    Brand = S(reader, 4), CommGroup = S(reader, 5), Company = S(reader, 6)
+                })),
+            ("SELECT education_level, institution_name, major_name, graduation_year, employee_id " +
+                "FROM public.employee_education_history" + employeeFilter + historyOrder,
+                (employee, reader) => employee.EducationHistory.Add(new EmployeeEducationItem
+                {
+                    Level = S(reader, 0), Institution = S(reader, 1), Major = S(reader, 2), GraduationYear = S(reader, 3)
+                })),
+            ("SELECT course_name, training_period, location_name, expense, certificate, exam_fee, employee_id " +
+                "FROM public.employee_training_history" + employeeFilter + historyOrder,
+                (employee, reader) => employee.TrainingHistory.Add(new EmployeeTrainingItem
+                {
+                    CourseName = S(reader, 0), TrainingPeriod = S(reader, 1), Location = S(reader, 2),
+                    Expense = M(reader, 3), Certificate = S(reader, 4), ExamFee = M(reader, 5)
+                }))
+        ];
+
+        var ids = employees.Keys.ToArray();
+        await using var connection = await source.OpenConnectionAsync(token);
+        await using var batch = new NpgsqlBatch(connection);
+        foreach (var section in sections)
         {
-            command.Parameters.AddWithValue("id", (long)employee.Id);
-            await using var reader = await command.ExecuteReaderAsync(token);
-            while (await reader.ReadAsync(token)) employee.WorkHistory.Add(new EmployeeWorkHistoryItem
-            {
-                Period=S(reader,0), BusinessUnit=S(reader,1), Department=S(reader,2),
-                Position=S(reader,3), Brand=S(reader,4), CommGroup=S(reader,5), Company=S(reader,6)
-            });
+            var command = new NpgsqlBatchCommand(section.Sql);
+            command.Parameters.AddWithValue("ids", ids);
+            batch.BatchCommands.Add(command);
         }
-        await using (var command = source.CreateCommand("SELECT education_level, institution_name, major_name, graduation_year FROM public.employee_education_history WHERE employee_id=@id ORDER BY display_order"))
+
+        await using var reader = await batch.ExecuteReaderAsync(token);
+        for (var index = 0; index < sections.Length; index++)
         {
-            command.Parameters.AddWithValue("id", (long)employee.Id);
-            await using var reader = await command.ExecuteReaderAsync(token);
-            while (await reader.ReadAsync(token)) employee.EducationHistory.Add(new EmployeeEducationItem { Level=S(reader,0), Institution=S(reader,1), Major=S(reader,2), GraduationYear=S(reader,3) });
-        }
-        await using (var command = source.CreateCommand("SELECT course_name, training_period, location_name, expense, certificate, exam_fee FROM public.employee_training_history WHERE employee_id=@id ORDER BY display_order"))
-        {
-            command.Parameters.AddWithValue("id", (long)employee.Id);
-            await using var reader = await command.ExecuteReaderAsync(token);
-            while (await reader.ReadAsync(token)) employee.TrainingHistory.Add(new EmployeeTrainingItem { CourseName=S(reader,0), TrainingPeriod=S(reader,1), Location=S(reader,2), Expense=M(reader,3), Certificate=S(reader,4), ExamFee=M(reader,5) });
+            if (index > 0 && !await reader.NextResultAsync(token))
+                throw new InvalidOperationException("An employee detail result set was missing.");
+
+            var employeeIdOrdinal = reader.GetOrdinal("employee_id");
+            while (await reader.ReadAsync(token))
+                sections[index].Read(employees[reader.GetInt64(employeeIdOrdinal)], reader);
         }
     }
 
@@ -1811,10 +2215,10 @@ public sealed class EmployeesController(
             """;
         await using (var command = new NpgsqlCommand(basic,c,t)) { command.Parameters.AddWithValue("id",(long)e.Id); Add(command,"title",e.Title); Add(command,"first",e.FirstName); Add(command,"last",e.LastName); Add(command,"thai",e.ThaiFullName); Add(command,"english",e.EnglishFullName); Add(command,"nickname",e.Nickname); Add(command,"lotus_notes_email",e.LotusNotesEmail); Add(command,"email",e.Email); Add(command,"mobile",e.PersonalMobile); Add(command,"home",e.HomePhone); Add(command,"image",e.ProfileImageDataUrl); await command.ExecuteNonQueryAsync(token); }
         const string company = """
-            INSERT INTO public.employee_company_info(employee_id,email2,company_name,business_unit,division,department,section_name,position_name,job_code,supervisor_name,supervisor_employee_id,leave_approver_name,leave_approver_employee_id,functional_supervisor_name,buddy_name,employment_type,work_schedule,work_location,employee_status,internal_extension,direct_phone,company_mobile,mac_address,branch_code,branch_name,responsibility_province,checklist_type,products_responsible,start_date,appointment_date,provident_fund_start_date,work_experience_type,has_company_parking,can_travel_upcountry,exclude_attendance_calculation)
-            VALUES(@id,@email2,@company,@bu,@division,@department,@section,@position,@job,@supervisor,@supervisor_employee_id,@approver,@leave_approver_employee_id,@functional,@buddy,@employment,@schedule,@location,@status,@extension,@direct,@company_mobile,@mac,@branch_code,@branch_name,@province,@checklist,@products,@start,@appointment,@fund,@experience,@parking,@travel,@exclude_attendance)
+            INSERT INTO public.employee_company_info(employee_id,email2,company_name,business_unit,division,department,section_name,position_name,job_code,supervisor_name,supervisor_employee_id,leave_approver_name,leave_approver_employee_id,functional_supervisor_name,buddy_name,buddy_employee_id,employment_type,work_schedule,work_location,employee_status,internal_extension,direct_phone,company_mobile,mac_address,branch_code,branch_name,responsibility_province,checklist_type,products_responsible,start_date,appointment_date,provident_fund_start_date,work_experience_type,has_company_parking,can_travel_upcountry,exclude_attendance_calculation)
+            VALUES(@id,@email2,@company,@bu,@division,@department,@section,@position,@job,@supervisor,@supervisor_employee_id,@approver,@leave_approver_employee_id,@functional,@buddy,@buddy_employee_id,@employment,@schedule,@location,@status,@extension,@direct,@company_mobile,@mac,@branch_code,@branch_name,@province,@checklist,@products,@start,@appointment,@fund,@experience,@parking,@travel,@exclude_attendance)
             """;
-        await using (var command = new NpgsqlCommand(company,c,t)) { command.Parameters.AddWithValue("id",(long)e.Id); Add(command,"email2",e.Email2); Add(command,"company",e.Company); Add(command,"bu",e.BusinessUnit); Add(command,"division",e.Division); Add(command,"department",e.Department); Add(command,"section",e.Section); Add(command,"position",e.Position); Add(command,"job",e.JobCode); Add(command,"supervisor",e.SupervisorName); Add(command,"supervisor_employee_id",e.SupervisorEmployeeId); Add(command,"approver",e.LeaveApproverName); Add(command,"leave_approver_employee_id",e.LeaveApproverEmployeeId); Add(command,"functional",e.FunctionalSupervisorName); Add(command,"buddy",e.BuddyName); Add(command,"employment",e.EmploymentType); Add(command,"schedule",e.WorkSchedule); Add(command,"location",e.WorkLocation); Add(command,"status",e.EmployeeStatus); Add(command,"extension",e.InternalExtension); Add(command,"direct",e.DirectPhone); Add(command,"company_mobile",e.CompanyMobile); Add(command,"mac",e.MacAddress); Add(command,"branch_code",e.BranchCode); Add(command,"branch_name",e.BranchName); Add(command,"province",JoinResponsibilityProvinces(e.ResponsibilityProvinces,e.ResponsibilityProvince)); Add(command,"checklist",e.ChecklistType); Add(command,"products",e.ProductsResponsible); AddDate(command,"start",e.StartDate==default?null:e.StartDate); AddDate(command,"appointment",e.AppointmentDate); AddDate(command,"fund",e.ProvidentFundStartDate); Add(command,"experience",e.WorkExperienceType); AddBoolean(command,"parking",e.HasCompanyParking); AddBoolean(command,"travel",e.CanTravelUpcountry); command.Parameters.AddWithValue("exclude_attendance",e.ExcludeAttendanceCalculation); await command.ExecuteNonQueryAsync(token); }
+        await using (var command = new NpgsqlCommand(company,c,t)) { command.Parameters.AddWithValue("id",(long)e.Id); Add(command,"email2",e.Email2); Add(command,"company",e.Company); Add(command,"bu",e.BusinessUnit); Add(command,"division",e.Division); Add(command,"department",e.Department); Add(command,"section",e.Section); Add(command,"position",e.Position); Add(command,"job",e.JobCode); Add(command,"supervisor",e.SupervisorName); Add(command,"supervisor_employee_id",e.SupervisorEmployeeId); Add(command,"approver",e.LeaveApproverName); Add(command,"leave_approver_employee_id",e.LeaveApproverEmployeeId); Add(command,"functional",e.FunctionalSupervisorName); Add(command,"buddy",e.BuddyName); Add(command,"buddy_employee_id",e.BuddyEmployeeId); Add(command,"employment",e.EmploymentType); Add(command,"schedule",e.WorkSchedule); Add(command,"location",e.WorkLocation); Add(command,"status",e.EmployeeStatus); Add(command,"extension",e.InternalExtension); Add(command,"direct",e.DirectPhone); Add(command,"company_mobile",e.CompanyMobile); Add(command,"mac",e.MacAddress); Add(command,"branch_code",e.BranchCode); Add(command,"branch_name",e.BranchName); Add(command,"province",JoinResponsibilityProvinces(e.ResponsibilityProvinces,e.ResponsibilityProvince)); Add(command,"checklist",e.ChecklistType); Add(command,"products",e.ProductsResponsible); AddDate(command,"start",e.StartDate==default?null:e.StartDate); AddDate(command,"appointment",e.AppointmentDate); AddDate(command,"fund",e.ProvidentFundStartDate); Add(command,"experience",e.WorkExperienceType); AddBoolean(command,"parking",e.HasCompanyParking); AddBoolean(command,"travel",e.CanTravelUpcountry); command.Parameters.AddWithValue("exclude_attendance",e.ExcludeAttendanceCalculation); await command.ExecuteNonQueryAsync(token); }
         const string personal = """
             INSERT INTO public.employee_personal_info(
                 employee_id,national_id,birth_date,gender,religion,blood_type,
@@ -1833,7 +2237,37 @@ public sealed class EmployeesController(
             """;
         await using (var command = new NpgsqlCommand(personal,c,t)) { command.Parameters.AddWithValue("id",(long)e.Id); Add(command,"national_id",e.NationalId); AddDate(command,"birth_date",e.BirthDate); Add(command,"gender",e.Gender); Add(command,"religion",e.Religion); Add(command,"blood",e.BloodType); Add(command,"province",e.ResidenceProvince); Add(command,"district",e.ResidenceDistrict); Add(command,"subdistrict",e.ResidenceSubdistrict); Add(command,"postal_code",e.ResidencePostalCode); Add(command,"current",e.CurrentAddress); Add(command,"id_address",e.IdCardSameAsCurrent?e.CurrentAddress:e.IdCardAddress); command.Parameters.AddWithValue("id_same",e.IdCardSameAsCurrent); Add(command,"id_province",e.IdCardSameAsCurrent?e.ResidenceProvince:e.IdCardProvince); Add(command,"id_district",e.IdCardSameAsCurrent?e.ResidenceDistrict:e.IdCardDistrict); Add(command,"id_subdistrict",e.IdCardSameAsCurrent?e.ResidenceSubdistrict:e.IdCardSubdistrict); Add(command,"id_postal",e.IdCardSameAsCurrent?e.ResidencePostalCode:e.IdCardPostalCode); Add(command,"house",e.HouseRegistrationSameAsCurrent?e.CurrentAddress:e.HouseRegistrationAddress); command.Parameters.AddWithValue("house_same",e.HouseRegistrationSameAsCurrent); Add(command,"house_province",e.HouseRegistrationSameAsCurrent?e.ResidenceProvince:e.HouseRegistrationProvince); Add(command,"house_district",e.HouseRegistrationSameAsCurrent?e.ResidenceDistrict:e.HouseRegistrationDistrict); Add(command,"house_subdistrict",e.HouseRegistrationSameAsCurrent?e.ResidenceSubdistrict:e.HouseRegistrationSubdistrict); Add(command,"house_postal",e.HouseRegistrationSameAsCurrent?e.ResidencePostalCode:e.HouseRegistrationPostalCode); Add(command,"emergency",e.EmergencyContactName); Add(command,"phone",e.EmergencyContactPhone); Add(command,"emergency_address",e.EmergencyContactAddress); Add(command,"emergency_province",e.EmergencyContactProvince); Add(command,"emergency_district",e.EmergencyContactDistrict); Add(command,"emergency_subdistrict",e.EmergencyContactSubdistrict); Add(command,"emergency_postal_code",e.EmergencyContactPostalCode); await command.ExecuteNonQueryAsync(token); }
         await using (var command = new NpgsqlCommand("INSERT INTO public.employee_family_info(employee_id,marital_status,family_member_name,family_relationship,family_phone,family_occupation,current_address_map_url) VALUES(@id,@marital,@name,@relationship,@phone,@occupation,@map)",c,t)) { command.Parameters.AddWithValue("id",(long)e.Id); Add(command,"marital",e.MaritalStatus); Add(command,"name",e.FamilyMemberName); Add(command,"relationship",e.FamilyRelationship); Add(command,"phone",e.FamilyPhone); Add(command,"occupation",e.FamilyOccupation); Add(command,"map",e.CurrentAddressMapUrl); await command.ExecuteNonQueryAsync(token); }
-        await using (var command = new NpgsqlCommand("INSERT INTO public.employee_accounting_info(employee_id,bank_name,bank_branch,account_name,account_number,account_type,promptpay_id,social_security_number,taxpayer_identification_number,salary_account_number) VALUES(@id,@bank,@branch,@account_name,@account_number,@account_type,@promptpay,@social_security,@taxpayer_id,@salary_account)",c,t)) { command.Parameters.AddWithValue("id",(long)e.Id); Add(command,"bank",e.BankName); Add(command,"branch",e.BankBranch); Add(command,"account_name",e.BankAccountName); Add(command,"account_number",e.BankAccountNumber); Add(command,"account_type",e.BankAccountType); Add(command,"promptpay",e.PromptPayId); Add(command,"social_security",e.SocialSecurityNumber); Add(command,"taxpayer_id",e.TaxpayerIdentificationNumber); Add(command,"salary_account",e.SalaryAccountNumber); await command.ExecuteNonQueryAsync(token); }
+        await InsertAccountingInfo(c, t, e.Id, e, token);
+    }
+
+    internal static async Task InsertAccountingInfo(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, long id, Employee employee,
+        CancellationToken cancellationToken)
+    {
+        await using (var command = new NpgsqlCommand("""
+            INSERT INTO public.employee_accounting_info
+                (employee_id, bank_name, bank_branch, account_name, account_number,
+                 account_type, promptpay_id, social_security_number, taxpayer_identification_number,
+                 salary_account_number, savings_lottery_number)
+            VALUES
+                (@id, @bank, @branch, @account_name, @account_number,
+                 @account_type, @promptpay, @social_security, @taxpayer_id,
+                 @salary_account, @savings_lottery)
+            """, connection, transaction))
+        {
+            command.Parameters.AddWithValue("id", id);
+            Add(command, "bank", employee.BankName);
+            Add(command, "branch", employee.BankBranch);
+            Add(command, "account_name", employee.BankAccountName);
+            Add(command, "account_number", employee.BankAccountNumber);
+            Add(command, "account_type", employee.BankAccountType);
+            Add(command, "promptpay", employee.PromptPayId);
+            Add(command, "social_security", employee.SocialSecurityNumber);
+            Add(command, "taxpayer_id", employee.TaxpayerIdentificationNumber);
+            Add(command, "salary_account", employee.SalaryAccountNumber);
+            Add(command, "savings_lottery", employee.SavingsLotteryNumber);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
     }
 
     private static async Task ReplaceHistories(NpgsqlConnection c, NpgsqlTransaction t, int id, Employee e, CancellationToken token)
@@ -2005,7 +2439,15 @@ public sealed class EmployeesController(
             "internal.leaveApprover" => "UPDATE public.employee_company_info SET leave_approver_name=@value WHERE employee_id=@id",
             "internal.leaveApproverEmployeeId" => "UPDATE public.employee_company_info SET leave_approver_employee_id=@value WHERE employee_id=@id",
             "internal.functionalSupervisor" => "UPDATE public.employee_company_info SET functional_supervisor_name=@value WHERE employee_id=@id",
-            "internal.buddy" => "UPDATE public.employee_company_info SET buddy_name=@value WHERE employee_id=@id",
+            "internal.buddy" => "UPDATE public.employee_company_info SET buddy_name=@value, buddy_employee_id=NULL WHERE employee_id=@id",
+            "internal.buddyEmployeeId" => """
+                UPDATE public.employee_company_info
+                SET buddy_employee_id = NULLIF(@value, ''),
+                    buddy_name = (SELECT b.full_name_th FROM public.employees e
+                                  LEFT JOIN public.employee_basic_info b ON b.employee_id=e.id
+                                  WHERE e.employee_code = NULLIF(@value, ''))
+                WHERE employee_id=@id
+                """,
             "internal.employmentType" => "UPDATE public.employee_company_info SET employment_type=@value WHERE employee_id=@id",
             "internal.workSchedule" => "UPDATE public.employee_company_info SET work_schedule=@value WHERE employee_id=@id",
             "internal.workLocation" => "UPDATE public.employee_company_info SET work_location=@value WHERE employee_id=@id",
@@ -2018,7 +2460,6 @@ public sealed class EmployeesController(
             "internal.checklistType" => "UPDATE public.employee_company_info SET checklist_type=@value WHERE employee_id=@id",
             "internal.productsResponsible" => "UPDATE public.employee_company_info SET products_responsible=@value WHERE employee_id=@id",
             "internal.workExperienceType" => "UPDATE public.employee_company_info SET work_experience_type=@value WHERE employee_id=@id",
-            "internal.employeeStatus" => "UPDATE public.employee_company_info SET employee_status=@value WHERE employee_id=@id",
             "family.maritalStatus" => "UPDATE public.employee_family_info SET marital_status=@value WHERE employee_id=@id",
             "family.spouseName" => "UPDATE public.employee_family_info SET spouse_name=@value WHERE employee_id=@id",
             "family.spouseNationalId" => "UPDATE public.employee_family_info SET spouse_national_id=@value WHERE employee_id=@id",
@@ -2058,7 +2499,6 @@ public sealed class EmployeesController(
             "internal.providentFundStartDate" => "UPDATE public.employee_company_info SET provident_fund_start_date=NULLIF(@value, '')::date WHERE employee_id=@id",
             "internal.hasCompanyParking" => "UPDATE public.employee_company_info SET has_company_parking=NULLIF(@value, '')::boolean WHERE employee_id=@id",
             "internal.canTravelUpcountry" => "UPDATE public.employee_company_info SET can_travel_upcountry=NULLIF(@value, '')::boolean WHERE employee_id=@id",
-            "internal.excludeAttendance" => "UPDATE public.employee_company_info SET exclude_attendance_calculation=NULLIF(@value, '')::boolean WHERE employee_id=@id",
             _ => null
         };
         if (typedSql is not null)
@@ -2186,30 +2626,10 @@ public sealed class EmployeesController(
             authenticatedEmployeeId, "EMPLOYEES", action, cancellationToken);
 
     private async Task<bool> CanViewPersonalDocuments(
-        int employeeId,
         string? authenticatedEmployeeId,
-        CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(authenticatedEmployeeId))
-            return false;
-
-        const string ownerSql = """
-            SELECT EXISTS (
-                SELECT 1
-                FROM public.employees
-                WHERE id = @employee_id
-                  AND employee_code = @authenticated_employee_id
-            )
-            """;
-        await using var command = dataSource.CreateCommand(ownerSql);
-        command.Parameters.AddWithValue("employee_id", employeeId);
-        command.Parameters.AddWithValue("authenticated_employee_id", authenticatedEmployeeId);
-        if ((bool?)await command.ExecuteScalarAsync(cancellationToken) == true)
-            return true;
-
-        return await HasEmployeeAction(
-            authenticatedEmployeeId, "VIEW_PERSONAL_DOCUMENTS", cancellationToken);
-    }
+        CancellationToken cancellationToken) =>
+        await HasEmployeeAction(authenticatedEmployeeId, "VIEW_PERSONAL_DOCUMENTS", cancellationToken) ||
+        await CanManagePersonalDocuments(authenticatedEmployeeId, cancellationToken);
 
     private async Task<string> ResolveEmployeeName(
         string employeeId,
@@ -2295,6 +2715,7 @@ public sealed class EmployeesController(
                 AddChange("internal.department", "แผนก", existing.Department, submitted.Department);
                 AddChange("internal.position", "ตำแหน่ง", existing.Position, submitted.Position);
                 AddChange("internal.supervisor", "หัวหน้างาน", existing.SupervisorName, submitted.SupervisorName);
+                AddChange("internal.supervisorEmployeeId", "รหัสหัวหน้างาน", existing.SupervisorEmployeeId, submitted.SupervisorEmployeeId);
                 AddChange("internal.leaveApprover", "Reporting To (Leave Approve)", existing.LeaveApproverName, submitted.LeaveApproverName);
                 foreach (var assignment in submitted.ReportingToAssignments.Where(item => item.ReportingTypeCode != "LEAVE_APPROVE"))
                 {
@@ -2303,6 +2724,7 @@ public sealed class EmployeesController(
                         oldCode, assignment.ApproverEmployeeCode);
                 }
                 AddChange("internal.buddy", "Buddy", existing.BuddyName, submitted.BuddyName);
+                AddChange("internal.buddyEmployeeId", "รหัส Buddy", existing.BuddyEmployeeId ?? string.Empty, submitted.BuddyEmployeeId ?? string.Empty);
                 AddChange("internal.workSchedule", "เวลาทำงานในโปรแกรมดึงเวลาทำงาน", existing.WorkSchedule, submitted.WorkSchedule);
                 AddChange("internal.extension", "Ext. ภายใน", existing.InternalExtension, submitted.InternalExtension);
                 AddChange("internal.directPhone", "เบอร์โทรสายตรง", existing.DirectPhone, submitted.DirectPhone);
@@ -2318,6 +2740,7 @@ public sealed class EmployeesController(
                 AddChange("internal.hasCompanyParking", "บริษัทมีที่จอดรถให้", existing.HasCompanyParking, submitted.HasCompanyParking);
                 AddChange("internal.canTravelUpcountry", "สามารถเดินทางไปต่างจังหวัดได้", existing.CanTravelUpcountry, submitted.CanTravelUpcountry);
                 AddChange("internal.employeeStatus", "สถานะพนักงาน", existing.EmployeeStatus, submitted.EmployeeStatus);
+                AddChange("internal.lastWorkingDate", "วันสุดท้ายที่ปฏิบัตงาน", existing.LastWorkingDate, submitted.LastWorkingDate);
                 AddChange("internal.excludeAttendance", "ไม่ต้องคำนวณการมาทำงาน", existing.ExcludeAttendanceCalculation, submitted.ExcludeAttendanceCalculation);
                 break;
             case "accounting":
@@ -2330,11 +2753,18 @@ public sealed class EmployeesController(
                 AddChange("accounting.socialSecurityNumber", "เลขที่บัตรประกันสังคม", existing.SocialSecurityNumber, submitted.SocialSecurityNumber);
                 AddChange("accounting.taxpayerIdentificationNumber", "เลขประจำตัวผู้เสียภาษี", existing.TaxpayerIdentificationNumber, submitted.TaxpayerIdentificationNumber);
                 AddChange("accounting.salaryAccountNumber", "เลขที่บัญชีรับเงินเดือน", existing.SalaryAccountNumber, submitted.SalaryAccountNumber);
+                if (submitted.SavingsLotteryNumber is not null)
+                    AddChange("accounting.savingsLotteryNumber", "เลขสลากออมสิน", existing.SavingsLotteryNumber, submitted.SavingsLotteryNumber);
                 break;
             case "work":
                 AddChange("work.history", "รายการประวัติการทำงาน",
                     JsonSerializer.Serialize(existing.WorkHistory ?? []),
                     JsonSerializer.Serialize(submitted.WorkHistory ?? []));
+                break;
+            case "education":
+                AddChange("education.history", "รายการประวัติการศึกษา",
+                    JsonSerializer.Serialize(existing.EducationHistory ?? []),
+                    JsonSerializer.Serialize(submitted.EducationHistory ?? []));
                 break;
             case "training":
                 AddChange("training.history", "รายการประวัติการอบรม & สัมมนา",

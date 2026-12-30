@@ -180,8 +180,10 @@ public sealed class AttendanceEventOutlookSyncService(
             ["body"] = new { contentType = "HTML", content = body },
             ["start"] = new { dateTime = $"{date}T{item.StartTime:HH:mm:ss}", timeZone = TimeZone },
             ["end"] = new { dateTime = $"{date}T{item.EndTime:HH:mm:ss}", timeZone = TimeZone },
-            ["showAs"] = item.EventType == "WORK_FROM_HOME" ? "workingElsewhere" : "busy",
-            ["sensitivity"] = "private",
+            ["showAs"] = item.EventType is "WORK_FROM_HOME" or "WORK_FROM_HOME_NOT_FULL"
+                ? "workingElsewhere"
+                : "busy",
+            ["sensitivity"] = "normal",
             ["isReminderOn"] = false
         };
         if (!string.IsNullOrWhiteSpace(transactionId)) result["transactionId"] = transactionId;

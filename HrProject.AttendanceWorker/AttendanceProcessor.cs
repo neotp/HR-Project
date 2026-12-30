@@ -12,12 +12,21 @@ public sealed class AttendanceProcessor(
     HistoricalAttendanceSources historicalSources,
     ILogger<AttendanceProcessor> logger)
 {
+    private const string MiddayLeaveReviewReason = "รอตรวจสอบข้อมูลลาระหว่างวัน";
     private readonly AttendanceWorkerOptions settings = options.Value;
+    private bool initializedReviewMaintenance;
 
     public async Task RecalculateAsync(HashSet<AttendanceKey> affected, CancellationToken token)
     {
         var minimumWorkDate = GetMinimumWorkDate();
-        var queued = await AddQueuedRecalculations(affected, token);
+        if (!initializedReviewMaintenance)
+        {
+            await ClearLegacyMiddayReviewFlags(minimumWorkDate, token);
+            await ClosePreviouslyResolvedDisputes(minimumWorkDate, token);
+            initializedReviewMaintenance = true;
+        }
+
+        var queued = await AddQueuedRecalculations(affected, minimumWorkDate, token);
         var today = DateOnly.FromDateTime(LocalNow());
         var yesterday = today.AddDays(-1);
         // Attendance is a result of an elapsed work day. Calendar changes may
@@ -31,10 +40,8 @@ public sealed class AttendanceProcessor(
         // Old status values are recalculated once and disappear from this query.
         await AddLegacyStatusRecords(affected, token);
         await KeepEligibleEmployeesOnly(affected, token);
-        // The reset cutoff limits automatic historical rebuilding, not an
-        // explicit recalculation requested by a newly approved/edited leave.
         if (minimumWorkDate is not null)
-            affected.RemoveWhere(key => key.WorkDate < minimumWorkDate && !queued.ContainsKey(key));
+            affected.RemoveWhere(key => key.WorkDate < minimumWorkDate);
         if (settings.RawScanCutoff(today) is { } cutoff)
             affected.RemoveWhere(key => key.WorkDate < cutoff && !queued.ContainsKey(key));
 
@@ -46,7 +53,7 @@ public sealed class AttendanceProcessor(
             var isQueued = queued.TryGetValue(key, out var requestedAt);
             try
             {
-                await RecalculateOne(key, token, allowBeforeMinimumWorkDate: isQueued);
+                await RecalculateOne(key, token);
                 if (isQueued)
                     await CompleteQueuedRecalculation(key, requestedAt, token);
             }
@@ -59,6 +66,79 @@ public sealed class AttendanceProcessor(
                     await FailQueuedRecalculation(key, requestedAt, exception.Message, token);
             }
         }
+    }
+
+    private async Task ClosePreviouslyResolvedDisputes(DateOnly? minimumWorkDate, CancellationToken token)
+    {
+        // Reuse the saved result for older normal days; queued days use the fresh calculation.
+        const string sql = """
+            WITH resolved AS MATERIALIZED (
+                SELECT daily.id
+                FROM public.attendance_daily_records daily
+                WHERE daily.calculated_status = 'PRESENT' AND daily.final_status = 'PRESENT'
+                  AND daily.calculated_late_minutes = 0 AND daily.calculated_missing_minutes = 0
+                  AND daily.late_minutes = 0 AND daily.missing_minutes = 0
+                  AND daily.work_date < @today AND (@minimum_date IS NULL OR daily.work_date >= @minimum_date)
+                  AND EXISTS (
+                      SELECT 1 FROM public.attendance_responses response
+                      JOIN public.attendance_response_issues issue ON issue.attendance_response_id = response.id
+                      WHERE response.attendance_daily_id = daily.id AND response.status = 'SUBMITTED'
+                        AND issue.status = 'SUBMITTED'
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM public.attendance_recalculation_queue queue
+                      WHERE queue.employee_id = daily.employee_id AND queue.work_date = daily.work_date
+                  )
+                ORDER BY daily.id
+                FOR UPDATE OF daily
+            )
+            UPDATE public.attendance_daily_records daily
+            SET requires_review = public.sync_attendance_disputes(daily.id, 'PRESENT', 'PRESENT', 0, 0),
+                review_reason = CASE WHEN daily.review_reason = 'มีข้อโต้แย้งรอตรวจสอบ'
+                    THEN 'มาปกติ' ELSE daily.review_reason END,
+                updated_at = CURRENT_TIMESTAMP
+            FROM resolved
+            WHERE daily.id = resolved.id
+            """;
+        await using var command = dataSource.CreateCommand(sql);
+        command.Parameters.AddWithValue("today", DateOnly.FromDateTime(LocalNow()));
+        command.Parameters.Add(new NpgsqlParameter<DateOnly?>("minimum_date", minimumWorkDate)
+            { NpgsqlDbType = NpgsqlDbType.Date });
+        await command.ExecuteNonQueryAsync(token);
+    }
+
+    private async Task ClearLegacyMiddayReviewFlags(DateOnly? minimumWorkDate, CancellationToken token)
+    {
+        // Correct the old review flag in place so historical attendance can keep its original scan data.
+        const string sql = """
+            UPDATE public.attendance_daily_records daily
+            SET requires_review = FALSE,
+                review_reason = COALESCE(NULLIF(REPLACE(REPLACE(daily.review_reason,
+                    ' · ' || @midday_reason, ''), @midday_reason, ''), ''), 'มาปกติ'),
+                calculation_detail = CASE
+                    WHEN strpos(daily.calculation_detail->>'Reason', @midday_reason) > 0
+                    THEN jsonb_set(daily.calculation_detail, '{Reason}', to_jsonb(COALESCE(NULLIF(REPLACE(REPLACE(
+                        daily.calculation_detail->>'Reason', ' · ' || @midday_reason, ''), @midday_reason, ''), ''), 'มาปกติ')))
+                    ELSE daily.calculation_detail END,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE daily.requires_review AND daily.final_status = 'PRESENT'
+              AND NOT EXISTS (
+                  SELECT 1 FROM public.local_pgs_sales_promoter_employees excluded
+                  WHERE excluded.employee_id = daily.employee_id
+              )
+              AND (@minimum_date IS NULL OR daily.work_date >= @minimum_date)
+              AND daily.late_minutes = 0 AND daily.missing_minutes = 0
+              AND strpos(daily.review_reason, @midday_reason) > 0
+              AND NOT EXISTS (
+                  SELECT 1 FROM public.attendance_responses response
+                  WHERE response.attendance_daily_id = daily.id AND response.status = 'SUBMITTED'
+              )
+            """;
+        await using var command = dataSource.CreateCommand(sql);
+        command.Parameters.AddWithValue("midday_reason", MiddayLeaveReviewReason);
+        command.Parameters.Add("minimum_date", NpgsqlDbType.Date).Value = (object?)minimumWorkDate ?? DBNull.Value;
+        var cleared = await command.ExecuteNonQueryAsync(token);
+        logger.LogInformation("Cleared midday-leave review flags for {Count} normal attendance records", cleared);
     }
 
     public async Task RecalculateDateOnlyAsync(DateOnly workDate, CancellationToken token)
@@ -89,11 +169,13 @@ public sealed class AttendanceProcessor(
     public async Task RecalculateImportedCameraScansAsync(
         HashSet<AttendanceKey> affected, CancellationToken token)
     {
+        if (GetMinimumWorkDate() is { } minimumWorkDate)
+            affected.RemoveWhere(key => key.WorkDate < minimumWorkDate);
         await KeepEligibleEmployeesOnly(affected, token);
         var failures = 0;
         foreach (var key in affected.OrderBy(key => key.WorkDate).ThenBy(key => key.EmployeeId))
         {
-            try { await RecalculateOne(key, token, allowBeforeMinimumWorkDate: true); }
+            try { await RecalculateOne(key, token); }
             catch (Exception exception)
             {
                 failures++;
@@ -109,6 +191,8 @@ public sealed class AttendanceProcessor(
 
     public async Task FinalizeExistingDateAsync(DateOnly workDate, CancellationToken token)
     {
+        if (GetMinimumWorkDate() is { } minimumWorkDate && workDate < minimumWorkDate)
+            throw new InvalidOperationException("Attendance before MinimumWorkDate is preserved from the historical import.");
         if (workDate >= DateOnly.FromDateTime(LocalNow()))
             throw new InvalidOperationException("Existing attendance can only be finalized after its Bangkok work date has ended.");
 
@@ -134,7 +218,7 @@ public sealed class AttendanceProcessor(
         var failures = 0;
         foreach (var key in affected.OrderBy(key => key.EmployeeId))
         {
-            try { await RecalculateOne(key, token, allowBeforeMinimumWorkDate: true); }
+            try { await RecalculateOne(key, token); }
             catch (Exception exception)
             {
                 failures++;
@@ -160,17 +244,22 @@ public sealed class AttendanceProcessor(
     }
 
     private async Task<Dictionary<AttendanceKey, DateTime>> AddQueuedRecalculations(
-        HashSet<AttendanceKey> affected, CancellationToken token)
+        HashSet<AttendanceKey> affected, DateOnly? minimumWorkDate, CancellationToken token)
     {
         await using var command = dataSource.CreateCommand("""
+            WITH discarded AS (
+                DELETE FROM public.attendance_recalculation_queue WHERE work_date < @minimum_date
+            )
             SELECT employee_id, work_date, requested_at
             FROM public.attendance_recalculation_queue
-            WHERE attempts < 10 OR (
+            WHERE (@minimum_date IS NULL OR work_date >= @minimum_date)
+              AND (attempts < 10 OR (
                 @historical_enabled AND requested_at <= CURRENT_TIMESTAMP - INTERVAL '15 minutes'
-            )
+              ))
             ORDER BY requested_at, employee_id, work_date
             LIMIT 1000
             """);
+        command.Parameters.Add("minimum_date", NpgsqlDbType.Date).Value = (object?)minimumWorkDate ?? DBNull.Value;
         command.Parameters.AddWithValue("historical_enabled", settings.RawScanRetentionDays.HasValue);
         var queued = new Dictionary<AttendanceKey, DateTime>();
         await using var reader = await command.ExecuteReaderAsync(token);
@@ -244,6 +333,10 @@ public sealed class AttendanceProcessor(
             LEFT JOIN public.employee_company_info company ON company.employee_id = employee.id
             WHERE employee.is_active = TRUE
               AND COALESCE(company.exclude_attendance_calculation, FALSE) = FALSE
+              AND NOT EXISTS (
+                  SELECT 1 FROM public.local_pgs_sales_promoter_employees excluded
+                  WHERE excluded.employee_id = employee.employee_code
+              )
             """);
         await using var reader = await command.ExecuteReaderAsync(token);
         while (await reader.ReadAsync(token))
@@ -273,6 +366,10 @@ public sealed class AttendanceProcessor(
             LEFT JOIN public.employee_company_info company ON company.employee_id = employee.id
             WHERE employee.is_active = TRUE
               AND COALESCE(company.exclude_attendance_calculation, FALSE) = FALSE
+              AND NOT EXISTS (
+                  SELECT 1 FROM public.local_pgs_sales_promoter_employees excluded
+                  WHERE excluded.employee_id = employee.employee_code
+              )
             """);
         var eligible = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         await using var reader = await command.ExecuteReaderAsync(token);
@@ -284,11 +381,10 @@ public sealed class AttendanceProcessor(
         affected.RemoveWhere(key => !eligible.Contains(key.EmployeeId));
     }
 
-    private async Task RecalculateOne(AttendanceKey key, CancellationToken token,
-        bool allowBeforeMinimumWorkDate = false)
+    private async Task RecalculateOne(AttendanceKey key, CancellationToken token)
     {
         var minimumWorkDate = GetMinimumWorkDate();
-        if (!allowBeforeMinimumWorkDate && minimumWorkDate is not null && key.WorkDate < minimumWorkDate)
+        if (minimumWorkDate is not null && key.WorkDate < minimumWorkDate)
             return;
         var today = DateOnly.FromDateTime(LocalNow());
         if (key.WorkDate > today)
@@ -315,8 +411,11 @@ public sealed class AttendanceProcessor(
         long? dailyIdBefore = null;
         TimeOnly? adjustedStart = null;
         TimeOnly? adjustedEnd = null;
+        int? adjustedLateMinutes = null;
+        int? adjustedMissingMinutes = null;
         const string existingSql = """
-            SELECT id, calculated_status, adjusted_start_time, adjusted_end_time
+            SELECT id, calculated_status, adjusted_start_time, adjusted_end_time,
+                   adjusted_late_minutes, adjusted_missing_minutes
             FROM public.attendance_daily_records
             WHERE employee_id = @employee_id AND work_date = @work_date
             FOR UPDATE
@@ -332,12 +431,14 @@ public sealed class AttendanceProcessor(
                 statusBefore = reader.GetString(1);
                 adjustedStart = reader.IsDBNull(2) ? null : reader.GetFieldValue<TimeOnly>(2);
                 adjustedEnd = reader.IsDBNull(3) ? null : reader.GetFieldValue<TimeOnly>(3);
+                adjustedLateMinutes = reader.IsDBNull(4) ? null : reader.GetInt32(4);
+                adjustedMissingMinutes = reader.IsDBNull(5) ? null : reader.GetInt32(5);
             }
         }
 
         var approvedLate = false;
         var approvedAbsent = false;
-        var hasPendingResponse = false;
+        var hasDisputesToSync = false;
         const string decisionsSql = """
             SELECT
                 daily.manual_waive_late OR EXISTS (
@@ -356,8 +457,10 @@ public sealed class AttendanceProcessor(
                 ),
                 EXISTS (
                     SELECT 1 FROM public.attendance_responses response
+                    JOIN public.attendance_response_issues issue ON issue.attendance_response_id = response.id
                     WHERE response.attendance_daily_id = @daily_id
-                      AND response.status = 'SUBMITTED'
+                      AND response.status <> 'CANCELLED'
+                      AND issue.status IN ('SUBMITTED', 'AUTO_CLOSED')
                 )
             FROM public.attendance_daily_records daily
             WHERE daily.id = @daily_id
@@ -370,13 +473,30 @@ public sealed class AttendanceProcessor(
             await reader.ReadAsync(token);
             approvedLate = reader.GetBoolean(0);
             approvedAbsent = reader.GetBoolean(1);
-            hasPendingResponse = reader.GetBoolean(2);
+            hasDisputesToSync = reader.GetBoolean(2);
         }
 
         var result = Calculate(key.WorkDate, dayContext, adjustedStart, adjustedEnd);
         var finalResult = AttendanceDecisionPolicy.Resolve(
             result.Status, result.LateMinutes, result.MissingMinutes,
-            approvedLate, approvedAbsent);
+            approvedLate, approvedAbsent, adjustedLateMinutes, adjustedMissingMinutes);
+        var hasPendingResponse = false;
+        if (hasDisputesToSync)
+        {
+            await using var sync = new NpgsqlCommand("""
+                SELECT public.sync_attendance_disputes(
+                    @daily_id, @calculated_status, @final_status, @late_minutes, @missing_minutes)
+                """, connection, transaction);
+            sync.Parameters.AddWithValue("daily_id", dailyIdBefore!.Value);
+            sync.Parameters.AddWithValue("calculated_status", result.Status);
+            sync.Parameters.AddWithValue("final_status", finalResult.Status);
+            sync.Parameters.AddWithValue("late_minutes", Math.Min(result.LateMinutes, finalResult.LateMinutes));
+            sync.Parameters.AddWithValue("missing_minutes", Math.Min(result.MissingMinutes, finalResult.MissingMinutes));
+            hasPendingResponse = (bool)(await sync.ExecuteScalarAsync(token))!;
+        }
+        var reviewReason = finalResult.Status == "PRESENT"
+            ? result.Reason.Replace($" · {MiddayLeaveReviewReason}", string.Empty, StringComparison.Ordinal)
+            : result.Reason;
 
         const string upsertSql = """
             INSERT INTO public.attendance_daily_records
@@ -418,8 +538,9 @@ public sealed class AttendanceProcessor(
             upsert.Parameters.AddWithValue("final_missing_minutes", finalResult.MissingMinutes);
             upsert.Parameters.AddWithValue("calculated_late_minutes", result.LateMinutes);
             upsert.Parameters.AddWithValue("calculated_missing_minutes", result.MissingMinutes);
-            upsert.Parameters.AddWithValue("requires_review", result.RequiresReview || hasPendingResponse);
-            upsert.Parameters.Add(new NpgsqlParameter<string?>("review_reason", result.Reason));
+            upsert.Parameters.AddWithValue("requires_review", AttendanceDecisionPolicy.RequiresReview(
+                finalResult, result.RequiresReview, hasPendingResponse));
+            upsert.Parameters.Add(new NpgsqlParameter<string?>("review_reason", reviewReason));
             upsert.Parameters.AddWithValue("detail", JsonSerializer.Serialize(new
             {
                 firstScan = dayContext.FirstScan,
@@ -432,7 +553,7 @@ public sealed class AttendanceProcessor(
                 dayContext.BreakEnd,
                 approvedLeaves = dayContext.Leaves,
                 attendanceEvents = dayContext.Events,
-                result.Reason
+                Reason = reviewReason
             }));
             dailyId = (long)(await upsert.ExecuteScalarAsync(token))!;
         }
@@ -450,7 +571,7 @@ public sealed class AttendanceProcessor(
             history.Parameters.AddWithValue("action", statusBefore is null ? "AUTO_CALCULATE" : "AUTO_RECALCULATE");
             history.Parameters.Add(new NpgsqlParameter<string?>("before", statusBefore));
             history.Parameters.AddWithValue("after", result.Status);
-            history.Parameters.Add(new NpgsqlParameter<string?>("details", result.Reason));
+            history.Parameters.Add(new NpgsqlParameter<string?>("details", reviewReason));
             await history.ExecuteNonQueryAsync(token);
         }
 
@@ -515,7 +636,8 @@ public sealed class AttendanceProcessor(
                 schedule.work_start,
                 schedule.work_end,
                 schedule.break_start,
-                schedule.break_end
+                schedule.break_end,
+                public.get_employee_full_day_leave_flag(@employee_id, @work_date)
             FROM public.get_employee_work_schedule(@employee_id, @work_date) AS schedule
             """;
         DateTime? first;
@@ -529,6 +651,7 @@ public sealed class AttendanceProcessor(
         TimeOnly workEnd;
         TimeOnly? breakStart;
         TimeOnly? breakEnd;
+        bool treatEightHourLeaveAsFullDay;
         await using (var command = dataSource.CreateCommand(sql))
         {
             AddScanParameters(command, key, history);
@@ -555,6 +678,7 @@ public sealed class AttendanceProcessor(
             workEnd = hasWorkEnd ? reader.GetFieldValue<TimeOnly>(7) : default;
             breakStart = reader.IsDBNull(8) ? null : reader.GetFieldValue<TimeOnly>(8);
             breakEnd = reader.IsDBNull(9) ? null : reader.GetFieldValue<TimeOnly>(9);
+            treatEightHourLeaveAsFullDay = reader.GetBoolean(10);
         }
 
         if (isWorkDay)
@@ -568,13 +692,13 @@ public sealed class AttendanceProcessor(
 
         if (!isWorkDay)
             return new DayContext(first, last, count, firstSource, false,
-                workStart, workEnd, breakStart, breakEnd, [], []);
+                workStart, workEnd, breakStart, breakEnd, false, [], []);
 
         const string leaveSql = """
             SELECT start_time, leave_hours, document_no
             FROM public.leave_documents
             WHERE creator_employee_id = @employee_id AND leave_date = @work_date
-              AND status IN ('APPROVED', 'EDIT_REQUESTED')
+              AND status IN ('APPROVED', 'EDIT_REQUESTED', 'CANCEL_REQUESTED')
             ORDER BY start_time, id
             """;
         var leaves = new List<ApprovedLeave>();
@@ -622,7 +746,7 @@ public sealed class AttendanceProcessor(
                     reader.GetBoolean(4), reader.GetBoolean(5)));
         }
         return new DayContext(first, last, count, firstSource, true,
-            workStart, workEnd, breakStart, breakEnd, leaves, events);
+            workStart, workEnd, breakStart, breakEnd, treatEightHourLeaveAsFullDay, leaves, events);
     }
 
     private static void AddScanParameters(
@@ -639,6 +763,9 @@ public sealed class AttendanceProcessor(
 
     private CalculationResult Calculate(DateOnly workDate, DayContext context, TimeOnly? adjustedStart, TimeOnly? adjustedEnd)
     {
+        if (context.TreatEightHourLeaveAsFullDay && context.Leaves.Any(leave => leave.Hours >= 8m))
+            return new("PRESENT", 0, 0, false, "ลาเต็มวันตามประเภทเวลาทำงาน");
+
         var now = LocalNow();
         var isTodayBeforeEnd = workDate == DateOnly.FromDateTime(now) && TimeOnly.FromDateTime(now) < context.WorkEnd;
         var requiresReview = context.Leaves.Any(x => x.Start > context.WorkStart && x.End < context.WorkEnd);
@@ -760,7 +887,7 @@ public sealed class AttendanceProcessor(
         if (lateMinutes > 0) parts.Add($"มาสาย {lateMinutes} นาที");
         if (missingMinutes > 0) parts.Add($"ขาดงาน {missingMinutes} นาที");
         if (parts.Count == 0) parts.Add(isInProgress ? "อยู่ในช่วงเวลาทำงาน" : "มาปกติ");
-        if (requiresReview) parts.Add("รอตรวจสอบข้อมูลลาระหว่างวัน");
+        if (requiresReview) parts.Add(MiddayLeaveReviewReason);
         return string.Join(" · ", parts);
     }
 
@@ -803,6 +930,7 @@ public sealed class AttendanceProcessor(
         string? FirstScanSource,
         bool IsWorkDay, TimeOnly WorkStart, TimeOnly WorkEnd,
         TimeOnly? BreakStart, TimeOnly? BreakEnd,
+        bool TreatEightHourLeaveAsFullDay,
         IReadOnlyList<ApprovedLeave> Leaves,
         IReadOnlyList<AttendanceEvent> Events);
     private sealed record ApprovedLeave(TimeOnly Start, TimeOnly End, decimal Hours, string DocumentNo);

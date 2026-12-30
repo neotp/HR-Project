@@ -1,0 +1,122 @@
+@implements IAsyncDisposable
+@inject IHttpClientFactory HttpClientFactory
+@inject IJSRuntime JS
+
+@if (PreviewType is not null)
+{
+    <button type="button" class="preview-action" aria-label="@($"ดูตัวอย่าง {Attachment.FileName}")"
+            @ref="previewButton" @onclick="OpenPreview">ดูตัวอย่าง</button>
+}
+
+@if (previewRequest is not null)
+{
+    <div class="preview-overlay" role="dialog" aria-modal="true" aria-label="@($"ตัวอย่างไฟล์ {Attachment.FileName}")"
+         @onkeydown="HandleKeyDown">
+        <section class="preview-panel">
+            <header>
+                <h2>@Attachment.FileName</h2>
+                <button type="button" aria-label="ปิดตัวอย่างเอกสาร" @ref="closeButton" @onclick="ClosePreview">×</button>
+            </header>
+            <div class="preview-body">
+                @if (previewError is not null)
+                {
+                    <p role="alert">@previewError</p>
+                }
+                else if (previewUrl is null)
+                {
+                    <p role="status">กำลังโหลดตัวอย่างเอกสาร...</p>
+                }
+                else
+                {
+                    <AttachmentPreviewContent @key="previewUrl" Url="@previewUrl" ContentType="@(PreviewType!)" FileName="@Attachment.FileName" />
+                }
+            </div>
+        </section>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public long RequestId { get; set; }
+    [Parameter, EditorRequired] public EmployeeEditRequestAttachmentDto Attachment { get; set; } = default!;
+
+    private CancellationTokenSource? previewRequest;
+    private string? previewUrl;
+    private string? previewError;
+    private ElementReference previewButton;
+    private ElementReference closeButton;
+    private bool focusClose;
+
+    private string? PreviewType => Path.GetExtension(Attachment.FileName).ToLowerInvariant() switch
+    {
+        ".pdf" => "application/pdf",
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".png" => "image/png",
+        ".webp" => "image/webp",
+        _ => null
+    };
+
+    private async Task OpenPreview()
+    {
+        if (previewRequest is not null || PreviewType is not { } contentType)
+            return;
+
+        var request = new CancellationTokenSource();
+        var token = request.Token;
+        previewRequest = request;
+        previewError = null;
+        focusClose = true;
+
+        try
+        {
+            using var http = HttpClientFactory.CreateClient("HrApiBackground");
+            var bytes = await http.GetByteArrayAsync(
+                $"api/employee-edit-requests/{RequestId}/attachments/{Attachment.Id}", token);
+            token.ThrowIfCancellationRequested();
+            var url = await JS.InvokeAsync<string>("hrPreview.createObjectUrl", contentType, bytes);
+            if (token.IsCancellationRequested)
+                await JS.InvokeVoidAsync("hrPreview.revokeObjectUrl", url);
+            else
+                previewUrl = url;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception)
+        {
+            if (!token.IsCancellationRequested)
+                ShowPreviewError();
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusClose && previewRequest is not null)
+        {
+            focusClose = false;
+            await closeButton.FocusAsync();
+        }
+    }
+
+    private void ShowPreviewError() => previewError = "เปิดตัวอย่างไฟล์ไม่สำเร็จ กรุณาลองใหม่หรือดาวน์โหลดไฟล์";
+
+    private Task HandleKeyDown(KeyboardEventArgs args) =>
+        args.Key == "Escape" ? ClosePreview() : Task.CompletedTask;
+
+    private async Task ClosePreview()
+    {
+        await DisposeAsync();
+        await previewButton.FocusAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        previewRequest?.Cancel();
+        previewRequest?.Dispose();
+        previewRequest = null;
+        if (previewUrl is { } url)
+        {
+            previewUrl = null;
+            await JS.InvokeVoidAsync("hrPreview.revokeObjectUrl", url);
+        }
+    }
+}

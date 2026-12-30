@@ -55,7 +55,8 @@ public sealed class NavigationController(
 
         var canSeeLeavePending = await leavePendingAccessTask;
         var canSeeLeaveRevisions = await leaveRevisionAccessTask;
-        var canReviewQuota = await quotaAccessTask && HasReviewAction(quotaActions);
+        var canReviewQuota = await quotaAccessTask &&
+            (quotaActions.Contains("APPROVE") || quotaActions.Contains("REJECT"));
         var canReviewEmployeeEdits = await employeeEditAccessTask && HasReviewAction(employeeEditActions);
         var canReviewPreEmployees = await preEmployeeAccessTask &&
             (preEmployeeActions.Contains("CONVERT") || preEmployeeActions.Contains("EDIT") ||
@@ -143,7 +144,7 @@ public sealed class NavigationController(
                             UPPER(COALESCE(reviewer.stored_approver_code, '')))))
                 ELSE 0 END,
                 CASE WHEN @can_quota THEN
-                    (SELECT COUNT(*)::int FROM public.leave_quota_requests WHERE status = 'PENDING')
+                    (SELECT COUNT(DISTINCT COALESCE(document_id, id))::int FROM public.leave_quota_requests WHERE status = 'PENDING')
                 ELSE 0 END,
                 CASE WHEN @can_attendance THEN
                     ((SELECT COUNT(*)::int
@@ -156,6 +157,10 @@ public sealed class NavigationController(
                       WHERE daily.work_date BETWEEN @year_start AND @year_end
                         AND response.status = 'SUBMITTED'
                         AND COALESCE(company.exclude_attendance_calculation, FALSE) = FALSE
+                        AND NOT EXISTS (
+                            SELECT 1 FROM public.local_pgs_sales_promoter_employees excluded
+                            WHERE excluded.employee_id = employee.employee_code
+                        )
                         AND schedule.is_work_day
                         AND (daily.calculated_late_minutes > 0 OR
                              daily.calculated_missing_minutes > 0 OR daily.requires_review = TRUE))
@@ -180,10 +185,16 @@ public sealed class NavigationController(
                      FROM public.leave_documents d
                      JOIN public.leave_types t ON t.id = d.leave_type_id
                      WHERE {LeaveDocumentsController.VerificationLeaveTypes}
+                       AND {LeaveDocumentsController.VerificationEligibleStatuses}
                        AND NOT EXISTS (
                            SELECT 1 FROM public.leave_document_verifications v
                            WHERE v.leave_document_id = d.id))
-                ELSE 0 END
+                ELSE 0 END,
+                EXISTS (
+                    SELECT 1 FROM public.employees parent
+                    CROSS JOIN LATERAL ({LeaveTeamHierarchy.DirectReports}) child
+                    WHERE parent.employee_code = @employee_id AND parent.is_active
+                )
             """;
 
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7));
@@ -207,7 +218,7 @@ public sealed class NavigationController(
 
         return Ok(new NavigationPendingCountsDto(
             reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3),
-            reader.GetInt32(4), reader.GetInt32(5), reader.GetInt32(6), reader.GetInt32(7)));
+            reader.GetInt32(4), reader.GetInt32(5), reader.GetInt32(6), reader.GetInt32(7), reader.GetBoolean(8)));
     }
 
     private static bool HasReviewAction(ISet<string> actions) =>

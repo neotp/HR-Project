@@ -1,0 +1,201 @@
+@using HrProject.Shared.Models
+
+<fieldset class="tax-fields" disabled="@(Disabled || ReadOnly)">
+    <div class="tax-section">
+        <h3>ข้อมูลผู้แจ้งรายการ</h3>
+        <div class="tax-grid">
+            <label>ผู้มีเงินได้<input value="@Model.EmployeeName" readonly /></label>
+            <label>เลขประจำตัวผู้เสียภาษีอากร<input value="@Model.TaxpayerId" readonly /></label>
+            <label>หน่วยงานผู้หักภาษี ณ ที่จ่าย<input value="@Model.EmployerName" readonly /></label>
+            <label>วันที่แจ้งรายการ<input value="@(Model.ConfirmedAt?.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy", System.Globalization.CultureInfo.InvariantCulture) ?? "-")" readonly /></label>
+            <label class="tax-wide">ที่อยู่ผู้มีเงินได้<input value="@Model.TaxpayerAddress" readonly /></label>
+        </div>
+    </div>
+    <div class="tax-section">
+        <h3>รายการค่าลดหย่อนภาษี</h3>
+        <div class="tax-grid tax-payroll-grid">
+            <div class="tax-column">
+                <label>สถานภาพการสมรส
+                    @if (ReadOnly)
+                    {
+                        <input value="@(string.IsNullOrWhiteSpace(Model.MaritalStatus) ? "ไม่ระบุ" : Model.MaritalStatus)" />
+                    }
+                    else
+                    {
+                        <SearchableSelect><select disabled="@Disabled" @bind="Model.MaritalStatus"><option value="">-- เลือก --</option><option>โสด</option><option>สมรส</option><option>หย่า</option><option>หม้าย</option><option>ตายระหว่างปีภาษี</option></select></SearchableSelect>
+                    }
+                </label>
+                <label>การจดทะเบียนสมรส
+                    @if (ReadOnly)
+                    {
+                        <input value="@DisplayChoice(Model.IsMarriageRegistered, "จดทะเบียน", "ไม่ได้จดทะเบียน")" />
+                    }
+                    else
+                    {
+                        <SearchableSelect><select disabled="@Disabled" @bind="marriageRegistered"><option value="">-- ไม่ระบุ --</option><option value="true">จดทะเบียน</option><option value="false">ไม่ได้จดทะเบียน</option></select></SearchableSelect>
+                    }
+                </label>
+
+                @ParentFields("บิดา", Model.SupportsFather, value => Model.SupportsFather = value, Details.Father)
+                @ParentFields("มารดา", Model.SupportsMother, value => Model.SupportsMother = value, Details.Mother)
+
+                <label>เบี้ยประกันชีวิตตนเอง (บาท)<TaxNumberInput @bind-Value="Model.LifeInsuranceAmount" /></label>
+                <label>เบี้ยประกันชีวิตคู่สมรส (บาท)<TaxNumberInput @bind-Value="Details.SpouseLifeInsuranceAmount" /></label>
+                <label>เบี้ยประกันสุขภาพ (บาท)<TaxNumberInput @bind-Value="Model.HealthInsuranceAmount" /></label>
+                <label>เบี้ยประกันชีวิต / ปี (บาท)<TaxNumberInput @bind-Value="Details.AnnualLifeInsuranceAmount" /></label>
+                <label>เบี้ยประกันสุขภาพมารดาคู่สมรส (บาท)<TaxNumberInput @bind-Value="Details.SpouseMother.HealthInsuranceAmount" /></label>
+                <label>เบี้ยประกันสุขภาพบิดาคู่สมรส (บาท)<TaxNumberInput @bind-Value="Details.SpouseFather.HealthInsuranceAmount" /></label>
+                <label>เบี้ยประกันสุขภาพบิดาตนเอง (บาท)<TaxNumberInput @bind-Value="Details.Father.HealthInsuranceAmount" /></label>
+                <label>เบี้ยประกันสุขภาพมารดาตนเอง (บาท)<TaxNumberInput @bind-Value="Details.Mother.HealthInsuranceAmount" /></label>
+                <label>เบี้ยประกันสุขภาพบิดา-มารดา (บาท)<TaxNumberInput @bind-Value="Model.ParentHealthInsuranceAmount" /></label>
+                <label>ลดหย่อนเบี้ยประกันแบบบำนาญ (บาท)<TaxNumberInput @bind-Value="Details.AnnuityInsuranceAmount" /></label>
+                <label>ลดหย่อนอื่น ๆ (บาท)<TaxNumberInput @bind-Value="Model.OtherDeductionAmount" /></label>
+                <label>ลดหย่อนภาษีท่องเที่ยว (บาท)<TaxNumberInput @bind-Value="Details.TravelDeductionAmount" /></label>
+                <label>ลดหย่อนโครงการบ้านหลังแรก (บาท)<TaxNumberInput @bind-Value="Details.FirstHomeDeductionAmount" /></label>
+                <label>E-Receipt กลุ่มสินค้าทั่วไป (บาท)<TaxNumberInput @bind-Value="Details.GeneralEReceiptAmount" /></label>
+                <label>E-Receipt กลุ่มสินค้า OTOP (บาท)<TaxNumberInput @bind-Value="Details.OtopEReceiptAmount" /></label>
+            </div>
+            <div class="tax-column">
+                <label>จำนวนบุตรที่ไม่ศึกษา (คน)
+                    <input type="number" min="0" step="1" inputmode="numeric" @bind="Details.NonStudyingChildCount" />
+                </label>
+                <label>จำนวนบุตรที่ศึกษา (คน)
+                    <input type="number" min="0" step="1" inputmode="numeric" @bind="Details.StudyingChildCount" />
+                </label>
+                <label>จำนวนบุตรคนที่ 2 เป็นต้นไปที่เกิดตั้งแต่ปี 2561 (คน)<TaxNumberInput @bind-Value="Model.ChildBornFrom2018Count" /></label>
+
+                @ParentFields("บิดาคู่สมรส", Model.SupportsSpouseFather, value => Model.SupportsSpouseFather = value, Details.SpouseFather)
+                @ParentFields("มารดาคู่สมรส", Model.SupportsSpouseMother, value => Model.SupportsSpouseMother = value, Details.SpouseMother)
+
+                <label>ดอกเบี้ยเงินกู้เพื่อซื้อ เช่าซื้อ หรือสร้างอาคารอยู่อาศัย / ปี (บาท)<TaxNumberInput @bind-Value="Details.MortgageInterestAmount" /></label>
+                <label>เงินบริจาค / ปี (บาท)<TaxNumberInput @bind-Value="Model.DonationAmount" /></label>
+                <label>เงินสนับสนุนการศึกษา / ปี (บาท)<TaxNumberInput @bind-Value="Details.EducationDonationAmount" /></label>
+                <label>ค่าซื้อหน่วยลงทุนในกองทุนรวมหุ้นระยะยาว (LTF) / ปี (บาท)<TaxNumberInput @bind-Value="Details.LtfAmount" /></label>
+                <label>ค่าซื้อหน่วยลงทุนในกองทุนรวมเพื่อการเลี้ยงชีพ (RMF) / ปี (บาท)<TaxNumberInput @bind-Value="Details.RmfAmount" /></label>
+                <label>ค่าซื้อกองทุนรวมเพื่อการออม (SSF) / ปี (บาท)<TaxNumberInput @bind-Value="Details.SsfAmount" /></label>
+                <label>ค่าซื้อกองทุนรวมเพื่อการออมพิเศษ (SSFX) / ปี (บาท)<TaxNumberInput @bind-Value="Details.SsfExtraAmount" /></label>
+                <label>ลดหย่อนอุปการะบุคคลพิการ (บาท)<TaxNumberInput @bind-Value="Details.DisabledDependentDeductionAmount" /></label>
+                <label>ประเภทภาษีพิเศษ<input @bind="Details.SpecialTaxType" maxlength="100" /></label>
+                <label>ค่าฝากครรภ์และค่าคลอดบุตร (บาท)<TaxNumberInput @bind-Value="Details.MaternityExpenseAmount" /></label>
+                <label>เงินที่บริจาคแก่พรรคการเมือง (บาท)<TaxNumberInput @bind-Value="Details.PoliticalPartyDonationAmount" /></label>
+                <label>เงินลงทุนธุรกิจวิสาหกิจเพื่อสังคม (บาท)<TaxNumberInput @bind-Value="Details.SocialEnterpriseInvestmentAmount" /></label>
+                <label>ช้อปดีมีคืน (บาท)<TaxNumberInput @bind-Value="Details.ShopDeeMeeKuenAmount" /></label>
+                <label>ค่าซื้อกองทุนรวมไทยเพื่อความยั่งยืน (Thai ESG) / ปี (บาท)<TaxNumberInput @bind-Value="Details.ThaiEsgAmount" /></label>
+            </div>
+        </div>
+    </div>
+    <details class="tax-section tax-extra">
+        <summary>ข้อมูลเพิ่มเติมสำหรับแบบ ล.ย.01</summary>
+        <div class="tax-grid">
+            <label>ชื่อ-นามสกุลคู่สมรส<input @bind="Model.SpouseName" /></label>
+            <label>คู่สมรสมีเงินได้
+                @if (ReadOnly)
+                {
+                    <input value="@DisplayChoice(Model.SpouseHasIncome, "มีเงินได้", "ไม่มีเงินได้")" />
+                }
+                else
+                {
+                    <SearchableSelect><select disabled="@Disabled" @bind="spouseHasIncome"><option value="">-- ไม่ระบุ --</option><option value="true">มีเงินได้</option><option value="false">ไม่มีเงินได้</option></select></SearchableSelect>
+                }
+            </label>
+            <label>เลขบัตรประชาชนคู่สมรส<input @bind="Model.SpouseNationalId" maxlength="13" /></label>
+            <label>สถานภาพการสมรสระหว่างปีภาษี
+                @if (ReadOnly)
+                {
+                    <input value="@MarriagePeriodLabel(Details.MarriagePeriod)" />
+                }
+                else
+                {
+                    <SearchableSelect><select disabled="@Disabled" @bind="Details.MarriagePeriod">
+                        <option value="">-- ไม่ระบุ --</option>
+                        <option value="FULL_YEAR">สมรสและอยู่ร่วมกันตลอดปีภาษี</option>
+                        <option value="MARRIED">สมรสระหว่างปีภาษี</option>
+                        <option value="DIVORCED">หย่าระหว่างปีภาษี</option>
+                        <option value="DECEASED">คู่สมรสตายระหว่างปีภาษี</option>
+                    </select></SearchableSelect>
+                }
+            </label>
+                        <label>จำนวนบุตรทั้งหมด (คน)<input value="@TotalChildren" readonly /></label>
+            <label>บุตรที่ใช้สิทธิ์อัตราปกติ (คน)<input type="number" min="0" step="1" inputmode="numeric" @bind="Details.StandardChildDeductionCount" /></label>
+            <label>ผู้พิการหรือทุพพลภาพในอุปการะ (คน)<TaxNumberInput @bind-Value="Model.DisabledDependentCount" /></label>
+            <label>กองทุนสำรองเลี้ยงชีพ<TaxNumberInput @bind-Value="Model.ProvidentFundAmount" /></label>
+            <label>กองทุนการออมแห่งชาติ (กอช.)<TaxNumberInput @bind-Value="Details.NationalSavingsFundAmount" /></label>
+            <label>กองทุนบำเหน็จบำนาญข้าราชการ (กบข.)<TaxNumberInput @bind-Value="Details.GovernmentPensionFundAmount" /></label>
+            <label>กองทุนสงเคราะห์ครูโรงเรียนเอกชน<TaxNumberInput @bind-Value="Details.PrivateSchoolTeacherFundAmount" /></label>
+            <label>ชื่อผู้ขายหน่วยลงทุน RMF<input @bind="Details.RmfSeller" maxlength="300" /></label>
+            <label>ชื่อผู้ขายหน่วยลงทุน LTF<input @bind="Details.LtfSeller" maxlength="300" /></label>
+            <label>กองทุนเพื่อการเกษียณ (รายการอื่นหรือยอดรวมเดิม)<TaxNumberInput @bind-Value="Model.RetirementFundAmount" /></label>
+            <label>เงินลงทุนที่ใช้สิทธิลดหย่อน (รายการอื่นหรือยอดรวมเดิม)<TaxNumberInput @bind-Value="Model.InvestmentDeductionAmount" /></label>
+            <label>ประกันสังคม<TaxNumberInput @bind-Value="Model.SocialSecurityAmount" /></label>
+            <label>รายละเอียดเงินบริจาคอื่น<input @bind="Details.OtherDonationDescription" maxlength="300" /></label>
+            <label>รายการลดหย่อนอื่น<input @bind="Model.OtherDeductionDescription" /></label>
+        </div>
+        <label class="tax-note">หมายเหตุ<textarea rows="3" @bind="Model.Note"></textarea></label>
+    </details>
+</fieldset>
+
+<EmployeeTaxDeductionAttachments Model="@Model" CanEdit="@(!Disabled && !ReadOnly)" ReadingChanged="ReadingAttachmentsChanged" />
+
+@code {
+    [Parameter, EditorRequired] public EmployeeTaxDeductionDto Model { get; set; } = default!;
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public bool ReadOnly { get; set; }
+    [Parameter] public EventCallback<bool> ReadingAttachmentsChanged { get; set; }
+
+    private EmployeeTaxFormDetails Details => Model.FormDetails ??= new();
+    private long TotalChildren => Details.StudyingChildCount.HasValue || Details.NonStudyingChildCount.HasValue
+        ? (long)(Details.StudyingChildCount ?? 0) + (Details.NonStudyingChildCount ?? 0)
+        : Model.ChildCount;
+
+    private RenderFragment ParentFields(string label, bool supports, Action<bool> setSupports, EmployeeTaxParentDetails parent) =>
+        @<div class="tax-parent">
+            <div class="tax-parent-options">
+                <label><input type="checkbox" checked="@supports" @onchange="args => setSupports(args.Value is true)" /> @($"ลดหย่อน{label}")</label>
+                <label>
+                    <input type="checkbox" checked="@(parent.ClaimsHealthInsurance || parent.HealthInsuranceAmount > 0)"
+                           @onchange="args => SetParentInsuranceClaim(parent, args.Value is true)" />
+                    ใช้สิทธิ์เบี้ยประกันสุขภาพ
+                </label>
+            </div>
+            @if (supports || parent.ClaimsHealthInsurance || parent.HealthInsuranceAmount > 0)
+            {
+                <label>@($"เลขที่บัตร{label}")<input type="text" inputmode="numeric" maxlength="13" @bind="parent.NationalId" /></label>
+            }
+            <label>@($"ชื่อ{label}")<input @bind="parent.Name" maxlength="300" /></label>
+        </div>;
+
+    private static void SetParentInsuranceClaim(EmployeeTaxParentDetails parent, bool claims)
+    {
+        parent.ClaimsHealthInsurance = claims;
+        if (!claims) parent.HealthInsuranceAmount = 0;
+    }
+
+private static string MarriagePeriodLabel(string value) => value switch
+    {
+        "FULL_YEAR" => "สมรสและอยู่ร่วมกันตลอดปีภาษี",
+        "MARRIED" => "สมรสระหว่างปีภาษี",
+        "DIVORCED" => "หย่าระหว่างปีภาษี",
+        "DECEASED" => "คู่สมรสตายระหว่างปีภาษี",
+        _ => "ไม่ระบุ"
+    };
+
+    private string marriageRegistered
+    {
+        get => Model.IsMarriageRegistered?.ToString().ToLowerInvariant() ?? string.Empty;
+        set => Model.IsMarriageRegistered = ParseNullableBool(value);
+    }
+
+    private string spouseHasIncome
+    {
+        get => Model.SpouseHasIncome?.ToString().ToLowerInvariant() ?? string.Empty;
+        set => Model.SpouseHasIncome = ParseNullableBool(value);
+    }
+
+    private static bool? ParseNullableBool(string value) => value == "true" ? true : value == "false" ? false : null;
+    private static string DisplayChoice(bool? value, string yes, string no) => value switch
+    {
+        true => yes,
+        false => no,
+        null => "ไม่ระบุ"
+    };
+}

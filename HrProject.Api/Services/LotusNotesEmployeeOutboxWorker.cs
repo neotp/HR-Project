@@ -64,11 +64,19 @@ public sealed class LotusNotesEmployeeOutboxWorker(
         const string sql = """
             WITH candidate AS
             (
-                SELECT id
-                FROM public.lotus_notes_employee_outbox
-                WHERE status = 'PENDING'
-                   OR (status = 'PROCESSING' AND last_attempt_at < CURRENT_TIMESTAMP - INTERVAL '10 minutes')
-                ORDER BY created_at, id
+                SELECT current_item.id
+                FROM public.lotus_notes_employee_outbox current_item
+                WHERE (current_item.status = 'PENDING' OR
+                       (current_item.status = 'PROCESSING' AND
+                        current_item.last_attempt_at < CURRENT_TIMESTAMP - INTERVAL '10 minutes'))
+                  AND NOT EXISTS (
+                      SELECT 1 FROM public.lotus_notes_employee_outbox earlier
+                      WHERE earlier.database_name = current_item.database_name
+                        AND earlier.external_key = current_item.external_key
+                        AND earlier.id < current_item.id
+                        AND earlier.status IN ('PENDING', 'PROCESSING')
+                  )
+                ORDER BY current_item.id
                 FOR UPDATE SKIP LOCKED
                 LIMIT 1
             )
@@ -103,7 +111,8 @@ public sealed class LotusNotesEmployeeOutboxWorker(
                 Convert.ToBase64String(Encoding.UTF8.GetBytes($"{settings.Username}:{settings.Password}")));
             request.Headers.TryAddWithoutValidation("SOAPAction", "\"FNPUSH\"");
             var database = string.IsNullOrWhiteSpace(item.DatabaseName) ? settings.Database : item.DatabaseName;
-            request.Content = new StringContent(BuildSoapEnvelope(database, item.ExternalKey, item.Payload),
+            var payload = await LotusNotesProvinceFields.TranslateAsync(dataSource, item.Payload, token);
+            request.Content = new StringContent(BuildSoapEnvelope(database, item.ExternalKey, payload),
                 Encoding.UTF8, "text/xml");
 
             using var client = httpClientFactory.CreateClient();
@@ -185,7 +194,7 @@ public sealed class LotusNotesEmployeeOutboxWorker(
                         soapenv:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
               <STRDATABASE xsi:type="xsd:string">{SecurityElement.Escape(database)}</STRDATABASE>
               <STRKEY xsi:type="xsd:string">{SecurityElement.Escape(key)}</STRKEY>
-              <STRDATA xsi:type="xsd:string">{SecurityElement.Escape(data)}</STRDATA>
+              <STRDATA xsi:type="xsd:string">{SecurityElement.Escape(LotusNotesDateFields.FormatPayload(data))}</STRDATA>
             </ns1:FNPUSH>
           </soapenv:Body>
         </soapenv:Envelope>

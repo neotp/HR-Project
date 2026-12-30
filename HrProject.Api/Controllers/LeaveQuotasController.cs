@@ -18,14 +18,22 @@ public sealed class LeaveQuotasController(
     public async Task<ActionResult<IReadOnlyList<LeaveQuotaDto>>> GetAll(
         [FromQuery] int? year,
         [FromQuery] string? employeeId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [FromQuery] bool teamView = false)
     {
         var actor = await ResolveAuthenticatedEmployeeId(cancellationToken);
         if (string.IsNullOrWhiteSpace(actor))
             return Forbid();
         var requestsOwnQuota = !string.IsNullOrWhiteSpace(employeeId) &&
                                string.Equals(actor, employeeId.Trim(), StringComparison.OrdinalIgnoreCase);
-        if (!requestsOwnQuota &&
+        if (teamView)
+        {
+            employeeId = employeeId?.Trim();
+            if (string.IsNullOrEmpty(employeeId) ||
+                !await LeaveTeamHierarchy.CanRead(dataSource, pageAccessService, actor, employeeId, null, cancellationToken))
+                return Forbid();
+        }
+        else if (!requestsOwnQuota &&
             !await pageAccessService.HasAccess(actor, "LEAVE_MANAGE_QUOTA", cancellationToken))
             return Forbid();
         const string sql = """
@@ -35,7 +43,8 @@ public sealed class LeaveQuotasController(
                    q.notes, q.updated_at,
                    CASE WHEN t.code = 'VACATION' AND q.employee_id = @actor
                              AND q.quota_year = EXTRACT(YEAR FROM @today::DATE)
-                        THEN GREATEST(0, LEAST(q.quota_hours - usage.used_hours,
+                        THEN GREATEST(0, LEAST(q.quota_hours
+                            + public.vacation_quota_pending_anniversary_hours(q) - usage.used_hours,
                             public.vacation_quota_date_capacity(q, (
                                 SELECT c.start_date
                                 FROM public.employees e

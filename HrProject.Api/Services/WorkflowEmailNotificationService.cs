@@ -9,8 +9,26 @@ public sealed class WorkflowEmailNotificationService(
     NpgsqlDataSource dataSource,
     PageAccessService pageAccessService,
     MicrosoftGraphMailService mailService,
-    IConfiguration configuration)
+    IConfiguration configuration,
+    ILogger<WorkflowEmailNotificationService> logger)
 {
+    public async Task SendReviewResultSafely(
+        string reviewerEmployeeId, string requesterEmployeeId, string title,
+        string details, string routePath, string? remark)
+    {
+        if (!string.IsNullOrWhiteSpace(remark))
+            details += $"\nหมายเหตุผู้ตรวจ {remark.Trim()}";
+        try
+        {
+            await SendToEmployeesAsync(reviewerEmployeeId, [requesterEmployeeId],
+                title, details, routePath, CancellationToken.None);
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "Workflow result saved but email failed for {RoutePath}", routePath);
+        }
+    }
+
     public async Task SendAsync(
         string pageKey,
         string senderEmployeeId,

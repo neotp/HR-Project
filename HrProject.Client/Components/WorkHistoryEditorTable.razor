@@ -1,0 +1,115 @@
+@inject IHttpClientFactory HttpClientFactory
+@inject MasterDataLookupService MasterDataLookup
+
+@if (!ReadOnly && isLoadingWorkHistoryOptions)
+{
+    <p class="work-history-note" role="status">กำลังโหลดตัวเลือกประวัติการทำงาน...</p>
+}
+else if (!ReadOnly && workHistoryOptionsLoadFailed)
+{
+    <p class="work-history-note" role="alert">
+        โหลดตัวเลือกประวัติการทำงานไม่สำเร็จ
+        <button type="button" class="work-history-retry" @onclick="LoadWorkHistoryOptions">ลองใหม่</button>
+    </p>
+}
+<table class="mobile-form-table work-history-editor">
+    <thead>
+        <tr>
+            <th class="work-history-period">ระยะเวลา</th><th>BU</th><th>แผนก</th><th>ตำแหน่ง</th><th>Brand</th><th>Comm.Group</th><th></th>
+        </tr>
+    </thead>
+    <tbody>
+        @if (Rows.Count == 0)
+        {
+            <tr><td colspan="7" class="empty-row">ยังไม่มีประวัติการทำงาน</td></tr>
+        }
+        @foreach (var row in Rows)
+        {
+            <tr @key="row">
+                <td class="work-history-period">
+                    <input aria-label="ระยะเวลา" placeholder="เช่น 01/05/2023 - 13/09/2024"
+                           @bind="row.Period" disabled="@ReadOnly" />
+                </td>
+                <td>@WorkHistorySelect("BUSINESS_UNIT", "BU", row.BusinessUnit, value => row.BusinessUnit = value)</td>
+                <td>@WorkHistorySelect("DEPARTMENT", "แผนก", row.Department, value => row.Department = value)</td>
+                <td>@WorkHistorySelect("POSITION", "ตำแหน่ง", row.Position, value => row.Position = value)</td>
+                <td>@WorkHistorySelect("BRAND", "Brand", row.Brand, value => row.Brand = value)</td>
+                <td>@WorkHistorySelect("COMM_GROUP", "Comm.Group", row.CommGroup, value => row.CommGroup = value)</td>
+                <td>
+                    @if (!ReadOnly)
+                    {
+                        <button class="work-history-remove" type="button" aria-label="ลบรายการประวัติการทำงาน"
+                                @onclick="() => Rows.Remove(row)">×</button>
+                    }
+                </td>
+            </tr>
+        }
+    </tbody>
+</table>
+
+@code {
+    [Parameter, EditorRequired] public List<EmployeeWorkHistoryItem> Rows { get; set; } = [];
+    [Parameter] public bool ReadOnly { get; set; }
+
+    private Dictionary<string, string[]>? workHistoryOptions;
+    private bool isLoadingWorkHistoryOptions;
+    private bool workHistoryOptionsLoadFailed;
+
+    protected override Task OnParametersSetAsync() =>
+        workHistoryOptionsLoadFailed ? Task.CompletedTask : LoadWorkHistoryOptions();
+
+    private async Task LoadWorkHistoryOptions()
+    {
+        if (ReadOnly || workHistoryOptions is not null || isLoadingWorkHistoryOptions)
+            return;
+
+        isLoadingWorkHistoryOptions = true;
+        workHistoryOptionsLoadFailed = false;
+        try
+        {
+            using var http = HttpClientFactory.CreateClient("HrApiBackground");
+            var organization = MasterDataLookup.GetCategoriesAsync(
+                ["BUSINESS_UNIT", "DEPARTMENT", "POSITION"], showPageLoading: false);
+            var brands = http.GetFromJsonAsync<List<MasterDataItemDto>>(
+                "api/system-master-data/product-items?category=BRAND&includeInactive=false");
+            var commGroups = http.GetFromJsonAsync<List<MasterDataItemDto>>(
+                "api/system-master-data/product-items?category=COMM_GROUP&includeInactive=false");
+            await Task.WhenAll(organization, brands, commGroups);
+            workHistoryOptions = (await organization)
+                .Concat(await brands ?? [])
+                .Concat(await commGroups ?? [])
+                .Where(option => option.IsActive && !string.IsNullOrWhiteSpace(option.NameTh))
+                .GroupBy(option => option.CategoryCode, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group
+                    .OrderBy(option => option.DisplayOrder).ThenBy(option => option.NameTh)
+                    .Select(option => option.NameTh).Distinct(StringComparer.Ordinal).ToArray(),
+                    StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception)
+        {
+            workHistoryOptionsLoadFailed = true;
+        }
+        finally
+        {
+            isLoadingWorkHistoryOptions = false;
+        }
+    }
+
+    private RenderFragment WorkHistorySelect(string category, string label, string? value, Action<string> setValue)
+    {
+        var options = workHistoryOptions?.GetValueOrDefault(category) ?? [];
+        return @<select @key="@(workHistoryOptions is not null)" aria-label="@label"
+                        @bind:get="@(value ?? string.Empty)" @bind:set="@(selected => setValue(selected ?? string.Empty))"
+                        disabled="@(ReadOnly || workHistoryOptions is null)">
+            <option value="">-- เลือก --</option>
+            @if (!string.IsNullOrWhiteSpace(value) && !options.Contains(value, StringComparer.Ordinal))
+            {
+                <option value="@value">@value</option>
+            }
+            @foreach (var option in options)
+            {
+                <option value="@option">@option</option>
+            }
+        </select>;
+    }
+}

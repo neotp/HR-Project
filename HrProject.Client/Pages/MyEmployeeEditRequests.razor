@@ -1,7 +1,7 @@
 @page "/employees/my-edit-requests"
 @inject HttpClient Http
 
-<PageTitle>ขอแก้ไขเอกสาร | HR Project</PageTitle>
+<PageTitle>ขอแก้ไขเอกสาร | HR Management</PageTitle>
 <section class="manage-page my-edit-page">
     <header class="page-header-card"><div class="page-header-content"><div class="page-header-text"><h1>ขอแก้ไขเอกสาร</h1><p>ติดตาม แก้ไข หรือยกเลิกคำขอที่คุณส่งไว้</p></div></div></header>
     @if (Notice == "unavailable") { <div class="fallback-notice">ไม่สามารถเปิดรายการที่ระบุได้ ระบบจึงแสดงรายการคำขอของคุณแทน</div> }
@@ -70,6 +70,7 @@
         item.RequestNo.Contains(searchText.Trim(), StringComparison.OrdinalIgnoreCase) ||
         item.EmployeeId.Contains(searchText.Trim(), StringComparison.OrdinalIgnoreCase) ||
         item.EmployeeName.Contains(searchText.Trim(), StringComparison.OrdinalIgnoreCase) ||
+        item.EmployeeEnglishName.Contains(searchText.Trim(), StringComparison.OrdinalIgnoreCase) ||
         item.RequestReason.Contains(searchText.Trim(), StringComparison.OrdinalIgnoreCase) ||
         item.Changes.Any(change =>
             change.FieldName.Contains(searchText.Trim(), StringComparison.OrdinalIgnoreCase) ||

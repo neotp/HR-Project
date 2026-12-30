@@ -3,7 +3,7 @@
 @inject HrProject.Client.Services.PageAvailabilityState PageAvailability
 @inject HttpClient Http
 
-<PageTitle>การลารอVerify | HR Project</PageTitle>
+<PageTitle>การลารอVerify | HR Management</PageTitle>
 
 @if (!PageAvailability.IsEnabled("LEAVE_VERIFY"))
 {
@@ -47,12 +47,12 @@ else
                                 <span>สถานะใบลา</span>
                                 <CriteriaMultiSelect Options="@StatusOptions" Values="@selectedStatuses" ValuesChanged="SetStatuses" />
                             </div>
-                            <label class="verify-filter-field">วันที่ลาเริ่มต้น
+                            <div class="verify-filter-field"><span>วันที่ลาเริ่มต้น</span>
                                 <DateTimePicker @bind-Value="startDate" @bind-Value:after="ResetPage" AriaLabel="วันที่ลาเริ่มต้น" />
-                            </label>
-                            <label class="verify-filter-field">วันที่ลาสิ้นสุด
+                            </div>
+                            <div class="verify-filter-field"><span>วันที่ลาสิ้นสุด</span>
                                 <DateTimePicker @bind-Value="endDate" @bind-Value:after="ResetPage" AriaLabel="วันที่ลาสิ้นสุด" />
-                            </label>
+                            </div>
                             <div><button type="button" class="btn btn-outline-secondary" @onclick="ClearFilters">ล้างข้อมูล</button></div>
                         </div>
                     </Filters>
@@ -108,7 +108,7 @@ else
                 }
                 else
                 {
-                    <div class="table-responsive">
+                    <div class="table-responsive horizontal-data-table" tabindex="0" role="region" aria-label="ตารางเอกสารการลา Verify">
                         <table class="table employee-table verify-table">
                             <thead>
                                 <tr>
@@ -125,6 +125,7 @@ else
                                     <th scope="col">พนักงาน</th>
                                     <th scope="col">แผนก</th>
                                     <th scope="col">ประเภทการลา</th>
+                                    <th scope="col">ใบรับรองแพทย์</th>
                                     <th scope="col">วันที่ลา</th>
                                     <th scope="col">เวลาเริ่มต้น</th>
                                     <th scope="col">จำนวนชั่วโมง</th>
@@ -161,9 +162,10 @@ else
                                         <td>@entry.EmployeeName <small class="d-block text-muted">@entry.EmployeeId</small></td>
                                         <td>@entry.Department</td>
                                         <td>@entry.LeaveTypeName</td>
-                                        <td class="verify-nowrap">@entry.LeaveDate.ToString("dd/MM/yyyy")</td>
-                                        <td class="verify-nowrap">@entry.StartTime.ToString("HH:mm")</td>
-                                        <td class="verify-nowrap">@entry.LeaveHours.ToString("0.##") ชั่วโมง</td>
+                                        <td>@(LeaveMedicalCertificate.AppliesTo(entry.LeaveTypeCode, entry.LeaveTypeName) && entry.HasMedicalCertificate.HasValue ? LeaveMedicalCertificate.Text(entry.HasMedicalCertificate) : "-")</td>
+                                        <td>@entry.LeaveDate.ToString("dd/MM/yyyy")</td>
+                                        <td>@entry.StartTime.ToString("HH:mm")</td>
+                                        <td>@entry.LeaveHours.ToString("0.##") ชั่วโมง</td>
                                         <td><span class="verify-reason-cell" title="@entry.LeaveReason">@entry.LeaveReason</span></td>
                                         <td><span class="status-pill" data-status="@entry.DocumentStatus">@DocumentStatusText(entry.DocumentStatus)</span></td>
                                         @if (showVerified)
@@ -175,7 +177,7 @@ else
                                     @if (expandedCommentId == entry.DocumentId)
                                     {
                                         <tr class="verify-comment-row">
-                                            <td colspan="@(showVerified ? 11 : 10)">
+                                            <td colspan="@(showVerified ? 12 : 11)">
                                                 <LeaveCommentThread @key="entry.DocumentId" LeaveDocumentId="@entry.DocumentId"
                                                                     DocumentLabel="@entry.DocumentNo" CurrentEmployeeId="@currentEmployeeId"
                                                                     CommentCountChanged="count => UpdateCommentCount(entry.DocumentId, count)" />
@@ -205,48 +207,158 @@ else
              @onkeydown="HandleDialogKey">
             <section class="verify-modal">
                 <header class="verify-modal-header">
-                    <h2 id="verify-title">รายละเอียดใบลา @document.DocumentNo</h2>
-                    @if (document.Verification is null)
+                    <div>
+                        <h2 id="verify-title">รายละเอียดเอกสารการลา</h2>
+                        <p>@document.DocumentNo</p>
+                    </div>
+                    <div class="verify-header-actions">
+                        @if (document.Verification is null)
+                        {
+                            <span class="status-pill pending">รอ Verify</span>
+                        }
+                        else
+                        {
+                            <span class="status-pill approved">ตรวจแล้ว</span>
+                        }
+                        <button class="verify-modal-close" type="button" aria-label="ปิด" disabled="@IsEditBusy" @onclick="CloseDocument">×</button>
+                    </div>
+                </header>
+                <div class="verify-modal-body">
+                    @if (editFields is { } draft)
                     {
-                        <span class="status-pill pending">รอ Verify</span>
+                        <fieldset class="verify-edit-form" disabled="@IsEditBusy">
+                            <legend>รายละเอียดการลา</legend>
+                            <div class="verify-edit-fields">
+                                <div class="form-field"><span class="field-label">ชนิดการลา<span class="required">*</span></span>
+                                    <SearchableSelect AriaLabel="ชนิดการลา">
+                                        <select @bind:get="draft.LeaveKind" @bind:set="value => editFields = draft with { LeaveKind = value ?? string.Empty }" disabled="@IsEditBusy">
+                                            <option value="ADVANCE">ลาล่วงหน้า</option>
+                                            <option value="RETROACTIVE">ลาย้อนหลัง</option>
+                                        </select>
+                                    </SearchableSelect>
+                                </div>
+                                <div class="form-field"><span class="field-label">ประเภทการลา<span class="required">*</span></span>
+                                    <SearchableSelect AriaLabel="ประเภทการลา">
+                                        <select value="@draft.LeaveTypeId" @onchange="SetEditLeaveType" disabled="@IsEditBusy">
+                                            @foreach (var type in editLeaveTypes)
+                                            {
+                                                <option value="@type.Id">@type.NameTh</option>
+                                            }
+                                        </select>
+                                    </SearchableSelect>
+                                </div>
+                                @if (editLeaveTypes.Any(type => type.Id == draft.LeaveTypeId && type.Code == "SICK"))
+                                {
+                                    <fieldset class="verify-medical-certificate">
+                                        <legend><span class="field-label">ใบรับรองแพทย์<span class="required">*</span></span></legend>
+                                        <div class="form-field radio-option">
+                                            <input type="radio" name="verify-edit-medical-certificate" aria-label="มีใบรับรองแพทย์" checked="@(draft.HasMedicalCertificate == true)"
+                                                   @onchange="() => SetEditMedicalCertificate(true)" />
+                                            <span>มีใบรับรองแพทย์</span>
+                                        </div>
+                                        <div class="form-field radio-option">
+                                            <input type="radio" name="verify-edit-medical-certificate" aria-label="ไม่มีใบรับรองแพทย์" checked="@(draft.HasMedicalCertificate == false)"
+                                                   @onchange="() => SetEditMedicalCertificate(false)" />
+                                            <span>ไม่มีใบรับรองแพทย์</span>
+                                        </div>
+                                    </fieldset>
+                                }
+                                <div class="form-field"><span class="field-label">วันที่ลา<span class="required">*</span><small class="verify-format-hint">dd/mm/yyyy</small></span>
+                                    <DateOnlyPicker Value="@draft.LeaveDate" ValueChanged="value => editFields = draft with { LeaveDate = value ?? default }"
+                                                    Disabled="@IsEditBusy" AriaLabel="วันที่ลา" />
+                                </div>
+                                <div class="form-field"><span class="field-label">เวลาเริ่มต้น (24 ชั่วโมง)<span class="required">*</span><small class="verify-format-hint">hh:mm</small></span>
+                                    <TimeMinutePicker Value="@draft.StartTime" ValueChanged="value => editFields = draft with { StartTime = value }"
+                                                      Disabled="@IsEditBusy" AriaLabel="เวลาเริ่มต้นการลา" ShowUnits="true" FillWidth="true" />
+                                </div>
+                                <div class="form-field"><span class="field-label">จำนวนชั่วโมง<span class="required">*</span></span>
+                                    <input type="number" min="0.5" max="24" step="0.5" aria-label="จำนวนชั่วโมง" @bind:get="draft.LeaveHours" @bind:set="value => editFields = draft with { LeaveHours = value }" />
+                                </div>
+                                <div class="verify-edit-attachments">
+                                    <div class="form-field">
+                                        <span class="field-label">เอกสารแนบ</span>
+                                        <InputFile class="file-picker-input" @key="editAttachmentPickerVersion" OnChange="SelectEditAttachments" multiple
+                                                   accept=".pdf,.jpg,.jpeg,.png" aria-label="เอกสารแนบ" aria-describedby="verify-edit-file-help" />
+                                    </div>
+                                    <small id="verify-edit-file-help">แนบได้หลายไฟล์ สูงสุด 10 ไฟล์ และแต่ละไฟล์ต้องไม่เกิน 10 MB (PDF, JPG หรือ PNG)</small>
+                                    @if (editAttachmentError is not null)
+                                    {
+                                        <p class="text-danger" role="alert">@editAttachmentError</p>
+                                        <button class="btn btn-outline-secondary btn-sm verify-clear-files" type="button"
+                                                @onclick="ClearEditAttachments">ล้างไฟล์ที่เลือก</button>
+                                    }
+                                    @if (editAttachments.Count > 0)
+                                    {
+                                        <ul class="verify-edit-file-list">
+                                            @foreach (var attachment in editAttachments)
+                                            {
+                                                <li @key="attachment">
+                                                    <span>@attachment.FileName</span>
+                                                    <button class="btn btn-outline-secondary btn-sm" type="button" @onclick="() => RemoveEditAttachment(attachment)">นำออก</button>
+                                                </li>
+                                            }
+                                        </ul>
+                                    }
+                                </div>
+                                <div class="form-field verify-edit-reason"><span class="field-label">เหตุผลการลา<span class="required">*</span></span>
+                                    <textarea rows="3" aria-label="เหตุผลการลา" @bind:get="draft.LeaveReason" @bind:set="value => editFields = draft with { LeaveReason = value ?? string.Empty }"></textarea>
+                                </div>
+                            </div>
+                        </fieldset>
                     }
                     else
                     {
-                        <span class="status-pill approved">ตรวจแล้ว</span>
+                        <LeaveDocumentDetailFields CreatorName="@($"{document.EmployeeName} ({document.EmployeeId})")" Department="@document.Department"
+                                                   ApproverName="@document.ApproverName" CreatedAt="document.CreatedAt"
+                                                   LeaveKind="@document.LeaveKind" LeaveTypeName="@document.LeaveTypeName"
+                                                   LeaveTypeCode="@document.LeaveTypeCode" HasMedicalCertificate="document.HasMedicalCertificate"
+                                                   LeaveDate="document.LeaveDate" StartTime="document.StartTime"
+                                                   LeaveHours="document.LeaveHours" StatusText="@DocumentStatusText(document.DocumentStatus)"
+                                                   LeaveReason="@document.LeaveReason">
+                            <AdditionalFields>
+                                @if (document.Verification is { } verification)
+                                {
+                                    <label>ผู้ตรวจ<input value="@($"{verification.EmployeeName} ({verification.EmployeeId})")" disabled /></label>
+                                    <label>วันเวลาที่ตรวจ<input value="@FormatVerificationTime(verification.VerifiedAt)" disabled /></label>
+                                }
+                            </AdditionalFields>
+                        </LeaveDocumentDetailFields>
                     }
-                </header>
-                <div class="verify-modal-body">
-                    <dl class="verify-details">
-                        <div><dt>ผู้ขอลา</dt><dd>@document.EmployeeName (@document.EmployeeId)</dd></div>
-                        <div><dt>แผนก</dt><dd>@document.Department</dd></div>
-                        <div><dt>ประเภทการลา</dt><dd>@document.LeaveTypeName</dd></div>
-                        <div><dt>สถานะใบลา</dt><dd>@DocumentStatusText(document.DocumentStatus)</dd></div>
-                        <div><dt>วันที่ลา</dt><dd>@document.LeaveDate.ToString("dd/MM/yyyy")</dd></div>
-                        <div><dt>เวลาเริ่มต้นและจำนวนชั่วโมง</dt><dd>@document.StartTime.ToString("HH:mm") · @document.LeaveHours.ToString("0.##") ชั่วโมง</dd></div>
-                        @if (document.HasMedicalCertificate is bool hasCertificate)
-                        {
-                            <div><dt>ใบรับรองแพทย์</dt><dd>@(hasCertificate ? "มี" : "ไม่มี")</dd></div>
-                        }
-                        <div class="verify-reason"><dt>เหตุผลในการลา</dt><dd>@document.LeaveReason</dd></div>
-                        @if (document.Verification is { } verification)
-                        {
-                            <div><dt>ผู้ตรวจ</dt><dd>@verification.EmployeeName (@verification.EmployeeId)</dd></div>
-                            <div><dt>วันเวลาที่ตรวจ</dt><dd>@FormatVerificationTime(verification.VerifiedAt)</dd></div>
-                        }
-                    </dl>
                     <LeaveAttachmentViewer @key="document.DocumentId" DocumentId="@document.DocumentId" ForVerification="true" />
+                    @if (editFields is null && canViewBonusDeduction && document.LeaveTypeCode == "PERSONAL")
+                    {
+                        <LeaveBonusDeductionPanel @key="(document.DocumentId, typeof(LeaveBonusDeductionPanel))" DocumentId="document.DocumentId"
+                                                  LeaveTypeCode="@document.LeaveTypeCode"
+                                                  ActorEmployeeId="@currentEmployeeId" ActorName="@currentEmployeeName"
+                                                  CanEdit="canEditBonusDeduction" Disabled="@(isSaving || isBulkSaving)"
+                                                  PassiveFieldCaptions="true" />
+                    }
                 </div>
                 <footer class="verify-modal-footer">
                     @if (actionError is not null)
                     {
                         <span role="alert" class="text-danger">@actionError</span>
                     }
-                    <button type="button" class="btn btn-outline-secondary" disabled="@isSaving" @onclick="CloseDocument">ปิด</button>
-                    @if (document.Verification is null)
+                    @if (editFields is not null)
                     {
-                        <button type="button" class="btn btn-primary" disabled="@(isSaving || isBulkSaving)" @onclick="VerifyDocument">
-                            @(isSaving ? "กำลังบันทึก..." : "Verify")
+                        <button type="button" class="btn btn-outline-secondary" disabled="@IsEditBusy" @onclick="CancelDocumentEdit">ยกเลิกการแก้ไข</button>
+                        <button type="button" class="btn btn-primary" disabled="@(IsEditBusy || isBulkSaving || editAttachmentError is not null)" @onclick="SaveDocumentEdit">
+                            @(isSaving ? "กำลังบันทึก..." : "บันทึกการแก้ไข")
                         </button>
+                    }
+                    else
+                    {
+                        <button type="button" class="btn btn-outline-secondary" disabled="@isSaving" @onclick="CloseDocument">ปิด</button>
+                        @if (CanEditVerificationDocument(document))
+                        {
+                            <button type="button" class="btn btn-outline-primary" disabled="@(isSaving || isBulkSaving)" @onclick="StartDocumentEdit">แก้ไขเอกสาร</button>
+                        }
+                        @if (document.Verification is null)
+                        {
+                            <button type="button" class="btn btn-primary" disabled="@(isSaving || isBulkSaving)" @onclick="VerifyDocument">
+                                @(isSaving ? "กำลังบันทึก..." : "Verify")
+                            </button>
+                        }
                     }
                 </footer>
             </section>
@@ -257,8 +369,19 @@ else
 @code {
     private LeaveVerificationPageDto queue = new([], 0);
     private LeaveVerificationEntryDto? selectedDocument;
+    private LeaveVerificationEditFields? editFields;
+    private readonly List<LeaveAttachmentUploadDto> editAttachments = [];
+    private string? editAttachmentError;
+    private int editAttachmentPickerVersion;
+    private bool isReadingEditAttachments;
+    private bool IsEditBusy => isSaving || isReadingEditAttachments;
+    private List<LeaveTypeDto> editLeaveTypes = [];
     private string searchText = string.Empty;
     private string currentEmployeeId = string.Empty;
+    private string currentEmployeeName = string.Empty;
+    private bool canViewBonusDeduction;
+    private bool canEditBonusDeduction;
+    private bool canEditLeaveDocument;
     private IReadOnlyCollection<string> selectedLeaveTypes = [];
     private IReadOnlyCollection<string> selectedStatuses = [];
     private DateTime? startDate;
@@ -288,7 +411,7 @@ else
     ];
 
     private static readonly CriteriaFilterOption[] StatusOptions =
-        new[] { "PENDING_APPROVAL", "APPROVED", "REJECTED", "EDIT_REQUESTED", "CANCELLED" }
+        new[] { "PENDING_APPROVAL", "APPROVED", "REJECTED", "EDIT_REQUESTED", "CANCEL_REQUESTED", "CANCELLED" }
             .Select(status => new CriteriaFilterOption(status, DocumentStatusText(status))).ToArray();
 
     protected override Task OnInitializedAsync() =>
@@ -300,11 +423,36 @@ else
     {
         try
         {
-            currentEmployeeId = (await Http.GetFromJsonAsync<CurrentMicrosoftUserDto>("api/auth/me"))?.EmployeeId ?? string.Empty;
+            var user = await Http.GetFromJsonAsync<CurrentMicrosoftUserDto>("api/auth/me");
+            if (string.IsNullOrWhiteSpace(user?.EmployeeId)) return;
+            currentEmployeeId = user.EmployeeId;
+            currentEmployeeName = user.EmployeeName;
+
+            var bonusActions = LoadPageActions("LEAVE_ALL_DOCUMENTS");
+            var verifyActions = LoadPageActions("LEAVE_VERIFY");
+            await Task.WhenAll(bonusActions, verifyActions);
+            var bonus = await bonusActions;
+            canEditBonusDeduction = bonus?.AllowedActions.Contains("EDIT_BONUS_DEDUCTION", StringComparer.OrdinalIgnoreCase) == true;
+            canViewBonusDeduction = canEditBonusDeduction ||
+                bonus?.AllowedActions.Contains("VIEW_BONUS_DEDUCTION", StringComparer.OrdinalIgnoreCase) == true;
+            canEditLeaveDocument = (await verifyActions)?.AllowedActions.Contains("EDIT_DOCUMENT", StringComparer.OrdinalIgnoreCase) == true;
         }
         catch (HttpRequestException)
         {
-            // The comment API independently resolves and authorizes the actor.
+            // The Verify queue can still be loaded if the employee lookup fails.
+        }
+    }
+
+    private async Task<CurrentPageActionPermissionsDto?> LoadPageActions(string pageKey)
+    {
+        try
+        {
+            return await Http.GetFromJsonAsync<CurrentPageActionPermissionsDto>(
+                $"api/page-permissions/current-actions?employeeId={Uri.EscapeDataString(currentEmployeeId)}&pageKey={pageKey}");
+        }
+        catch (HttpRequestException)
+        {
+            return null;
         }
     }
 
@@ -541,13 +689,160 @@ else
     private void OpenDocument(LeaveVerificationEntryDto entry)
     {
         actionError = null;
+        ResetDocumentEdit();
         selectedDocument = entry;
     }
 
     private void CloseDocument()
     {
-        if (!isSaving)
+        if (IsEditBusy)
+            return;
+        ResetDocumentEdit();
+        selectedDocument = null;
+    }
+
+    private bool CanEditVerificationDocument(LeaveVerificationEntryDto document) =>
+        canEditLeaveDocument && document.LeaveTypeId > 0 &&
+        document.DocumentStatus is "PENDING_APPROVAL" or "APPROVED" &&
+        document.LeaveKind is "ADVANCE" or "RETROACTIVE";
+
+    private static LeaveVerificationEditFields EditableFields(LeaveVerificationEntryDto document) =>
+        new(document.LeaveKind ?? "", document.LeaveDate, document.StartTime, document.LeaveHours,
+            document.LeaveReason, document.LeaveTypeId, document.HasMedicalCertificate);
+
+    private async Task StartDocumentEdit()
+    {
+        if (selectedDocument is not { } document || !CanEditVerificationDocument(document) || isSaving || isBulkSaving)
+            return;
+        actionError = null;
+        isSaving = true;
+        try
+        {
+            editLeaveTypes = await Http.GetFromJsonAsync<List<LeaveTypeDto>>("api/leave-types") ?? [];
+            if (!editLeaveTypes.Any(type => type.Id == document.LeaveTypeId))
+                editLeaveTypes.Insert(0, new(document.LeaveTypeId, document.LeaveTypeCode, document.LeaveTypeName, 0));
+            editFields = EditableFields(document);
+        }
+        catch (HttpRequestException)
+        {
+            actionError = "โหลดประเภทการลาไม่สำเร็จ";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private void SetEditLeaveType(ChangeEventArgs args)
+    {
+        if (editFields is not { } draft || !long.TryParse(args.Value?.ToString(), out var typeId) ||
+            typeId == draft.LeaveTypeId || !editLeaveTypes.Any(type => type.Id == typeId))
+            return;
+        editFields = draft with { LeaveTypeId = typeId, HasMedicalCertificate = null };
+    }
+
+    private void SetEditMedicalCertificate(bool hasCertificate)
+    {
+        if (editFields is { } draft)
+            editFields = draft with { HasMedicalCertificate = hasCertificate };
+    }
+
+    private void CancelDocumentEdit()
+    {
+        if (IsEditBusy)
+            return;
+        ResetDocumentEdit();
+        actionError = null;
+    }
+
+    private void ResetDocumentEdit()
+    {
+        editFields = null;
+        editAttachments.Clear();
+        editAttachmentError = null;
+    }
+
+    private async Task SelectEditAttachments(InputFileChangeEventArgs args)
+    {
+        if (editFields is null || IsEditBusy)
+            return;
+
+        isReadingEditAttachments = true;
+        try
+        {
+            await HrProject.Client.Services.LeaveAttachmentPicker.AddSelectedAsync(
+                args, editAttachments, error => editAttachmentError = error);
+        }
+        catch (Exception exception) when (exception is IOException or JSException)
+        {
+            editAttachmentError = "อ่านไฟล์แนบไม่สำเร็จ กรุณาเลือกไฟล์อีกครั้ง";
+        }
+        finally
+        {
+            editAttachmentPickerVersion++;
+            isReadingEditAttachments = false;
+        }
+    }
+
+    private void RemoveEditAttachment(LeaveAttachmentUploadDto attachment)
+    {
+        if (IsEditBusy)
+            return;
+        editAttachments.Remove(attachment);
+        editAttachmentError = null;
+    }
+
+    private void ClearEditAttachments()
+    {
+        if (IsEditBusy)
+            return;
+        editAttachments.Clear();
+        editAttachmentError = null;
+        editAttachmentPickerVersion++;
+    }
+
+    private async Task SaveDocumentEdit()
+    {
+        if (selectedDocument is not { } document || editFields is not { } draft ||
+            !CanEditVerificationDocument(document) || IsEditBusy || isBulkSaving || editAttachmentError is not null)
+            return;
+        if (draft.LeaveDate == default || draft.LeaveHours is <= 0 or > 24 || string.IsNullOrWhiteSpace(draft.LeaveReason))
+        {
+            actionError = "กรุณากรอกวันที่ลา จำนวนชั่วโมง และเหตุผลให้ครบถ้วน";
+            return;
+        }
+        if (draft.HasMedicalCertificate is null && editLeaveTypes.Any(type => type.Id == draft.LeaveTypeId && type.Code == "SICK"))
+        {
+            actionError = "กรุณาระบุว่ามีใบรับรองแพทย์หรือไม่";
+            return;
+        }
+
+        isSaving = true;
+        actionError = null;
+        try
+        {
+            using var response = await Http.PutAsJsonAsync(
+                $"api/leave-documents/{document.DocumentId}/verification/document",
+                new UpdateLeaveVerificationDocumentRequest(EditableFields(document), draft, editAttachments));
+            if (!response.IsSuccessStatusCode)
+            {
+                var message = await response.Content.ReadAsStringAsync();
+                actionError = string.IsNullOrWhiteSpace(message) ? "บันทึกการแก้ไขเอกสารไม่สำเร็จ" : message;
+                return;
+            }
+            ResetDocumentEdit();
             selectedDocument = null;
+            selectedDocuments.Remove(document.DocumentId);
+            await LoadQueue();
+        }
+        catch (HttpRequestException)
+        {
+            actionError = "บันทึกการแก้ไขเอกสารไม่สำเร็จ";
+        }
+        finally
+        {
+            isSaving = false;
+        }
     }
 
     private void HandleDialogKey(KeyboardEventArgs args)
@@ -558,7 +853,7 @@ else
 
     private async Task VerifyDocument()
     {
-        if (selectedDocument is not { Verification: null } document || isSaving || isBulkSaving)
+        if (selectedDocument is not { Verification: null } document || editFields is not null || isSaving || isBulkSaving)
             return;
 
         isSaving = true;
@@ -577,8 +872,8 @@ else
                 return;
             }
 
-            var receipt = await response.Content.ReadFromJsonAsync<LeaveVerificationReceiptDto>();
-            selectedDocument = document with { Verification = receipt };
+            ResetDocumentEdit();
+            selectedDocument = null;
             selectedDocuments.Remove(document.DocumentId);
             await LoadQueue();
         }
@@ -604,6 +899,7 @@ else
         "APPROVED" => "อนุมัติแล้ว",
         "REJECTED" => "ไม่อนุมัติ",
         "EDIT_REQUESTED" => "ขอแก้ไข",
+        "CANCEL_REQUESTED" => "ขอยกเลิก",
         "CANCELLED" => "ยกเลิก",
         _ => status
     };

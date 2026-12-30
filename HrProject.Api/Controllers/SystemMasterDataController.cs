@@ -27,6 +27,8 @@ public sealed class SystemMasterDataController(
         new("EMPLOYMENT_TYPE", "ประเภทพนักงาน", 70),
         new("WORK_SCHEDULE", "เวลาทำงาน", 80),
         new("WORK_LOCATION", "สถานที่ทำงาน", 90),
+        new("BRANCH", "Branch", 91),
+        new("CHECKLIST_TYPE", "ประเภท Checklist", 92),
         new("REPORTING_TO_TYPE", "ประเภท Reporting To", 95),
         new("TITLE", "คำนำหน้าชื่อ", 100),
         new("RELIGION", "ศาสนา", 110),
@@ -326,10 +328,12 @@ public sealed class SystemMasterDataController(
             RETURNING id
             """;
         const string saveVersionSql = """
-            INSERT INTO public.work_schedule_versions(master_item_id, effective_from)
-            VALUES (@master_item_id, @effective_from)
+            INSERT INTO public.work_schedule_versions
+                (master_item_id, effective_from, treat_eight_hour_leave_as_full_day)
+            VALUES (@master_item_id, @effective_from, @treat_eight_hour_leave_as_full_day)
             ON CONFLICT (master_item_id, effective_from) DO UPDATE
-                SET updated_at = CURRENT_TIMESTAMP
+                SET updated_at = CURRENT_TIMESTAMP,
+                    treat_eight_hour_leave_as_full_day = EXCLUDED.treat_eight_hour_leave_as_full_day
             RETURNING id
             """;
         const string insertDaySql = """
@@ -364,6 +368,8 @@ public sealed class SystemMasterDataController(
             {
                 command.Parameters.AddWithValue("master_item_id", savedId);
                 command.Parameters.AddWithValue("effective_from", request.EffectiveFrom);
+                command.Parameters.AddWithValue(
+                    "treat_eight_hour_leave_as_full_day", request.TreatEightHourLeaveAsFullDay);
                 versionId = (long)(await command.ExecuteScalarAsync(cancellationToken))!;
             }
 
@@ -412,11 +418,12 @@ public sealed class SystemMasterDataController(
                    COALESCE(version.effective_from, DATE '1900-01-01'),
                    GREATEST(item.updated_at, version.updated_at),
                    day.iso_day_of_week, day.start_time, day.end_time,
-                   day.break_start_time, day.break_end_time
+                   day.break_start_time, day.break_end_time,
+                   COALESCE(version.treat_eight_hour_leave_as_full_day, FALSE)
             FROM public.system_master_items item
             LEFT JOIN LATERAL
             (
-                SELECT id, effective_from, updated_at
+                SELECT id, effective_from, updated_at, treat_eight_hour_leave_as_full_day
                 FROM public.work_schedule_versions
                 WHERE master_item_id = item.id
                 ORDER BY effective_from DESC
@@ -443,7 +450,7 @@ public sealed class SystemMasterDataController(
                     reader.IsDBNull(3) ? null : reader.GetString(3),
                     reader.GetInt32(4), reader.GetBoolean(5),
                     reader.GetFieldValue<DateOnly>(6), new List<WorkScheduleDayDto>(),
-                    reader.GetFieldValue<DateTimeOffset>(7)));
+                    reader.GetFieldValue<DateTimeOffset>(7), reader.GetBoolean(13)));
             }
 
             if (!reader.IsDBNull(8))
@@ -528,9 +535,17 @@ public sealed class SystemMasterDataController(
         var code = request.ItemCode?.Trim().ToUpperInvariant() ?? string.Empty;
         if (category == "WORK_SCHEDULE")
             return BadRequest("กรุณาจัดการเวลาทำงานผ่านหน้ากำหนดตารางงาน");
+        var maximumNameLength = category switch
+        {
+            "BRANCH" => 200,
+            "CHECKLIST_TYPE" => 100,
+            _ => 250
+        };
         if (!IsGenericCategory(category) || string.IsNullOrWhiteSpace(code) ||
             string.IsNullOrWhiteSpace(request.NameTh) || request.DisplayOrder < 0)
             return BadRequest("กรุณากรอกรหัส ชื่อ และลำดับให้ถูกต้อง");
+        if (request.NameTh.Trim().Length > maximumNameLength)
+            return BadRequest($"ชื่อรายการต้องมีความยาวไม่เกิน {maximumNameLength} ตัวอักษร");
         if (id.HasValue)
         {
             var currentItem = await FindItem(id.Value, cancellationToken);
@@ -579,6 +594,20 @@ public sealed class SystemMasterDataController(
             var savedId = (long?)await command.ExecuteScalarAsync(cancellationToken);
             if (!savedId.HasValue) return NotFound();
             return Ok(await FindItem(savedId.Value, cancellationToken));
+        }
+        catch (PostgresException exception) when (
+            exception.SqlState == PostgresErrorCodes.UniqueViolation &&
+            exception.ConstraintName is "ux_system_master_business_unit_name" or
+                "ux_system_master_organization_child_name" or "ux_system_master_branch_checklist_name")
+        {
+            return Conflict(category switch
+            {
+                "BUSINESS_UNIT" => "ชื่อ Business Unit นี้มีอยู่แล้ว",
+                "DEPARTMENT" => "ชื่อแผนกนี้มีอยู่แล้วใน Business Unit ที่เลือก",
+                "POSITION" => "ชื่อตำแหน่งนี้มีอยู่แล้วในแผนกที่เลือก",
+                "BRANCH" => "ชื่อ Branch นี้มีอยู่แล้ว",
+                _ => "ชื่อประเภท Checklist นี้มีอยู่แล้ว"
+            });
         }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
         {

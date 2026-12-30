@@ -22,7 +22,6 @@ public sealed class LocalAuthenticationController(
     ILogger<LocalAuthenticationController> logger) : ControllerBase
 {
     private const string RefreshCookieName = "hr_local_refresh";
-    private const string DefaultPassword = "P@ssw0rdSiS";
 
     [AllowAnonymous]
     [HttpPost("login")]
@@ -178,7 +177,7 @@ public sealed class LocalAuthenticationController(
         if (string.IsNullOrWhiteSpace(request.CurrentPassword) ||
             string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Length < 8)
             return BadRequest("รหัสผ่านใหม่ต้องมีอย่างน้อย 8 ตัวอักษร");
-        if (request.NewPassword == DefaultPassword)
+        if (request.NewPassword == LocalInitialPassword.Prefix || request.NewPassword == request.CurrentPassword)
             return BadRequest("กรุณากำหนดรหัสผ่านใหม่ที่ไม่ใช่รหัสผ่านเริ่มต้น");
 
         var employeeId = User.FindFirst("employee_id")?.Value;
@@ -239,7 +238,8 @@ public sealed class LocalAuthenticationController(
 
     [Authorize(Policy = "HrApiScope")]
     [HttpPost("accounts")]
-    public async Task<IActionResult> CreateOrResetAccount(
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<LocalInitialCredentialsDto>> CreateOrResetAccount(
         CreateLocalAccountRequest request, CancellationToken cancellationToken)
     {
         var actor = await ResolveActorEmployeeId(cancellationToken);
@@ -262,8 +262,8 @@ public sealed class LocalAuthenticationController(
                 return Forbid();
         }
 
-        var hash = HashInitialPassword(passwordHasher, employeeId, username);
         const string sql = """
+            WITH saved AS (
             INSERT INTO public.local_user_accounts
                 (employee_id, username, normalized_username, password_hash,
                  must_change_password, created_by)
@@ -271,6 +271,9 @@ public sealed class LocalAuthenticationController(
                    TRUE, @created_by
             FROM public.employees
             WHERE employee_code = @employee_id AND is_active = TRUE
+              AND (NOT @account_exists OR EXISTS (
+                  SELECT 1 FROM public.local_user_accounts account WHERE account.employee_id=@employee_id
+              ))
             ON CONFLICT (employee_id) DO UPDATE SET
                 username = EXCLUDED.username,
                 normalized_username = EXCLUDED.normalized_username,
@@ -281,26 +284,39 @@ public sealed class LocalAuthenticationController(
                 lockout_end = NULL,
                 security_stamp = gen_random_uuid(),
                 updated_at = CURRENT_TIMESTAMP
+            WHERE @account_exists
+            RETURNING id
+            ), revoked AS (
+                UPDATE public.local_refresh_tokens token
+                SET revoked_at=CURRENT_TIMESTAMP, revoked_ip=@ip
+                FROM saved WHERE token.local_user_id=saved.id AND token.revoked_at IS NULL
+            ), completed AS (
+                UPDATE public.local_password_reset_requests request
+                SET status='COMPLETED', resolved_at=CURRENT_TIMESTAMP, resolved_by=@created_by
+                FROM saved WHERE request.local_user_id=saved.id AND request.status='PENDING'
+            )
+            SELECT id FROM saved
             """;
         try
         {
-            await using var command = dataSource.CreateCommand(sql);
+            await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+            await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+            var password = await LocalInitialPassword.ReserveAsync(connection, transaction, configuration, cancellationToken);
+            var hash = HashInitialPassword(passwordHasher, employeeId, username, password);
+            await using var command = new NpgsqlCommand(sql, connection, transaction);
             command.Parameters.AddWithValue("employee_id", employeeId);
             command.Parameters.AddWithValue("username", username);
             command.Parameters.AddWithValue("normalized_username", username.ToUpperInvariant());
             command.Parameters.AddWithValue("password_hash", hash);
             command.Parameters.AddWithValue("created_by", actor);
-            if (await command.ExecuteNonQueryAsync(cancellationToken) == 0)
-                return NotFound("ไม่พบพนักงานที่กำหนด");
+            command.Parameters.AddWithValue("account_exists", exists);
+            command.Parameters.AddWithValue("ip", ClientIp);
+            if (await command.ExecuteScalarAsync(cancellationToken) is null)
+                return NotFound("ไม่พบพนักงานที่กำหนดหรือสถานะบัญชีเปลี่ยนไป กรุณาโหลดรายการใหม่");
 
-            var account = await FindUserByEmployeeId(employeeId, cancellationToken);
-            if (account is not null)
-            {
-                await RevokeAllRefreshTokens(account.Id, cancellationToken);
-                await CompleteResetRequests(account.Id, actor, cancellationToken);
-                await SendPasswordResetEmailSafely(actor, account, cancellationToken);
-            }
-            return NoContent();
+            await transaction.CommitAsync(cancellationToken);
+            await SendPasswordResetEmailSafely(actor, employeeId, cancellationToken);
+            return Ok(new LocalInitialCredentialsDto(username, password));
         }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
         {
@@ -528,30 +544,19 @@ public sealed class LocalAuthenticationController(
         await command.ExecuteNonQueryAsync(token);
     }
 
-    private async Task CompleteResetRequests(Guid userId, string actor, CancellationToken token)
-    {
-        await using var command = dataSource.CreateCommand("""
-            UPDATE public.local_password_reset_requests
-            SET status='COMPLETED', resolved_at=CURRENT_TIMESTAMP, resolved_by=@actor
-            WHERE local_user_id=@id AND status='PENDING'
-            """);
-        command.Parameters.AddWithValue("id", userId);
-        command.Parameters.AddWithValue("actor", actor);
-        await command.ExecuteNonQueryAsync(token);
-    }
-
-    private async Task SendPasswordResetEmailSafely(string actorEmployeeId, LocalUser account,
+    private async Task SendPasswordResetEmailSafely(string actorEmployeeId, string employeeId,
         CancellationToken token)
     {
         try
         {
             var actor = await FindUserContact(actorEmployeeId, token);
-            if (string.IsNullOrWhiteSpace(actor.Email) || string.IsNullOrWhiteSpace(account.Email)) return;
+            var account = await FindUserByEmployeeId(employeeId, token);
+            if (account is null || string.IsNullOrWhiteSpace(actor.Email) || string.IsNullOrWhiteSpace(account.Email)) return;
             var body = $"""
                 <div style="font-family:Tahoma,Arial,sans-serif;color:#172442;line-height:1.7">
                   <h2>แจ้งข้อมูลบัญชี HR Portal</h2>
                   <p>ชื่อผู้ใช้: <strong>{System.Net.WebUtility.HtmlEncode(account.Username)}</strong></p>
-                  <p>รหัสผ่านเริ่มต้น: <strong>{DefaultPassword}</strong></p>
+                  <p>กรุณารับรหัสผ่านเริ่มต้นจากผู้ดูแลที่ดำเนินการให้คุณ</p>
                   <p>ระบบจะบังคับให้เปลี่ยนรหัสผ่านทันทีหลังเข้าสู่ระบบ</p>
                 </div>
                 """;
@@ -560,7 +565,7 @@ public sealed class LocalAuthenticationController(
         }
         catch (Exception exception)
         {
-            logger.LogWarning(exception, "Local account password email failed for {EmployeeId}", account.EmployeeId);
+            logger.LogWarning(exception, "Local account password email failed for {EmployeeId}", employeeId);
         }
     }
 
@@ -635,11 +640,11 @@ public sealed class LocalAuthenticationController(
     private string RefreshCookiePath => configuration["LocalJwt:CookiePath"] ?? "/api/local-auth";
     private string ClientIp => HttpContext.Connection.RemoteIpAddress?.ToString() ?? string.Empty;
 
-    internal static string HashInitialPassword(IPasswordHasher<LocalUser> hasher, string employeeId, string username)
+    internal static string HashInitialPassword(IPasswordHasher<LocalUser> hasher, string employeeId, string username, string password)
     {
         var subject = new LocalUser(Guid.Empty, employeeId, username, string.Empty, true,
             true, 0, null, true, string.Empty, string.Empty, string.Empty);
-        return hasher.HashPassword(subject, DefaultPassword);
+        return hasher.HashPassword(subject, password);
     }
 
     public sealed record LocalUser(

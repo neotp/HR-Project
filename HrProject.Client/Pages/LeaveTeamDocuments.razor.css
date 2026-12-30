@@ -1,0 +1,110 @@
+.leave-team-page {
+    min-width: 0;
+}
+
+.team-chart {
+    margin-top: 1rem;
+    border: 1px solid #dbe4ef;
+    border-radius: .75rem;
+    background: #f8fafc;
+}
+
+.team-zoom-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .35rem;
+    padding: .65rem .8rem;
+    border-bottom: 1px solid #dbe4ef;
+}
+
+.team-zoom-toolbar button {
+    min-width: 2rem;
+    min-height: 2rem;
+    padding: .25rem .6rem;
+    border: 1px solid #cbd5e1;
+    border-radius: .4rem;
+    background: #fff;
+    color: #1e4d8a;
+}
+
+.team-zoom-toolbar button:disabled { opacity: .5; }
+.team-zoom-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: .35rem;
+    margin-inline-start: auto;
+}
+.team-zoom-toolbar output { min-width: 3.25rem; text-align: center; font-variant-numeric: tabular-nums; }
+
+.team-search-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem .85rem;
+    padding: .65rem .8rem 0;
+    color: #475569;
+    font-size: .85rem;
+}
+
+.team-search-toolbar input {
+    width: min(22rem, 100%);
+    min-height: 2.25rem;
+    padding: .35rem .65rem;
+    border: 1px solid #cbd5e1;
+    border-radius: .4rem;
+    background: #fff;
+    color: #1e293b;
+    font: inherit;
+}
+
+.team-tree-viewport {
+    min-width: 0;
+    height: clamp(13rem, calc(100dvh - 16rem), 62rem);
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 1rem;
+    cursor: grab;
+}
+
+.team-tree-viewport.is-panning {
+    cursor: grabbing;
+    user-select: none;
+}
+
+.team-tree-viewport.is-interactive {
+    position: relative;
+    overflow: hidden;
+    overscroll-behavior: auto;
+}
+
+.team-tree-stage {
+    display: flex;
+    width: max-content;
+    min-width: 100%;
+    justify-content: center;
+}
+
+.team-tree-viewport.is-interactive .team-tree-stage {
+    position: absolute;
+    inset: 0 auto auto 0;
+    min-width: 0;
+}
+
+.team-tree {
+    display: flex;
+    align-items: flex-start;
+    gap: 2rem;
+    width: max-content;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    zoom: var(--team-tree-zoom, 100%);
+}
+
+.team-tree-viewport:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 2px;
+}

@@ -63,7 +63,9 @@ public sealed class LeaveQuotaAnnualReportsController(
                    GREATEST(COALESCE(quota.quota_hours, 0) - COALESCE(usage.used_hours, 0), 0),
                    COALESCE(quota.annual_excess_hours, rollover.annual_excess_hours, 0)
                        + COALESCE(excess.excess_hours, 0),
-                   rollover.processed_at
+                   rollover.processed_at,
+                   COALESCE(NULLIF(BTRIM(basic.full_name_en), ''),
+                            CONCAT_WS(' ', NULLIF(BTRIM(basic.first_name_en), ''), NULLIF(BTRIM(basic.last_name_en), '')))
             FROM report_keys key
             JOIN public.leave_types leave_type ON leave_type.id = key.leave_type_id
             LEFT JOIN public.employees employee ON employee.employee_code = key.employee_id
@@ -106,7 +108,8 @@ public sealed class LeaveQuotaAnnualReportsController(
                 reader.GetInt64(3), reader.GetString(4), reader.GetInt16(5),
                 reader.GetDecimal(6), reader.GetDecimal(7), reader.GetDecimal(8),
                 reader.GetDecimal(9),
-                reader.IsDBNull(10) ? null : reader.GetFieldValue<DateTimeOffset>(10)));
+                reader.IsDBNull(10) ? null : reader.GetFieldValue<DateTimeOffset>(10))
+            { EmployeeEnglishName = reader.GetString(11) });
         }
 
         return Ok(result);

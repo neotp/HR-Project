@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using HrProject.Api.Controllers;
 using HrProject.Shared.Models;
@@ -6,15 +7,32 @@ namespace HrProject.Api.Services;
 
 public static class LotusNotesEmployeePayloadBuilder
 {
+    internal const string QuitValue = "2. Quit";
     private const int WorkHistoryLimit = 14;
     private const int EducationHistoryLimit = 2;
 
-    public static string Build(Employee employee)
+    public static string Build(Employee employee, string? bossNotesEmail = null) =>
+        BuildEmployee(employee, bossNotesEmail, includeEmployeeCode: true);
+
+    internal static string BuildDraft(Employee employee, string? bossNotesEmail) =>
+        BuildEmployee(employee, bossNotesEmail, includeEmployeeCode: false);
+
+    internal static bool IsBossChange(EmployeeFieldChangeDto change) =>
+        change.FieldKey is "internal.supervisor" or "internal.supervisorEmployeeId";
+
+    private static string BuildEmployee(Employee employee, string? bossNotesEmail, bool includeEmployeeCode)
     {
         // Keep the legacy Lotus field names isolated here so changes to its form do not
         // leak into the HR database model.
         var data = new Dictionary<string, object?>();
-        Add(data, "Code_Emp", employee.EmployeeCode);
+        if (includeEmployeeCode)
+        {
+            var code = employee.EmployeeCode?.Trim();
+            Add(data, "Code_Emp", code);
+            Add(data, "Code", code is { Length: 6 } && code.StartsWith("00", StringComparison.Ordinal)
+                ? code[2..]
+                : code);
+        }
         Add(data, "TitleName", employee.Title);
         Add(data, "Name", employee.ThaiFullName);
         Add(data, "Name_eng", employee.EnglishFullName);
@@ -27,10 +45,10 @@ public static class LotusNotesEmployeePayloadBuilder
         Add(data, "BU", employee.BusinessUnit);
         Add(data, "Department", employee.Department);
         Add(data, "Position", employee.Position);
-        Add(data, "Boss", employee.SupervisorName);
+        Add(data, "Boss", bossNotesEmail);
         Add(data, "Boss_Fnc", employee.FunctionalSupervisorName);
-        Add(data, "Employ_Type", employee.EmploymentType);
-        Add(data, "txtTimeWorkGroup", employee.WorkSchedule);
+        Add(data, "Employ_Type", employee.Company);
+        Add(data, "txtTimeWorkGroup", LotusNotesWorkSchedule.GetType(employee.WorkSchedule));
         Add(data, "Location", employee.WorkLocation);
         Add(data, "WorkDate", Date(employee.StartDate));
         Add(data, "PermDate", Date(employee.AppointmentDate));
@@ -49,8 +67,16 @@ public static class LotusNotesEmployeePayloadBuilder
         Add(data, "WorkPlace", employee.ResidenceProvince);
         Add(data, "Province_Resp", EmployeesController.JoinResponsibilityProvinces(
             employee.ResponsibilityProvinces, employee.ResponsibilityProvince));
-        Add(data, "IdAddress", employee.IdCardAddress);
-        Add(data, "CardAddress", employee.HouseRegistrationAddress);
+        var currentAddress = EmployeeAddressText.Format(employee.CurrentAddress, employee.ResidenceSubdistrict,
+            employee.ResidenceDistrict, employee.ResidenceProvince, employee.ResidencePostalCode);
+        var idCardAddress = employee.IdCardSameAsCurrent ? currentAddress : EmployeeAddressText.Format(
+            employee.IdCardAddress, employee.IdCardSubdistrict, employee.IdCardDistrict, employee.IdCardProvince, employee.IdCardPostalCode);
+        var houseRegistrationAddress = employee.HouseRegistrationSameAsCurrent ? currentAddress :
+            employee.HouseRegistrationSameAsIdCard ? idCardAddress : EmployeeAddressText.Format(
+                employee.HouseRegistrationAddress, employee.HouseRegistrationSubdistrict, employee.HouseRegistrationDistrict,
+                employee.HouseRegistrationProvince, employee.HouseRegistrationPostalCode);
+        Add(data, "IdAddress", idCardAddress);
+        Add(data, "CardAddress", houseRegistrationAddress);
         Add(data, "CheckListType", employee.ChecklistType);
         Add(data, "SubBU", employee.ProductsResponsible);
         Add(data, "MACAddr", employee.MacAddress);
@@ -74,9 +100,13 @@ public static class LotusNotesEmployeePayloadBuilder
         Add(data, "PassPortID", employee.SpousePassportId);
         Add(data, "NamePassPort", employee.SpousePassportName);
         Add(data, "FilePassport", employee.SpousePassportFileName);
-        Add(data, "KidNoStudy", employee.UneducatedChildCount);
-        Add(data, "KidStudy", employee.StudyingChildCount);
-        Add(data, "Insurance", employee.LifeInsuranceAmount);
+        // Drafts do not distinguish unfilled numeric inputs from default zeros.
+        if (includeEmployeeCode || employee.UneducatedChildCount != 0)
+            Add(data, "KidNoStudy", employee.UneducatedChildCount);
+        if (includeEmployeeCode || employee.StudyingChildCount != 0)
+            Add(data, "KidStudy", employee.StudyingChildCount);
+        if (includeEmployeeCode || employee.LifeInsuranceAmount != 0)
+            Add(data, "Insurance", employee.LifeInsuranceAmount);
         Add(data, "Map", employee.CurrentAddressMapUrl);
 
         AddWorkHistoryColumns(data, employee.WorkHistory);
@@ -86,12 +116,27 @@ public static class LotusNotesEmployeePayloadBuilder
         return JsonSerializer.Serialize(data);
     }
 
-    public static string? BuildApprovedChanges(
+    internal static string? BuildApprovedChanges(
         IReadOnlyCollection<EmployeeFieldChangeDto> changes,
         string resolvedThaiFullName,
-        string resolvedEmergencyContactAddress)
+        string resolvedEmergencyContactAddress,
+        LotusNotesEmployeeAddresses addresses,
+        string? bossNotesEmail = null)
     {
         var data = new Dictionary<string, object?>();
+        var currentAddressChanged = changes.Any(change =>
+            change.FieldKey is "personal.currentAddress" or "internal.residenceProvince" ||
+            change.FieldKey.StartsWith("personal.residence", StringComparison.Ordinal));
+        var idCardChanged = (currentAddressChanged && addresses.IdCardSameAsCurrent) || changes.Any(change =>
+            change.FieldKey.StartsWith("personal.idCard", StringComparison.Ordinal));
+        var houseRegistrationChanged = (currentAddressChanged && addresses.HouseRegistrationSameAsCurrent) ||
+            (idCardChanged && addresses.HouseRegistrationSameAsIdCard) || changes.Any(change =>
+                change.FieldKey.StartsWith("personal.houseRegistration", StringComparison.Ordinal));
+        if (idCardChanged)
+            Set(data, "IdAddress", addresses.IdCardAddress);
+        if (houseRegistrationChanged)
+            Set(data, "CardAddress", addresses.HouseRegistrationAddress);
+
         foreach (var change in changes)
         {
             var value = change.NewValue?.Trim() ?? string.Empty;
@@ -103,7 +148,8 @@ public static class LotusNotesEmployeePayloadBuilder
                 case "thaiFullName": Set(data, "Name", value); break;
                 case "englishFullName": Set(data, "Name_eng", value); break;
                 case "nickname": Set(data, "NickName", value); break;
-                case "lotusNotesEmail": Set(data, "NameEng", value); break;
+                case "lotusNotesEmail":
+                case "internal.lotusNotesEmail": Set(data, "NameEng", value); break;
                 case "personalMobile": Set(data, "Mobile", value); break;
                 case "homePhone": Set(data, "Tel", value); break;
                 case "personal.nationalId": Set(data, "IdNumber", value); break;
@@ -119,8 +165,6 @@ public static class LotusNotesEmployeePayloadBuilder
                 case "personal.residenceSubdistrict": Set(data, "Tumbol", value); break;
                 case "personal.residencePostalCode": Set(data, "Zipcode", value); break;
                 case "personal.currentAddress": Set(data, "CurrentAddress", value); break;
-                case "personal.idCardAddress": Set(data, "IdAddress", value); break;
-                case "personal.houseRegistrationAddress": Set(data, "CardAddress", value); break;
                 case "personal.emergencyContactName": Set(data, "Reference", value); break;
                 case "personal.emergencyContactPhone": Set(data, "RefTel", value); break;
                 case "personal.emergencyContactAddress":
@@ -133,11 +177,20 @@ public static class LotusNotesEmployeePayloadBuilder
                 case "internal.businessUnit": Set(data, "BU", value); break;
                 case "internal.department": Set(data, "Department", value); break;
                 case "internal.position": Set(data, "Position", value); break;
-                case "internal.supervisor": Set(data, "Boss", value); break;
+                case "internal.supervisor":
+                case "internal.supervisorEmployeeId": Set(data, "Boss", bossNotesEmail?.Trim() ?? string.Empty); break;
                 case "internal.functionalSupervisor": Set(data, "Boss_Fnc", value); break;
                 case "internal.buddy": Set(data, "Buddy", value); break;
-                case "internal.employmentType": Set(data, "Employ_Type", value); break;
-                case "internal.workSchedule": Set(data, "txtTimeWorkGroup", value); break;
+                case "internal.company": Set(data, "Employ_Type", value); break;
+                case "internal.employeeStatus" when value == EmployeeStatusValues.Resigned:
+                    Set(data, "Quit", QuitValue);
+                    break;
+                case "internal.workSchedule":
+                    if (value.Length == 0)
+                        Set(data, "txtTimeWorkGroup", value);
+                    else
+                        Add(data, "txtTimeWorkGroup", LotusNotesWorkSchedule.GetType(value));
+                    break;
                 case "internal.workLocation": Set(data, "Location", value); break;
                 case "internal.extension": Set(data, "Ext", value); break;
                 case "internal.directPhone": Set(data, "Direct_Ext", value); break;
@@ -153,6 +206,7 @@ public static class LotusNotesEmployeePayloadBuilder
                 case "internal.providentFundStartDate": Set(data, "Fund", value); break;
                 case "internal.workExperienceType": Set(data, "WorkExp", value); break;
                 case "internal.hasCompanyParking": Set(data, "f_Parking", BooleanValue(value)); break;
+                case "internal.canTravelUpcountry": Set(data, "Prov", BooleanValue(value)); break;
                 case "family.maritalStatus": Set(data, "Status", value); break;
                 case "family.spouseName": Set(data, "name_marry", value); break;
                 case "family.spouseNationalId": Set(data, "IdNumbermarry", value); break;
@@ -294,9 +348,16 @@ public static class LotusNotesEmployeePayloadBuilder
     }
 
     private static string? Date(DateOnly? value) =>
-        !value.HasValue || value.Value == default ? null : value.Value.ToString("yyyy-MM-dd");
+        !value.HasValue || value.Value == default ? null : value.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     private static string Join(params string?[] values) => string.Join(" ", values
         .Where(value => !string.IsNullOrWhiteSpace(value))
         .Select(value => value!.Trim()));
 }
+
+internal sealed record LotusNotesEmployeeAddresses(
+    string IdCardAddress,
+    string HouseRegistrationAddress,
+    bool IdCardSameAsCurrent,
+    bool HouseRegistrationSameAsCurrent,
+    bool HouseRegistrationSameAsIdCard);

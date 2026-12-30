@@ -2,7 +2,7 @@
 @inject HttpClient Http
 @inject IJSRuntime JS
 
-<PageTitle>รออนุมัติขอแก้ไขเอกสาร | HR Project</PageTitle>
+<PageTitle>รออนุมัติขอแก้ไขเอกสาร | HR Management</PageTitle>
 
 <section class="manage-page employee-request-page">
     <header class="page-header-card">
@@ -54,8 +54,8 @@
                 {
                     <div class="bulk-toolbar @(CanBulkApprove && CanBulkReject ? "both-actions" : "single-action")">
                         <label class="bulk-select-all">
-                            <span>เลือกทั้งหมด</span>
-                            <input type="checkbox" aria-label="เลือกทั้งหมดในหน้านี้" checked="@AreAllPageItemsSelected" @onchange="ToggleCurrentPage" />
+                            <span>เลือกทั้งหมดทุกหน้า</span>
+                            <input type="checkbox" aria-label="เลือกทั้งหมดทุกหน้าตามตัวกรอง" checked="@AreAllMatchingItemsSelected" disabled="@(isBulkReviewing || SelectableRequestIds.Count == 0)" @onchange="ToggleAllMatching" />
                         </label>
                         @if (!string.IsNullOrWhiteSpace(bulkMessage))
                         {
@@ -83,7 +83,7 @@
                                 <th class="comment-expand-column"></th>
                                 @if (CanBulkApprove || CanBulkReject)
                                 {
-                                    <th class="select-column"><input type="checkbox" aria-label="เลือกทั้งหมดในหน้านี้" checked="@AreAllPageItemsSelected" @onchange="ToggleCurrentPage" /></th>
+                                    <th class="select-column"><input type="checkbox" aria-label="เลือกทั้งหมดทุกหน้าตามตัวกรอง" checked="@AreAllMatchingItemsSelected" disabled="@(isBulkReviewing || SelectableRequestIds.Count == 0)" @onchange="ToggleAllMatching" /></th>
                                 }
                                 <th>เลขที่เอกสาร</th>
                                 <th class="person-name-column">พนักงาน</th>
@@ -109,7 +109,7 @@
                                         <td class="edit-request-expand"><CommentToggleButton CommentCount="@request.CommentCount" IsExpanded="@(expandedCommentRequestId == request.Id)" AriaLabel="@($"ความคิดเห็นของ {request.RequestNo}")" OnToggle="() => ToggleComments(request.Id)" /></td>
                                         @if (CanBulkApprove || CanBulkReject)
                                         {
-                                            <td class="select-column edit-request-select"><input type="checkbox" aria-label="เลือก @request.RequestNo" disabled="@(!CanReviewRequest(request))" checked="@selectedIds.Contains(request.Id)" @onchange="eventArgs => ToggleItem(request.Id, (bool?)eventArgs.Value == true)" /></td>
+                                            <td class="select-column edit-request-select"><input type="checkbox" aria-label="เลือก @request.RequestNo" disabled="@(isBulkReviewing || !CanReviewRequest(request))" checked="@selectedIds.Contains(request.Id)" @onchange="eventArgs => ToggleItem(request.Id, (bool?)eventArgs.Value == true)" /></td>
                                         }
                                         <td class="edit-request-number">
                                             <button class="request-number" type="button"
@@ -181,17 +181,31 @@
                         <div class="request-attachment-list">
                             @foreach (var attachment in selectedRequest.Attachments)
                             {
-                                <button type="button" disabled="@(downloadingAttachmentId == attachment.Id)"
-                                        @onclick="() => DownloadAttachment(selectedRequest.Id, attachment)">
+                                <div class="request-attachment-row" @key="attachment.Id">
                                     <span class="request-attachment-icon">↧</span>
-                                    <span><strong>@attachment.FileName</strong><small>@FormatFileSize(attachment.FileSizeBytes)</small></span>
-                                    <em>@(downloadingAttachmentId == attachment.Id ? "กำลังดาวน์โหลด..." : "ดาวน์โหลด")</em>
-                                </button>
+                                    <span class="request-attachment-name"><strong title="@attachment.FileName">@attachment.FileName</strong><small>@FormatFileSize(attachment.FileSizeBytes)</small></span>
+                                    <div class="request-attachment-actions">
+                                        <EmployeeEditAttachmentPreview RequestId="@selectedRequest.Id" Attachment="@attachment" />
+                                        <button type="button" class="request-attachment-download" disabled="@downloadingAttachmentId.HasValue"
+                                                @onclick="() => DownloadAttachment(selectedRequest.Id, attachment)">
+                                            @(downloadingAttachmentId == attachment.Id ? "กำลังดาวน์โหลด..." : "ดาวน์โหลด")
+                                        </button>
+                                    </div>
+                                </div>
                             }
                         </div>
                     </section>
                 }
                 <h3>ข้อมูลที่ขอแก้ไข</h3>
+                @if (isLoadingRequestDetails)
+                {
+                    <p role="status">กำลังโหลดข้อมูลที่อยู่สำหรับเปรียบเทียบ…</p>
+                }
+                else if (selectedRequest.DisplayChanges is null &&
+                    selectedRequest.Changes.Any(change => EmployeeEditAddressFields.IsLink(change.FieldKey)))
+                {
+                    <p role="status">โหลดรายละเอียดที่อยู่ที่เชื่อมกันไม่สำเร็จ</p>
+                }
                 <div class="change-sections">
                     @foreach (var changeSection in GroupedChanges(selectedRequest))
                     {
@@ -202,7 +216,7 @@
                                     <h5>ข้อมูลปัจจุบัน</h5>
                                     @foreach (var change in changeSection.Changes)
                                     {
-                                        <label>
+                                        <div class="comparison-field">
                                             <span>@change.FieldName</span>
                                             @if (IsProfileImageChange(change))
                                             {
@@ -219,16 +233,16 @@
                                             }
                                             else
                                             {
-                                                <input value="@change.OldValue" disabled />
+                                                <div class="comparison-value">@EmployeeChangeHistory.FormatValue(change.FieldKey, change.OldValue, oldValue: true)</div>
                                             }
-                                        </label>
+                                        </div>
                                     }
                                 </section>
                                 <section class="employee-comparison-card requested">
                                     <h5>ข้อมูลที่ขอแก้ไข</h5>
                                     @foreach (var change in changeSection.Changes)
                                     {
-                                        <label class="field-changed">
+                                        <div class="comparison-field field-changed">
                                             <span>
                                                 @change.FieldName
                                                 <small>มีการเปลี่ยนแปลง</small>
@@ -241,9 +255,9 @@
                                             }
                                             else
                                             {
-                                                <input value="@change.NewValue" disabled />
+                                                <div class="comparison-value">@EmployeeChangeHistory.FormatValue(change.FieldKey, change.NewValue, oldValue: false)</div>
                                             }
-                                        </label>
+                                        </div>
                                     }
                                 </section>
                             </div>
@@ -268,11 +282,11 @@
                         @onclick="CloseRequest">ปิด</button>
                 @if (CanReviewRequest(selectedRequest))
                 {
-                    <button class="reject-request" type="button" disabled="@isReviewing"
+                    <button class="reject-request" type="button" disabled="@(isReviewing || isLoadingRequestDetails)"
                             @onclick="() => ReviewRequest(false)">
                         @(isReviewing ? "กำลังดำเนินการ..." : "ไม่อนุมัติ")
                     </button>
-                    <button class="approve-request" type="button" disabled="@isReviewing"
+                    <button class="approve-request" type="button" disabled="@(isReviewing || isLoadingRequestDetails)"
                             @onclick="() => ReviewRequest(true)">
                         @(isReviewing ? "กำลังดำเนินการ..." : "อนุมัติ")
                     </button>
@@ -287,13 +301,15 @@
     private bool isLoading = true;
     private string? loadError;
     private string searchText = string.Empty;
-    private readonly HashSet<string> selectedStatuses = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> selectedStatuses = new(StringComparer.OrdinalIgnoreCase) { "PENDING" };
     private static readonly IReadOnlyList<CriteriaFilterOption> StatusFilterOptions =
         [new("PENDING", "รออนุมัติ"), new("APPROVED", "อนุมัติแล้ว"), new("REJECTED", "ไม่อนุมัติ"), new("CANCELLED", "ยกเลิก")];
     private List<EmployeeEditRequestDto> requests = [];
     private int currentPage = 1;
     private int pageSize = 10;
     private EmployeeEditRequestDto? selectedRequest;
+    private bool isLoadingRequestDetails;
+    private int requestDetailsVersion;
     private long? expandedCommentRequestId;
     private bool isReviewing;
     private bool reviewSucceeded;
@@ -316,6 +332,7 @@
          request.RequestNo.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
          request.EmployeeId.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
          request.EmployeeName.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
+         request.EmployeeEnglishName.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
          request.RequestReason.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
          request.Changes.Any(change =>
              change.FieldName.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
@@ -327,12 +344,12 @@
         get
         {
             var filtered = FilteredRequests;
-            var safePage = Math.Clamp(currentPage, 1, Math.Max(1, (int)Math.Ceiling(filtered.Count / (double)pageSize)));
+            var safePage = Pagination.ClampPage(currentPage, filtered.Count, pageSize);
             return filtered.Skip((safePage - 1) * pageSize).Take(pageSize);
         }
     }
-    private List<EmployeeEditRequestDto> PageSelectableRequests => PagedRequests.Where(CanReviewRequest).ToList();
-    private bool AreAllPageItemsSelected => PageSelectableRequests.Count > 0 && PageSelectableRequests.All(item => selectedIds.Contains(item.Id));
+    private List<long> SelectableRequestIds => FilteredRequests.Where(CanReviewRequest).Select(item => item.Id).ToList();
+    private bool AreAllMatchingItemsSelected => selectedIds.Count > 0 && SelectableRequestIds.All(selectedIds.Contains);
     private bool CanReviewRequest(EmployeeEditRequestDto request) =>
         request.Status == "PENDING" &&
         !string.Equals(request.RequestedBy, currentUser?.EmployeeId, StringComparison.OrdinalIgnoreCase);
@@ -352,7 +369,7 @@
             if (RequestId.HasValue)
             {
                 var target = requests.FirstOrDefault(item => item.Id == RequestId.Value);
-                if (target is not null) OpenRequest(target);
+                if (target is not null) await OpenRequest(target);
             }
         }
         catch (Exception exception)
@@ -367,12 +384,23 @@
 
     private void ResetFilter()
     {
-        currentPage = 1;
         searchText = string.Empty;
         selectedStatuses.Clear();
+        selectedStatuses.Add("PENDING");
+        ResetPaging();
     }
 
-    private void ResetPaging() => currentPage = 1;
+    private void ResetPaging()
+    {
+        currentPage = 1;
+        RefreshPaging();
+    }
+
+    private void RefreshPaging()
+    {
+        currentPage = Pagination.ClampPage(currentPage, FilteredRequests.Count, pageSize);
+        selectedIds.IntersectWith(SelectableRequestIds);
+    }
     private void ToggleComments(long id) => expandedCommentRequestId = expandedCommentRequestId == id ? null : id;
     private void UpdateCommentCount(long id, int count)
     {
@@ -386,17 +414,39 @@
         return Task.CompletedTask;
     }
 
-    private void OpenRequest(EmployeeEditRequestDto request)
+    private async Task OpenRequest(EmployeeEditRequestDto request)
     {
+        var version = ++requestDetailsVersion;
         selectedRequest = request;
         reviewRemark = string.Empty;
         reviewMessage = null;
+        isLoadingRequestDetails = request.Changes.Any(change => EmployeeEditAddressFields.IsAddress(change.FieldKey));
+        if (!isLoadingRequestDetails) return;
+
+        try
+        {
+            var detail = await Http.GetFromJsonAsync<EmployeeEditRequestDto>($"api/employee-edit-requests/{request.Id}");
+            if (version == requestDetailsVersion && detail is not null)
+                selectedRequest = detail;
+        }
+        catch (HttpRequestException)
+        {
+            // Existing change data remains available if address enrichment is unavailable.
+        }
+        finally
+        {
+            if (version == requestDetailsVersion) isLoadingRequestDetails = false;
+        }
     }
 
     private void CloseRequest()
     {
         if (!isReviewing)
+        {
+            requestDetailsVersion++;
+            isLoadingRequestDetails = false;
             selectedRequest = null;
+        }
     }
 
     private async Task DownloadAttachment(
@@ -407,7 +457,7 @@
         reviewMessage = null;
         try
         {
-            var response = await Http.GetAsync(
+            using var response = await Http.GetAsync(
                 $"api/employee-edit-requests/{requestId}/attachments/{attachment.Id}");
             if (!response.IsSuccessStatusCode)
             {
@@ -440,7 +490,7 @@
 
     private async Task ReviewRequest(bool approve)
     {
-        if (selectedRequest is null || !CanReviewRequest(selectedRequest))
+        if (isLoadingRequestDetails || selectedRequest is null || !CanReviewRequest(selectedRequest))
             return;
 
         isReviewing = true;
@@ -471,7 +521,8 @@
                 var index = requests.FindIndex(item => item.Id == updated.Id);
                 if (index >= 0)
                     requests[index] = updated;
-                selectedRequest = updated;
+                selectedRequest = updated with { DisplayChanges = selectedRequest.DisplayChanges };
+                RefreshPaging();
             }
 
             reviewSucceeded = true;
@@ -496,13 +547,15 @@
         bulkMessage = null;
     }
 
-    private void ToggleCurrentPage(ChangeEventArgs eventArgs)
+    private void ToggleAllMatching(ChangeEventArgs eventArgs)
     {
-        var selected = (bool?)eventArgs.Value == true;
-        foreach (var item in PageSelectableRequests)
-        {
-            if (selected) selectedIds.Add(item.Id); else selectedIds.Remove(item.Id);
-        }
+        if (isBulkReviewing)
+            return;
+
+        if (eventArgs.Value is true)
+            selectedIds.UnionWith(SelectableRequestIds);
+        else
+            selectedIds.ExceptWith(SelectableRequestIds);
         bulkMessage = null;
     }
 
@@ -525,6 +578,7 @@
         }
         selectedIds.ExceptWith(succeeded);
         requests = await Http.GetFromJsonAsync<List<EmployeeEditRequestDto>>("api/employee-edit-requests") ?? [];
+        RefreshPaging();
         bulkSucceeded = failed.Count == 0;
         bulkMessage = failed.Count == 0
             ? $"อนุมัติคำขอแก้ไขข้อมูลเรียบร้อย {succeeded.Count} รายการ"
@@ -551,6 +605,7 @@
         }
         selectedIds.ExceptWith(succeeded);
         requests = await Http.GetFromJsonAsync<List<EmployeeEditRequestDto>>("api/employee-edit-requests") ?? [];
+        RefreshPaging();
         bulkSucceeded = failed.Count == 0;
         bulkMessage = failed.Count == 0 ? $"ไม่อนุมัติคำขอแก้ไขข้อมูลเรียบร้อย {succeeded.Count} รายการ" : $"สำเร็จ {succeeded.Count} รายการ; ไม่สำเร็จ: {string.Join(", ", failed)}";
         if (failed.Count == 0) bulkRejectRemark = string.Empty;
@@ -575,8 +630,9 @@
         return sectionDefinitions
             .Select(section => new EmployeeChangeSection(
                 section.Title,
-                request.Changes
-                    .Where(change => ChangeSectionKey(change.FieldKey) == section.Key)
+                (request.DisplayChanges ?? request.Changes)
+                    .Where(change => !EmployeeEditAddressFields.IsLink(change.FieldKey) &&
+                        ChangeSectionKey(change.FieldKey) == section.Key)
                     .ToList()))
             .Where(section => section.Changes.Count > 0)
             .ToList();

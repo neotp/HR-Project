@@ -22,60 +22,80 @@
 
 .announcement-sheet {
     position: relative;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
     width: 210mm;
     min-height: 297mm;
     margin: 1.25rem auto;
-    overflow: hidden;
     color: #111827;
     background: #fff;
     box-shadow: 0 10px 35px rgba(15, 23, 42, .2);
     font-family: Tahoma, "Leelawadee UI", "Noto Sans Thai", sans-serif;
 }
-.announcement-letterhead { height: 39mm; }
-.top-red-band { height: 15.5mm; background: var(--header-band, #f31322); }
-.top-red-line { height: 1.5mm; margin-top: 1.2mm; background: var(--header-band, #f31322); }
+.announcement-letterhead { flex: none; height: 39mm; }
+/* Print these as borders so they are included when background graphics are disabled. */
+.top-red-band { height: 0; border-top: 15.5mm solid var(--header-band, #f31322); }
+.top-red-line { height: 0; margin-top: 1.2mm; border-top: 1.5mm solid var(--header-band, #f31322); }
 .announcement-letterhead img { position: absolute; top: 23mm; width: 25mm; height: auto; }
 .announcement-letterhead img.logo-right { right: 15mm; }
 .announcement-letterhead img.logo-left { left: 15mm; }
-.announcement-content { padding: 0 var(--page-margin, 17mm) 31mm; font-size: var(--base-font, 9.2pt); }
+.announcement-content { padding: 0 var(--page-margin, 17mm) 8mm; font-size: var(--base-font, 9.2pt); }
 .template-heading { color: var(--title-color, #111827); text-align: var(--title-align, center); }
 .announcement-content .template-heading h1 { margin: 0; white-space: pre-line; font-size: 17pt; font-weight: 500; text-align: inherit; text-decoration: underline; }
 .announcement-content .template-heading h2 { margin: 2mm 0 9mm; white-space: pre-line; font-size: 12.5pt; font-weight: 400; text-align: inherit; text-decoration: underline; }
 .template-intro { white-space: pre-line; line-height: 1.6; }
 
-.holiday-announcement-list { display: grid; gap: var(--list-spacing, 2.2mm); margin: 0; padding-left: 10mm; font-size: var(--base-font, 9.2pt); }
-.holiday-announcement-list li { padding-left: 2mm; }
-.holiday-thai-row, .holiday-english-row { display: grid; grid-template-columns: 25mm 11mm 25mm minmax(0, 1fr); gap: 2mm; align-items: start; }
+.holiday-announcement-list { display: grid; gap: calc(var(--list-spacing, 2.2mm) * var(--date-spacing-scale, 1)); margin: 0; padding-left: 10mm; font-size: var(--base-font, 9.2pt); }
+.holiday-announcement-list li, .saturday-announcement-list li { padding-left: 2mm; break-inside: avoid; }
+.holiday-thai-row, .holiday-english-row { display: grid; grid-template-columns: 25mm 11mm 25mm minmax(0, 1fr); gap: 2mm; align-items: start; line-height: var(--date-line-height, inherit); }
+.holiday-thai-row { font-size: var(--thai-date-size, var(--base-font, 9.2pt)); }
 .holiday-thai-row strong { font-weight: 500; }
-.holiday-english-row { margin-top: .8mm; color: #1f2937; font-size: 7.8pt; }
+.holiday-english-row { margin-top: var(--date-language-gap, .8mm); color: #1f2937; font-size: var(--english-date-size, 7.8pt); }
+.saturday-announcement-list .holiday-english-row > span { grid-column: 4; }
 
 .announcement-content .saturday-main-title { margin-top: -5mm; font-size: 22pt; font-weight: 600; }
 .announcement-content .saturday-year-title { margin: 1mm 0 2mm; font-size: 15pt; text-decoration: none; }
-.announcement-content h3 { margin: 0 0 4mm; font-size: 14pt; font-weight: 500; text-decoration: underline; }
-.saturday-announcement-list { display: grid; gap: var(--list-spacing, 2.3mm); margin: 0 0 12mm; padding-left: 13mm; font-size: 13pt; }
-.saturday-announcement-list li { display: grid; grid-template-columns: 24mm 15mm 42mm 1fr; gap: 3mm; padding-left: 3mm; }
-.saturday-announcement-list strong { font-weight: 500; }
-.saturday-announcement-list small { align-self: center; font-size: 9pt; }
-.saturday-policy h3 { margin-bottom: 2mm; }
-.saturday-policy p { margin: 0 0 2mm; white-space: pre-line; font-size: 11pt; line-height: 1.65; }
+.saturday-announcement-list { display: grid; gap: calc(var(--list-spacing, 2.3mm) * var(--date-spacing-scale, 1)); margin: 0 0 var(--saturday-policy-gap, 12mm); padding: var(--saturday-list-top-gap, 9mm) 0 0 13mm; }
+.saturday-announcement-list .holiday-thai-row { align-items: baseline; }
+.saturday-announcement-list .holiday-thai-row,
+.saturday-announcement-list .holiday-english-row,
+.saturday-announcement-list small { font-size: inherit; }
+.saturday-announcement-list small { display: block; margin-left: 67mm; }
+.announcement-policy p { margin: 0 0 2mm; white-space: pre-wrap; tab-size: 4; font-size: var(--policy-size, 11pt); line-height: var(--policy-line-height, 1.65); }
+.saturday-announcement-list, .saturday-announcement-list + .announcement-policy p { font-size: var(--policy-size, 12pt); }
+.holiday-announcement-list + .announcement-policy { margin-top: 4mm; }
 
 .announcement-footer {
-    position: absolute;
-    right: 7mm;
-    bottom: 7mm;
-    left: 7mm;
-    display: flex;
-    flex-direction: column;
-    gap: .7mm;
-    padding-top: 1.2mm;
-    border-top: .35mm solid var(--accent, #001b80);
-    color: var(--accent, #001b80);
-    font-size: 5.8pt;
-    line-height: 1.25;
+    flex: none;
+    margin-top: auto;
+    padding: 0 7mm 7mm;
+    break-inside: avoid;
 }
-.announcement-footer .footer-language { display: flex; flex-direction: column; gap: .25mm; margin: 0; padding: 0; }
-.announcement-footer strong, .announcement-footer span { display: block; }
-.announcement-footer .footer-english { margin-top: .4mm; }
+
+.announcement-sheet[data-density] {
+    --date-spacing-scale: .55;
+    --date-language-gap: .4mm;
+    --date-line-height: 1.3;
+    --saturday-list-top-gap: 3mm;
+    --saturday-policy-gap: 5mm;
+}
+
+.announcement-sheet[data-density="small"],
+.announcement-sheet[data-density="dense"] {
+    --thai-date-size: min(var(--base-font, 9.2pt), 10pt);
+    --english-date-size: 7.4pt;
+}
+
+.announcement-sheet[data-density="dense"] {
+    --date-spacing-scale: .25;
+    --date-language-gap: .25mm;
+    --date-line-height: 1.2;
+    --thai-date-size: min(var(--base-font, 9.2pt), 8.5pt);
+    --english-date-size: 7pt;
+    --policy-size: 9.5pt;
+    --policy-line-height: 1.4;
+}
 
 @media print {
     .no-print { display: none !important; }

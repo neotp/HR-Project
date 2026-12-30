@@ -10,7 +10,7 @@
 .late-summary .summary-icon { color: #c26a00; background: #fff4d6; }
 .absent-summary .summary-icon { color: #dc2626; background: #fee2e2; }
 .criteria-card { margin-bottom: 1.5rem; overflow: visible; }
-.issue-criteria-grid { display: grid; grid-template-columns: minmax(180px,1fr) repeat(2,minmax(180px,1fr)) auto; align-items: end; gap: 1rem; }
+.issue-criteria-grid { display: grid; grid-template-columns: minmax(150px,1fr) minmax(100px,.65fr) repeat(2,minmax(145px,1fr)) auto; align-items: end; gap: 1rem; }
 .issue-criteria-grid label { display: grid; gap: .45rem; color: #334155; font-size: .88rem; font-weight: 600; }
 .criteria-multiselect-field { display:grid; gap:.45rem; color:#334155; font-size:.88rem; font-weight:600; }
 .status-multiselect { position:relative; font-weight:400; }

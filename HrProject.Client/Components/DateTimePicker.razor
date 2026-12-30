@@ -47,6 +47,11 @@
     private async Task ChangeText(ChangeEventArgs eventArgs)
     {
         var text = eventArgs.Value?.ToString()?.Trim() ?? string.Empty;
+        if (text.Length == 0)
+        {
+            await ValueChanged.InvokeAsync(null);
+            return;
+        }
         if (DateTime.TryParseExact(
                 text,
                 "dd/MM/yyyy",
@@ -65,8 +70,14 @@
 
     private async Task ChangeNativeDate(ChangeEventArgs eventArgs)
     {
+        var text = eventArgs.Value?.ToString();
+        if (string.IsNullOrEmpty(text))
+        {
+            await ValueChanged.InvokeAsync(null);
+            return;
+        }
         if (DateTime.TryParseExact(
-                eventArgs.Value?.ToString(),
+                text,
                 "yyyy-MM-dd",
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.None,

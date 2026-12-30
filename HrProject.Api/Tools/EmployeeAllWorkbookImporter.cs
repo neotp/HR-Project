@@ -452,62 +452,81 @@ internal static class EmployeeAllWorkbookImporter
     private static async Task UpsertMasters(
         NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
     {
+        const string businessUnitLookup = """
+            JOIN LATERAL (
+                SELECT master.id FROM public.system_master_items master
+                WHERE master.category_code='BUSINESS_UNIT' AND master.parent_item_id IS NULL
+                  AND (lower(btrim(master.name_th))=lower(btrim(source.business_unit))
+                       OR master.item_code=source.business_unit)
+                ORDER BY (lower(btrim(master.name_th))=lower(btrim(source.business_unit))) DESC, master.id
+                LIMIT 1
+            ) bu ON TRUE
+            """;
+        const string departmentLookup = """
+            JOIN LATERAL (
+                SELECT master.id FROM public.system_master_items master
+                WHERE master.category_code='DEPARTMENT' AND master.parent_item_id=bu.id
+                  AND (lower(btrim(master.name_th))=lower(btrim(source.department))
+                       OR master.item_code=source.department)
+                ORDER BY (lower(btrim(master.name_th))=lower(btrim(source.department))) DESC, master.id
+                LIMIT 1
+            ) department ON TRUE
+            """;
+
         var commands = new[]
         {
             """
             INSERT INTO public.system_master_items(category_code,item_code,name_th,name_en,is_active)
             SELECT DISTINCT 'BUSINESS_UNIT', business_unit, business_unit, business_unit, TRUE
-            FROM employee_all_import WHERE COALESCE(BTRIM(business_unit),'')<>''
+            FROM employee_all_import source WHERE COALESCE(BTRIM(business_unit),'')<>''
+              AND NOT EXISTS (SELECT 1 FROM public.system_master_items master
+                              WHERE master.category_code='BUSINESS_UNIT' AND master.parent_item_id IS NULL
+                                AND lower(btrim(master.name_th))=lower(btrim(source.business_unit)))
             ON CONFLICT DO NOTHING;
-            UPDATE public.system_master_items master SET name_th=source.business_unit,
-                name_en=source.business_unit,is_active=TRUE
-            FROM (SELECT DISTINCT business_unit FROM employee_all_import
-                  WHERE COALESCE(BTRIM(business_unit),'')<>'') source
+            UPDATE public.system_master_items master SET is_active=TRUE
             WHERE master.category_code='BUSINESS_UNIT' AND master.parent_item_id IS NULL
-              AND master.item_code=source.business_unit;
+              AND NOT master.is_active
+              AND EXISTS (SELECT 1 FROM employee_all_import source
+                          WHERE lower(btrim(master.name_th))=lower(btrim(source.business_unit)));
             """,
-            """
+            $"""
             INSERT INTO public.system_master_items
                 (category_code,parent_item_id,item_code,name_th,name_en,is_active)
             SELECT DISTINCT 'DEPARTMENT',bu.id,source.department,source.department,source.department,TRUE
             FROM employee_all_import source
-            JOIN public.system_master_items bu ON bu.category_code='BUSINESS_UNIT'
-             AND bu.parent_item_id IS NULL AND bu.item_code=source.business_unit
+            {businessUnitLookup}
             WHERE COALESCE(BTRIM(source.department),'')<>''
+              AND NOT EXISTS (SELECT 1 FROM public.system_master_items master
+                              WHERE master.category_code='DEPARTMENT' AND master.parent_item_id=bu.id
+                                AND lower(btrim(master.name_th))=lower(btrim(source.department)))
             ON CONFLICT DO NOTHING;
-            UPDATE public.system_master_items master SET name_th=source.department,
-                name_en=source.department,is_active=TRUE
-            FROM (SELECT DISTINCT bu.id bu_id,import.department
-                  FROM employee_all_import import
-                  JOIN public.system_master_items bu ON bu.category_code='BUSINESS_UNIT'
-                   AND bu.parent_item_id IS NULL AND bu.item_code=import.business_unit
-                  WHERE COALESCE(BTRIM(import.department),'')<>'') source
-            WHERE master.category_code='DEPARTMENT' AND master.parent_item_id=source.bu_id
-              AND master.item_code=source.department;
+            UPDATE public.system_master_items master SET is_active=TRUE
+            FROM employee_all_import source
+            {businessUnitLookup}
+            WHERE master.category_code='DEPARTMENT' AND master.parent_item_id=bu.id
+              AND NOT master.is_active
+              AND lower(btrim(master.name_th))=lower(btrim(source.department));
             """,
-            """
+            $"""
             INSERT INTO public.system_master_items
                 (category_code,parent_item_id,item_code,name_th,name_en,is_active)
             SELECT DISTINCT 'POSITION',department.id,source.position_name,
                    source.position_name,source.position_name,TRUE
             FROM employee_all_import source
-            JOIN public.system_master_items bu ON bu.category_code='BUSINESS_UNIT'
-             AND bu.parent_item_id IS NULL AND bu.item_code=source.business_unit
-            JOIN public.system_master_items department ON department.category_code='DEPARTMENT'
-             AND department.parent_item_id=bu.id AND department.item_code=source.department
+            {businessUnitLookup}
+            {departmentLookup}
             WHERE COALESCE(BTRIM(source.position_name),'')<>''
+              AND NOT EXISTS (SELECT 1 FROM public.system_master_items master
+                              WHERE master.category_code='POSITION' AND master.parent_item_id=department.id
+                                AND lower(btrim(master.name_th))=lower(btrim(source.position_name)))
             ON CONFLICT DO NOTHING;
-            UPDATE public.system_master_items master SET name_th=source.position_name,
-                name_en=source.position_name,is_active=TRUE
-            FROM (SELECT DISTINCT department.id department_id,import.position_name
-                  FROM employee_all_import import
-                  JOIN public.system_master_items bu ON bu.category_code='BUSINESS_UNIT'
-                   AND bu.parent_item_id IS NULL AND bu.item_code=import.business_unit
-                  JOIN public.system_master_items department ON department.category_code='DEPARTMENT'
-                   AND department.parent_item_id=bu.id AND department.item_code=import.department
-                  WHERE COALESCE(BTRIM(import.position_name),'')<>'') source
-            WHERE master.category_code='POSITION' AND master.parent_item_id=source.department_id
-              AND master.item_code=source.position_name;
+            UPDATE public.system_master_items master SET is_active=TRUE
+            FROM employee_all_import source
+            {businessUnitLookup}
+            {departmentLookup}
+            WHERE master.category_code='POSITION' AND master.parent_item_id=department.id
+              AND NOT master.is_active
+              AND lower(btrim(master.name_th))=lower(btrim(source.position_name));
             """
         };
 

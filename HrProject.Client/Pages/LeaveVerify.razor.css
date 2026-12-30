@@ -53,8 +53,8 @@
     accent-color: #ff6b35;
 }
 
-.verify-table th,
-.verify-nowrap,
+.verify-table > thead > tr > th,
+.verify-table > tbody > tr > td:not([colspan]),
 .verify-table .status-pill {
     white-space: nowrap;
 }
@@ -92,6 +92,7 @@
 
 .verify-comment-row > td {
     padding: 0;
+    white-space: normal;
 }
 
 .verify-overlay {
@@ -122,37 +123,184 @@
 }
 
 .verify-modal-header {
+    align-items: flex-start;
     justify-content: space-between;
     color: #fff;
-    background: #1a2848;
+    background: linear-gradient(135deg, #1a2848, #0f172a);
 }
 
 .verify-modal-header h2 {
     margin: 0;
-    font-size: 1.125rem;
+    font-size: 1.2rem;
+}
+
+.verify-modal-header p {
+    margin: .25rem 0 0;
+    color: rgba(255, 255, 255, .75);
+}
+
+.verify-header-actions {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: .5rem;
+}
+
+.verify-modal-close {
+    width: 2rem;
+    height: 2rem;
+    color: #fff;
+    background: transparent;
+    border: 0;
+    font-size: 1.6rem;
+    cursor: pointer;
 }
 
 .verify-modal-body {
     overflow: auto;
 }
 
-.verify-modal-footer {
-    justify-content: flex-end;
-    border-top: 1px solid #e2e8f0;
+.verify-edit-form {
+    min-width: 0;
+    margin: 0 0 1rem;
+    padding: .25rem 0;
+    border: 0;
 }
 
-.verify-details {
+.verify-edit-form > legend {
+    width: 100%;
+    margin-bottom: .8rem;
+    color: #1a2848;
+    font-size: 1rem;
+    font-weight: 700;
+}
+
+.verify-edit-fields {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-    gap: .75rem 1.25rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
 }
 
-.verify-details dd {
-    margin: .25rem 0 0;
+.verify-edit-form .form-field {
+    display: grid;
+    align-content: start;
+    gap: .4rem;
+    min-width: 0;
+    color: #334155;
+    font-size: .85rem;
+    font-weight: 600;
+}
+
+.verify-edit-fields .form-field > input[type="number"],
+.verify-edit-fields .form-field > textarea {
+    width: 100%;
+    padding: .55rem .7rem;
+    color: #1e293b;
+    background: #fff;
+    border: 1px solid #cbd5e1;
+    border-radius: .45rem;
+    font: inherit;
+    font-weight: 400;
+}
+
+.verify-format-hint {
+    margin-inline-start: .25rem;
+    color: #64748b;
+    font-size: .9em;
+    font-style: italic;
+    font-weight: 400;
+    white-space: nowrap;
+}
+
+.verify-medical-certificate {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    grid-column: 1 / -1;
+    gap: .5rem 1.25rem;
+    min-width: 0;
+    margin: 0;
+    padding: .8rem 1rem;
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-radius: .5rem;
+}
+
+.verify-medical-certificate legend {
+    float: none;
+    width: auto;
+    margin: 0;
+    color: #334155;
+    font-size: .85rem;
+    font-weight: 700;
+}
+
+.verify-medical-certificate .radio-option {
+    display: inline-flex;
+    align-items: center;
+}
+
+.verify-medical-certificate input {
+    margin: 0;
+    accent-color: #ff6b35;
+}
+
+.verify-edit-reason {
+    grid-column: 1 / -1;
+}
+
+.verify-edit-attachments {
+    display: grid;
+    align-content: start;
+    gap: .4rem;
+    min-width: 0;
+}
+
+.verify-edit-attachments small {
+    color: #52647e;
+}
+
+.verify-edit-attachments p {
+    margin: 0;
+}
+
+.verify-clear-files {
+    justify-self: start;
+}
+
+.verify-edit-file-list {
+    display: grid;
+    gap: .35rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.verify-edit-file-list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .7rem;
+    padding: .3rem .55rem;
+    border: 1px solid #e2e8f0;
+    border-radius: .4rem;
+}
+
+.verify-edit-file-list span {
     overflow-wrap: anywhere;
 }
 
-.verify-reason {
-    grid-column: 1 / -1;
-    white-space: pre-wrap;
+.verify-edit-file-list button {
+    flex-shrink: 0;
+}
+
+@media (max-width: 767px) {
+    .verify-edit-fields {
+        grid-template-columns: 1fr;
+    }
+}
+
+.verify-modal-footer {
+    justify-content: flex-end;
+    border-top: 1px solid #e2e8f0;
 }

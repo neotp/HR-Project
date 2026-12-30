@@ -15,7 +15,15 @@ public sealed class LeaveTypesController(NpgsqlDataSource dataSource) : Controll
             SELECT id, code, name_th, default_hours
             FROM public.leave_types
             WHERE is_active = TRUE
-            ORDER BY id
+            ORDER BY CASE code
+                WHEN 'VACATION' THEN 1
+                WHEN 'SICK' THEN 2
+                WHEN 'PERSONAL' THEN 3
+                WHEN 'UNPAID' THEN 4
+                WHEN 'PATERNITY' THEN 5
+                WHEN 'ORDINATION' THEN 6
+                ELSE 7
+            END, id
             """;
 
         var result = new List<LeaveTypeDto>();

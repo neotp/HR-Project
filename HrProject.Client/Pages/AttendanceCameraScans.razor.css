@@ -1,0 +1,45 @@
+.scan-search {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 1rem;
+}
+
+.scan-employee {
+    flex: 1 1 16rem;
+    min-width: 0;
+}
+
+.scan-range {
+    display: grid;
+    flex: 1 1 15rem;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.75fr);
+    gap: 0.5rem;
+    align-items: end;
+}
+
+.scan-search span,
+.scan-search label {
+    display: block;
+}
+
+.scan-search span {
+    margin-bottom: 0.35rem;
+}
+
+.scan-range label input {
+    margin-top: 0.35rem;
+}
+
+.scan-error {
+    margin: 0 1.25rem 1rem;
+    color: #b42318;
+}
+
+.scan-pagination {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+}

@@ -21,7 +21,10 @@ public sealed record LotusNotesSyncItemDto(
     string? LastError,
     string? ResponseSummary,
     DateTimeOffset? RetryRequestedAt,
-    string? RetryRequestedByName);
+    string? RetryRequestedByName)
+{
+    public string EmployeeEnglishName { get; init; } = string.Empty;
+}
 
 public sealed record LotusNotesSyncSummaryDto(
     int Pending,

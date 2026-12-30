@@ -225,6 +225,7 @@
     [Parameter] public string ApiPath { get; set; } = string.Empty;
     [Parameter] public string DocumentLabel { get; set; } = string.Empty;
     [Parameter] public bool CanComment { get; set; } = true;
+    [Parameter] public bool TeamView { get; set; }
     [Parameter] public string CurrentEmployeeId { get; set; } = string.Empty;
     [Parameter] public bool InlineLoading { get; set; }
     [Parameter] public EventCallback<int> CommentCountChanged { get; set; }
@@ -340,12 +341,12 @@
         {
             if(IsLeaveMode)
             {
-                var context=await http.GetFromJsonAsync<LeaveCommentContextDto>(EffectiveApiPath);
+                var context=await http.GetFromJsonAsync<LeaveCommentContextDto>(EffectiveApiPath+(TeamView ? "?teamView=true" : ""));
                 comments=context?.Comments.ToList()??[];
                 mandatoryRecipients=context?.DefaultRecipients.Where(value=>value.IsDefault).ToList()??[];
                 persistentRecipients.Clear();
                 persistentRecipients.AddRange(context?.DefaultRecipients.Where(value=>!value.IsDefault)??[]);
-                canComment=context?.CanComment??false;
+                canComment=!TeamView&&(context?.CanComment??false);
                 employees=canComment ? await http.GetFromJsonAsync<List<Employee>>("api/employees")??[] : [];
             }
             else
@@ -543,7 +544,7 @@
     }
 
     private string AttachmentPreviewPath(long commentId,long attachmentId)=>
-        $"{EffectiveApiPath}/{commentId}/attachments/{attachmentId}/preview";
+        $"{EffectiveApiPath}/{commentId}/attachments/{attachmentId}/preview"+(TeamView ? "?teamView=true" : "");
 
     private sealed record GenericCommentRequest(
         string CommentText,IReadOnlyList<LeaveCommentAttachmentUploadDto> Attachments);

@@ -1,0 +1,23 @@
+<SearchableSelect AriaLabel="ประสบการณ์การทำงาน">
+    <select value="@Value" @onchange="SelectExperience" disabled="@Disabled" aria-label="ประสบการณ์การทำงาน">
+        <option value="">-- เลือก --</option>
+        <option value="@RecentGraduate">@RecentGraduate</option>
+        <option value="@Experienced">@Experienced</option>
+        @if (!string.IsNullOrWhiteSpace(Value) && Value is not (RecentGraduate or Experienced))
+        {
+            <option value="@Value">@Value</option>
+        }
+    </select>
+</SearchableSelect>
+
+@code {
+    private const string RecentGraduate = "เพิ่งจบการศึกษา";
+    private const string Experienced = "มีประสบการณ์การทำงาน";
+
+    [Parameter] public string Value { get; set; } = string.Empty;
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    private Task SelectExperience(ChangeEventArgs args) =>
+        ValueChanged.InvokeAsync(args.Value?.ToString() ?? string.Empty);
+}

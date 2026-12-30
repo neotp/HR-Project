@@ -12,15 +12,25 @@ if (args.Length == 1 && string.Equals(args[0], "--verify-attendance-decisions", 
     Verify("both issues approved", "ABSENT", 336, 144, true, true, "PRESENT", 0, 0);
     Verify("approved late, leave covers absence", "PRESENT", 336, 0, true, false, "PRESENT", 0, 0);
     Verify("unfinished work day", "IN_PROGRESS", 0, 0, false, false, "IN_PROGRESS", 0, 0);
-    Console.WriteLine("Attendance decision cases passed: 6");
+    Verify("one minute adjustment preserves the other calculation", "ABSENT", 30, 90, false, false, "ABSENT", 10, 90, adjustedLate: 10);
+    Verify("zero is a saved adjustment", "ABSENT", 30, 90, false, false, "LATE", 30, 0, adjustedMissing: 0);
+    Verify("explicit adjustment overrides an earlier waiver", "PRESENT", 0, 0, true, true, "ABSENT", 5, 15, adjustedLate: 5, adjustedMissing: 15);
+    var normal = new FinalAttendanceResult("PRESENT", 0, 0);
+    if (AttendanceDecisionPolicy.RequiresReview(normal, hasMiddayLeave: true, hasPendingResponse: false) ||
+        !AttendanceDecisionPolicy.RequiresReview(normal, hasMiddayLeave: true, hasPendingResponse: true) ||
+        !AttendanceDecisionPolicy.RequiresReview(new("LATE", 5, 0), hasMiddayLeave: true, hasPendingResponse: false) ||
+        AttendanceDecisionPolicy.RequiresReview(new("ABSENT", 0, 60), hasMiddayLeave: false, hasPendingResponse: false))
+        throw new InvalidOperationException("Attendance review flag cases failed.");
+    Console.WriteLine("Attendance decision cases passed: 9; review flag cases passed: 4");
     return;
 }
 
 static void Verify(string name, string calculatedStatus, int late, int missing,
-    bool approvedLate, bool approvedAbsent, string expectedStatus, int expectedLate, int expectedMissing)
+    bool approvedLate, bool approvedAbsent, string expectedStatus, int expectedLate, int expectedMissing,
+    int? adjustedLate = null, int? adjustedMissing = null)
 {
     var actual = AttendanceDecisionPolicy.Resolve(calculatedStatus, late, missing,
-        approvedLate, approvedAbsent);
+        approvedLate, approvedAbsent, adjustedLate, adjustedMissing);
     if (actual != new FinalAttendanceResult(expectedStatus, expectedLate, expectedMissing))
         throw new InvalidOperationException($"Attendance decision failed: {name}; actual={actual}");
 }

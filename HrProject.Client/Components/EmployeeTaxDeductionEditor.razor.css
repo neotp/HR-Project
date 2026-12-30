@@ -25,13 +25,12 @@
 
 .tax-heading-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-end;
     gap: .7rem;
 }
 
-.tax-heading-actions label,
-.tax-grid label,
-.tax-note {
+.tax-heading-actions label {
     display: grid;
     gap: .4rem;
     color: #334155;
@@ -39,10 +38,7 @@
     font-weight: 600;
 }
 
-.tax-heading-actions select,
-.tax-grid input,
-.tax-grid select,
-.tax-note textarea {
+.tax-heading-actions select {
     width: 100%;
     min-height: 2.5rem;
     margin: 0;
@@ -61,20 +57,9 @@
     min-width: 120px;
 }
 
-.tax-heading-actions select:focus,
-.tax-grid input:focus,
-.tax-grid select:focus,
-.tax-note textarea:focus {
+.tax-heading-actions select:focus {
     border-color: #ff6b35;
     box-shadow: 0 0 0 3px rgba(255, 107, 53, .14);
-}
-
-.tax-declaration fieldset:disabled input,
-.tax-declaration fieldset:disabled select,
-.tax-declaration fieldset:disabled textarea {
-    color: #64748b;
-    background: #f8fafc;
-    cursor: not-allowed;
 }
 
 .tax-status {
@@ -93,6 +78,11 @@
 .tax-status.draft {
     color: #9a3412;
     background: #ffedd5;
+}
+
+.tax-status.read-only {
+    color: #475569;
+    background: #e2e8f0;
 }
 
 .tax-loading {
@@ -134,82 +124,6 @@
     border: 1px solid #a7f3d0;
 }
 
-.tax-declaration fieldset {
-    display: grid;
-    gap: 1rem;
-    margin: 0;
-    padding: 0;
-    border: 0;
-}
-
-.tax-section {
-    padding: 1rem;
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
-    border-radius: .65rem;
-}
-
-.tax-section h3 {
-    margin: 0 0 .85rem;
-    color: #14213d;
-    font-size: .92rem;
-}
-
-.tax-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: .8rem 1rem;
-}
-
-.tax-check-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: .65rem;
-    margin-top: 1rem;
-}
-
-.tax-check-grid label {
-    display: flex;
-    align-items: center;
-    gap: .55rem;
-    min-height: 2.75rem;
-    padding: .65rem .75rem;
-    color: #334155;
-    background: #fff;
-    border: 1px solid #dbe4ef;
-    border-radius: .45rem;
-    font-size: .82rem;
-    font-weight: 600;
-    cursor: pointer;
-}
-
-.tax-check-grid label:has(input:checked) {
-    color: #9a3412;
-    background: #fff7ed;
-    border-color: #fdba74;
-}
-
-.tax-check-grid input {
-    width: 1rem;
-    height: 1rem;
-    flex: 0 0 auto;
-    margin: 0;
-    accent-color: #ff6b35;
-}
-
-.tax-declaration fieldset:disabled .tax-check-grid label {
-    cursor: not-allowed;
-}
-
-.tax-note {
-    margin-top: .85rem;
-}
-
-.tax-note textarea {
-    min-height: 5.5rem;
-    resize: vertical;
-}
-
 .tax-footer {
     display: flex;
     align-items: center;
@@ -231,13 +145,16 @@
     gap: .65rem;
 }
 
-.tax-buttons button {
+.tax-buttons button,
+.tax-copy-actions button,
+.tax-heading-actions button {
     min-height: 2.5rem;
     padding: .6rem .9rem;
     border-radius: .45rem;
     font: inherit;
     font-weight: 600;
     cursor: pointer;
+    white-space: nowrap;
 }
 
 .tax-secondary {
@@ -257,7 +174,9 @@
     border-color: #e85a2a;
 }
 
-.tax-buttons button:disabled {
+.tax-buttons button:disabled,
+.tax-copy-actions button:disabled,
+.tax-heading-actions button:disabled {
     opacity: .6;
     cursor: not-allowed;
 }
@@ -310,8 +229,6 @@
 }
 
 @media (max-width: 640px) {
-    .tax-grid,
-    .tax-check-grid,
     .tax-history div {
         grid-template-columns: 1fr;
     }
@@ -323,10 +240,6 @@
 
     .tax-heading-actions select {
         min-width: 0;
-    }
-
-    .tax-section {
-        padding: .85rem;
     }
 
     .tax-buttons {

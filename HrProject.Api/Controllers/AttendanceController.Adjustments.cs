@@ -1,4 +1,5 @@
 using HrProject.Shared.Models;
+using HrProject.Api.Services;
 using Microsoft.AspNetCore.Mvc;
 using Npgsql;
 
@@ -19,9 +20,15 @@ public sealed partial class AttendanceController
     private const string CanAdjustDailyResult = """
         schedule.is_work_day
         AND NOT COALESCE(company.exclude_attendance_calculation, FALSE)
+        AND NOT EXISTS (
+            SELECT 1 FROM public.local_pgs_sales_promoter_employees excluded
+            WHERE excluded.employee_id = employee.employee_code
+        )
         AND (
             (daily.final_status IN ('LATE', 'ABSENT') AND (daily.late_minutes > 0 OR daily.missing_minutes > 0))
             OR daily.time_adjusted_at IS NOT NULL
+            OR daily.adjusted_late_minutes IS NOT NULL
+            OR daily.adjusted_missing_minutes IS NOT NULL
         )
         AND (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Bangkok') >= daily.work_date + schedule.work_end
         AND (daily.calculated_at AT TIME ZONE 'Asia/Bangkok') >= daily.work_date + schedule.work_end
@@ -39,11 +46,15 @@ public sealed partial class AttendanceController
         if (string.IsNullOrEmpty(reason) || reason.Length > 2000)
             return BadRequest("กรุณาระบุเหตุผลการปรับสถานะไม่เกิน 2,000 ตัวอักษร");
         var adjustsTime = request.StartTime.HasValue || request.EndTime.HasValue;
+        var adjustsMinutes = request.LateMinutes.HasValue || request.MissingMinutes.HasValue;
         if (adjustsTime && (request.StartTime is null || request.EndTime is null || request.StartTime >= request.EndTime))
             return BadRequest("กรุณาระบุเวลาเข้าและเวลาออก โดยเวลาออกต้องอยู่หลังเวลาเข้าในวันเดียวกัน");
-        if (adjustsTime && request.IssueTypes?.Count > 0)
-            return BadRequest("กรุณาเลือกปรับเวลาเข้า–ออกหรือยกสถานะอย่างใดอย่างหนึ่ง");
-        if (!adjustsTime && (issueTypes.Count == 0 || issueTypes.Count != request.IssueTypes?.Count))
+        if ((adjustsTime && adjustsMinutes) || ((adjustsTime || adjustsMinutes) && request.IssueTypes?.Count > 0))
+            return BadRequest("กรุณาเลือกวิธีปรับสถานะเพียงวิธีเดียว");
+        if (request.LateMinutes is < 0 or > AdjustAttendanceRequest.MaxMinutesPerDay ||
+            request.MissingMinutes is < 0 or > AdjustAttendanceRequest.MaxMinutesPerDay)
+            return BadRequest("กรุณาระบุนาทีมาสายและนาทีขาดงานเป็นจำนวนเต็มระหว่าง 0 ถึง 1,440");
+        if (!adjustsTime && !adjustsMinutes && (issueTypes.Count == 0 || issueTypes.Count != request.IssueTypes?.Count))
             return BadRequest("กรุณาเลือกมาสายหรือขาดงานที่ต้องการยก");
 
         var actor = await GetAuthenticatedEmployee(cancellationToken);
@@ -62,7 +73,9 @@ public sealed partial class AttendanceController
             SELECT daily.final_status, daily.late_minutes, daily.missing_minutes,
                    ({AttendanceAdjustmentScope}), COALESCE(({CanAdjustDailyResult}), FALSE),
                    COALESCE(daily.adjusted_start_time, daily.first_scan_at::time),
-                   COALESCE(daily.adjusted_end_time, daily.last_scan_at::time)
+                   COALESCE(daily.adjusted_end_time, daily.last_scan_at::time),
+                   daily.employee_id, daily.work_date,
+                   (daily.adjusted_late_minutes IS NOT NULL OR daily.adjusted_missing_minutes IS NOT NULL)
             FROM public.attendance_daily_records daily
             JOIN public.employees employee
               ON employee.employee_code = daily.employee_id AND employee.is_active = TRUE
@@ -76,6 +89,9 @@ public sealed partial class AttendanceController
         int missingBefore;
         TimeOnly? startBefore;
         TimeOnly? endBefore;
+        string employeeId;
+        DateOnly workDate;
+        bool hasMinuteAdjustment;
         await using (var command = new NpgsqlCommand(lockSql, connection, transaction))
         {
             command.Parameters.AddWithValue("daily_id", dailyId);
@@ -91,11 +107,14 @@ public sealed partial class AttendanceController
             missingBefore = reader.GetInt32(2);
             startBefore = reader.IsDBNull(5) ? null : reader.GetFieldValue<TimeOnly>(5);
             endBefore = reader.IsDBNull(6) ? null : reader.GetFieldValue<TimeOnly>(6);
+            employeeId = reader.GetString(7);
+            workDate = reader.GetFieldValue<DateOnly>(8);
+            hasMinuteAdjustment = reader.GetBoolean(9);
         }
 
         if (adjustsTime)
         {
-            if (startBefore == request.StartTime && endBefore == request.EndTime)
+            if (startBefore == request.StartTime && endBefore == request.EndTime && !hasMinuteAdjustment)
                 return BadRequest("เวลาเข้าและเวลาออกตรงกับค่าที่บันทึกไว้แล้ว");
             await SaveTimeAdjustment(connection, transaction, dailyId, request.StartTime!.Value, request.EndTime!.Value,
                 startBefore, endBefore, statusBefore, reason, actor.Value, cancellationToken);
@@ -108,15 +127,21 @@ public sealed partial class AttendanceController
         if ((waiveLate && lateBefore <= 0) || (waiveAbsent && missingBefore <= 0))
             return Conflict("สถานะการมาทำงานเปลี่ยนแล้ว กรุณาโหลดรายการใหม่");
 
-        var lateAfter = waiveLate ? 0 : lateBefore;
-        var missingAfter = waiveAbsent ? 0 : missingBefore;
+        var lateAfter = request.LateMinutes ?? (waiveLate ? 0 : lateBefore);
+        var missingAfter = request.MissingMinutes ?? (waiveAbsent ? 0 : missingBefore);
+        if (adjustsMinutes && lateAfter == lateBefore && missingAfter == missingBefore)
+            return BadRequest("จำนวนนาทีตรงกับค่าที่บันทึกไว้แล้ว");
         var statusAfter = missingAfter > 0 ? "ABSENT" : lateAfter > 0 ? "LATE" : "PRESENT";
-        var note = $"ปรับสถานะการมาทำงานโดยยก{string.Join(" และ ", issueTypes.Select(IssueTypeText))} · {reason}";
+        var note = adjustsMinutes
+            ? $"ปรับนาทีการมาทำงาน มาสาย {lateBefore} → {lateAfter} นาที ขาดงาน {missingBefore} → {missingAfter} นาที · {reason}"
+            : $"ปรับสถานะการมาทำงานโดยยก{string.Join(" และ ", issueTypes.Select(IssueTypeText))} · {reason}";
 
         const string saveSql = """
             UPDATE public.attendance_daily_records
-            SET manual_waive_late = manual_waive_late OR @waive_late,
-                manual_waive_absent = manual_waive_absent OR @waive_absent,
+            SET manual_waive_late = CASE WHEN @adjusted_late IS NOT NULL THEN FALSE ELSE manual_waive_late OR @waive_late END,
+                manual_waive_absent = CASE WHEN @adjusted_missing IS NOT NULL THEN FALSE ELSE manual_waive_absent OR @waive_absent END,
+                adjusted_late_minutes = CASE WHEN @waive_late THEN NULL ELSE COALESCE(@adjusted_late, adjusted_late_minutes) END,
+                adjusted_missing_minutes = CASE WHEN @waive_absent THEN NULL ELSE COALESCE(@adjusted_missing, adjusted_missing_minutes) END,
                 final_status = @status_after, late_minutes = @late_after, missing_minutes = @missing_after,
                 overridden_by = @actor, overridden_by_name = @actor_name,
                 overridden_at = CURRENT_TIMESTAMP, override_reason = @note, updated_at = CURRENT_TIMESTAMP
@@ -136,6 +161,8 @@ public sealed partial class AttendanceController
             command.Parameters.AddWithValue("daily_id", dailyId);
             command.Parameters.AddWithValue("waive_late", waiveLate);
             command.Parameters.AddWithValue("waive_absent", waiveAbsent);
+            command.Parameters.Add(new NpgsqlParameter<int?>("adjusted_late", NpgsqlTypes.NpgsqlDbType.Integer) { TypedValue = request.LateMinutes });
+            command.Parameters.Add(new NpgsqlParameter<int?>("adjusted_missing", NpgsqlTypes.NpgsqlDbType.Integer) { TypedValue = request.MissingMinutes });
             command.Parameters.AddWithValue("status_before", statusBefore);
             command.Parameters.AddWithValue("status_after", statusAfter);
             command.Parameters.AddWithValue("late_before", lateBefore);
@@ -150,6 +177,11 @@ public sealed partial class AttendanceController
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
+        await workflowNotificationService.SendReviewResultSafely(
+            actor.Value.EmployeeId, employeeId, "ปรับผลการมาทำงานแล้ว",
+            AttendanceResultEmail.DescribeChange(workDate, statusBefore, lateBefore, missingBefore,
+                statusAfter, lateAfter, missingAfter),
+            $"/open/attendance/{dailyId}", reason);
         return NoContent();
     }
 
@@ -163,6 +195,7 @@ public sealed partial class AttendanceController
             WITH updated AS (
                 UPDATE public.attendance_daily_records
                 SET adjusted_start_time=@start_time, adjusted_end_time=@end_time,
+                    adjusted_late_minutes=NULL, adjusted_missing_minutes=NULL,
                     time_adjusted_at=clock_timestamp(), updated_at=clock_timestamp(),
                     overridden_by=@actor, overridden_by_name=@actor_name,
                     overridden_at=clock_timestamp(), override_reason=@note

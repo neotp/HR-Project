@@ -4,7 +4,7 @@
 @inject HttpClient Http
 @inject IJSRuntime JS
 
-<PageTitle>นำเข้าข้อมูล | HR Project</PageTitle>
+<PageTitle>นำเข้าข้อมูล | HR Management</PageTitle>
 <section class="manage-page import-page">
     <header class="page-header-card"><div class="page-header-content"><div class="page-header-text">
         <h1>นำเข้าข้อมูล</h1><p>เลือกไฟล์ ตรวจคอลัมน์และข้อมูล แล้วตรวจผลก่อนยืนยันนำเข้า</p>
@@ -428,13 +428,17 @@
         using var response=await Http.GetAsync($"api/data-imports/history/{batch.Id}");await EnsureSuccess(response);
         ChangeKind(batch.Kind);preview=await response.Content.ReadFromJsonAsync<ImportPreviewDto>();historyView=true;rowPage=issuePage=0;
     });
-    private static string Csv(string value){if(value.Length>0&&"=+-@\t\r".Contains(value[0]))value="'"+value;return "\""+value.Replace("\"","\"\"")+"\"";}
     private async Task DownloadIssues()
     {
-        if(preview is null)return;
-        var lines=new List<string>{"แถว,ฟิลด์,คอลัมน์,ค่าที่พบ,ระดับ,รายละเอียด"};
-        lines.AddRange(preview.Issues.Select(i=>string.Join(',',new[]{i.RowNumber.ToString(),IssueFieldLabel(i.Field),i.Column,i.Value,i.Severity,i.Message}.Select(Csv))));
-        await JS.InvokeVoidAsync("hrDownload.downloadText","import-issues.csv","\uFEFF"+string.Join("\r\n",lines),"text/csv;charset=utf-8");
+        if (preview is null) return;
+        string[] headers = ["แถว", "ฟิลด์", "คอลัมน์", "ค่าที่พบ", "ระดับ", "รายละเอียด"];
+        var rows = preview.Issues.Select(issue => new[] {
+            issue.RowNumber.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            IssueFieldLabel(issue.Field), issue.Column, issue.Value, issue.Severity, issue.Message
+        }).ToArray();
+        var workbook = EmployeeExportWorkbook.Write(headers, rows, "รายการปัญหานำเข้า", numericColumns: [0]);
+        await JS.InvokeVoidAsync("hrDownload.downloadBytes", "import-issues.xlsx",
+            EmployeeExportWorkbook.ContentType, workbook);
     }
     private static async Task EnsureSuccess(HttpResponseMessage response)
     {

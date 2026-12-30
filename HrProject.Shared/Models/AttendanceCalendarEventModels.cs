@@ -1,6 +1,6 @@
 namespace HrProject.Shared.Models;
 
-public sealed record AttendanceCalendarEventDto(
+public record AttendanceCalendarEventDto(
     long Id,
     string EmployeeId,
     DateOnly EventDate,
@@ -27,6 +27,28 @@ public sealed record SaveAttendanceCalendarEventRequest(
     string? Title,
     string? Details);
 
+public sealed record CreateAttendanceCalendarEventsRequest(
+    DateOnly[] Dates,
+    string EventType,
+    TimeOnly StartTime,
+    TimeOnly EndTime,
+    string? Title,
+    string? Details)
+{
+    public const int MaximumDates = 366;
+}
+
+public sealed record CreateAttendanceCalendarEventsResult(int CreatedCount, int SkippedCount);
+
+public static class AttendanceEventTitleRules
+{
+    public static bool IsMeeting(string? eventType) =>
+        string.Equals(eventType?.Trim(), "CUSTOMER_VISIT", StringComparison.OrdinalIgnoreCase);
+
+    public static string RequiredMessage(string? eventType) =>
+        IsMeeting(eventType) ? "กรุณาระบุหัวข้อการประชุม" : "กรุณาระบุหัวข้อ Event";
+}
+
 public sealed record AttendanceCalendarEventReviewDto(
     long Id,
     string EmployeeId,
@@ -46,7 +68,10 @@ public sealed record AttendanceCalendarEventReviewDto(
     string? ReviewedBy,
     string? ReviewedByName,
     DateTimeOffset? ReviewedAt,
-    string? ReviewNote);
+    string? ReviewNote)
+{
+    public string EmployeeEnglishName { get; init; } = string.Empty;
+}
 
 public sealed record ReviewAttendanceCalendarEventRequest(
     string Decision,

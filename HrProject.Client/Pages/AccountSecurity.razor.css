@@ -9,7 +9,7 @@
 .security-field { display:grid; gap:.4rem; }
 .security-field label { color:#334155; font-size:.9rem; font-weight:700; }
 .required { color:#dc2626; }
-.security-field input { width:100%; min-height:44px; padding:.65rem .8rem; color:#0f172a; background:#fff; border:1px solid #cbd5e1; border-radius:8px; outline:none; font:inherit; transition:border-color .15s ease,box-shadow .15s ease; }
+.security-field input { box-sizing:border-box; width:100%; min-height:44px; padding:.65rem .8rem; color:#0f172a; background:#fff; border:1px solid #cbd5e1; border-radius:8px; outline:none; font:inherit; transition:border-color .15s ease,box-shadow .15s ease; }
 .security-field input:hover { border-color:#94a3b8; }
 .security-field input:focus { border-color:#2563eb; box-shadow:0 0 0 3px rgba(37,99,235,.13); }
 .security-field small { color:#64748b; font-size:.78rem; }

@@ -1,0 +1,201 @@
+<section class="event-date-selection" aria-label="วันที่สร้าง Event">
+    <div class="selection-modes" role="group" aria-label="วิธีเลือกวันที่">
+        <button type="button" aria-pressed="@(!pickCalendar ? "true" : "false")" disabled="@Disabled"
+                @onclick="() => ChangeMode(false)">เลือกตามวันในสัปดาห์</button>
+        <button type="button" aria-pressed="@(pickCalendar ? "true" : "false")" disabled="@Disabled"
+                @onclick="() => ChangeMode(true)">เลือกจากปฏิทิน</button>
+    </div>
+
+    @if (!pickCalendar)
+    {
+        <div class="range-event-type">
+            <span>ประเภท Event</span>
+            <SearchableSelect AriaLabel="ประเภท Event"><select @bind="rangeEventType" @bind:after="ResetRange" aria-label="ประเภท Event" disabled="@Disabled">
+                @foreach (var option in EventTypes)
+                {
+                    <option value="@option.Code">@option.NameTh</option>
+                }
+            </select></SearchableSelect>
+        </div>
+        <div class="weekday-options" role="group" aria-label="วันในสัปดาห์">
+            @foreach (var day in WeekdayOrder)
+            {
+                <label><input type="checkbox" checked="@weekdays.Contains(day)" disabled="@Disabled"
+                              @onchange="() => ToggleWeekday(day)" />@DayName(day)</label>
+            }
+        </div>
+        <div class="date-range">
+            <div><span>วันที่เริ่มต้น <small>dd/mm/yyyy</small></span><DateOnlyPicker Value="@startDate" ValueChanged="ChangeStart" AriaLabel="วันที่เริ่มต้น" Disabled="@Disabled" /></div>
+            <div><span>วันที่สิ้นสุด <small>dd/mm/yyyy</small></span><DateOnlyPicker Value="@endDate" ValueChanged="ChangeEnd" AriaLabel="วันที่สิ้นสุด" Disabled="@Disabled" /></div>
+            <button class="generate-event-dates" type="button" disabled="@(!CanGenerate)" @onclick="GenerateRangeDates">สร้างรายการ</button>
+        </div>
+        @if (RangeError is not null)
+        {
+            <p class="selection-error" role="alert">@RangeError</p>
+        }
+        @if (rangeGenerated && rangeDates.Length == 0)
+        {
+            <span role="status">ไม่มีวันที่ตรงกับเงื่อนไขที่เลือก</span>
+        }
+        @if (rangeGenerated && excludedDates.Count > 0)
+        {
+            <div><button type="button" disabled="@Disabled" @onclick="RestoreDates">คืนวันที่ที่เอาออก</button></div>
+        }
+    }
+    else
+    {
+        <div class="date-calendar">
+            <div class="calendar-month">
+                <button type="button" aria-label="เดือนก่อนหน้า" disabled="@(Disabled || month == DateOnly.MinValue)"
+                        @onclick="() => MoveMonth(-1)">‹</button>
+                <strong aria-live="polite">@ThaiMonthNames[month.Month - 1] @month.Year</strong>
+                <button type="button" aria-label="เดือนถัดไป" disabled="@(Disabled || (month.Year == 9999 && month.Month == 12))"
+                        @onclick="() => MoveMonth(1)">›</button>
+            </div>
+            <div class="date-calendar-grid">
+                @foreach (var day in CalendarDayHeadings)
+                {
+                    <span class="calendar-weekday" aria-hidden="true">@day</span>
+                }
+                @for (var gap = 0; gap < (int)month.DayOfWeek; gap++)
+                {
+                    <span aria-hidden="true"></span>
+                }
+                @foreach (var date in MonthDates)
+                {
+                    var isSelected = pickedDates.Contains(date);
+                    <button type="button" aria-pressed="@(isSelected ? "true" : "false")"
+                            aria-label="@FormatDate(date)" disabled="@(Disabled || (!isSelected && pickedDates.Count == MaximumDates))"
+                            @onclick="() => ToggleDate(date)">@date.Day</button>
+                }
+            </div>
+        </div>
+    }
+
+    @if (pickCalendar || (rangeGenerated && ActiveDates.Length > 0))
+    {
+        <div class="selected-date-heading">
+            <strong role="status">เลือกแล้ว @ActiveDates.Length รายการ</strong>
+            @if (pickCalendar && pickedDates.Count > 0)
+            {
+                <button type="button" disabled="@Disabled" @onclick="ClearDates">ล้างทั้งหมด</button>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public DateOnly InitialDate { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<AttendanceEventTypeMasterDto> EventTypes { get; set; } = [];
+    [Parameter] public string DefaultEventType { get; set; } = string.Empty;
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public EventCallback<DateOnly[]> DatesChanged { get; set; }
+    [Parameter] public EventCallback<(DateOnly[] Dates, string EventType)> RangeGenerated { get; set; }
+
+    private const int MaximumDates = CreateAttendanceCalendarEventsRequest.MaximumDates;
+    private static readonly DayOfWeek[] WeekdayOrder =
+        [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday];
+    private static readonly string[] ThaiDayNames = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"];
+    private static readonly string[] CalendarDayHeadings = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
+    private static readonly string[] ThaiMonthNames =
+        ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
+    private readonly HashSet<DayOfWeek> weekdays = [];
+    private readonly HashSet<DateOnly> pickedDates = [];
+    private readonly HashSet<DateOnly> excludedDates = [];
+    private DateOnly[] rangeDates = [];
+    private bool pickCalendar;
+    private bool rangeGenerated;
+    private string rangeEventType = string.Empty;
+    private DateOnly? startDate;
+    private DateOnly? endDate;
+    private DateOnly month;
+
+    private DateOnly[] ActiveDates => pickCalendar ? pickedDates.Order().ToArray() :
+        rangeDates.Where(date => !excludedDates.Contains(date)).ToArray();
+
+    private bool CanGenerate => !Disabled && !string.IsNullOrWhiteSpace(rangeEventType) &&
+        weekdays.Count > 0 && startDate.HasValue && endDate.HasValue && RangeError is null;
+
+    private IEnumerable<DateOnly> MonthDates => Enumerable.Range(1, DateTime.DaysInMonth(month.Year, month.Month))
+        .Select(day => new DateOnly(month.Year, month.Month, day));
+
+    private string? RangeError => (startDate, endDate) switch
+    {
+        ({ } start, { } end) when end < start => "วันที่สิ้นสุดต้องไม่น้อยกว่าวันที่เริ่มต้น",
+        ({ } start, { } end) when end.DayNumber - start.DayNumber >= MaximumDates => $"เลือกช่วงวันที่ได้ไม่เกิน {MaximumDates} วันต่อครั้ง",
+        _ => null
+    };
+
+    protected override void OnInitialized()
+    {
+        startDate = endDate = InitialDate;
+        rangeEventType = DefaultEventType;
+        month = new DateOnly(InitialDate.Year, InitialDate.Month, 1);
+    }
+
+    private static string DayName(DayOfWeek day) => ThaiDayNames[(int)day];
+    private static string FormatDate(DateOnly date) => $"{DayName(date.DayOfWeek)} {date:dd/MM/yyyy}";
+    private void MoveMonth(int delta) => month = month.AddMonths(delta);
+
+    private Task ChangeMode(bool calendar)
+    {
+        if (pickCalendar == calendar) return Task.CompletedTask;
+        pickCalendar = calendar;
+        return PublishDates();
+    }
+
+    private Task ChangeStart(DateOnly? date) { startDate = date; return ResetRange(); }
+    private Task ChangeEnd(DateOnly? date) { endDate = date; return ResetRange(); }
+
+    private Task ToggleWeekday(DayOfWeek day)
+    {
+        if (!weekdays.Add(day)) weekdays.Remove(day);
+        return ResetRange();
+    }
+
+    private Task ResetRange()
+    {
+        rangeGenerated = false;
+        rangeDates = [];
+        excludedDates.Clear();
+        return PublishDates();
+    }
+
+    private Task GenerateRangeDates()
+    {
+        if (!CanGenerate || startDate is not { } start || endDate is not { } end) return Task.CompletedTask;
+        excludedDates.Clear();
+        rangeDates = Enumerable.Range(0, end.DayNumber - start.DayNumber + 1)
+            .Select(start.AddDays).Where(date => weekdays.Contains(date.DayOfWeek)).ToArray();
+        rangeGenerated = true;
+        return RangeGenerated.InvokeAsync((rangeDates, rangeEventType));
+    }
+
+    private Task ToggleDate(DateOnly date)
+    {
+        if (!pickedDates.Remove(date) && pickedDates.Count < MaximumDates) pickedDates.Add(date);
+        return PublishDates();
+    }
+
+    private Task ClearDates()
+    {
+        pickedDates.Clear();
+        return PublishDates();
+    }
+
+    private Task RestoreDates()
+    {
+        excludedDates.Clear();
+        return PublishDates();
+    }
+
+    public async Task RemoveDateAsync(DateOnly date)
+    {
+        if (pickCalendar) pickedDates.Remove(date);
+        else excludedDates.Add(date);
+        await PublishDates();
+        StateHasChanged();
+    }
+
+    private Task PublishDates() => DatesChanged.InvokeAsync(ActiveDates);
+}

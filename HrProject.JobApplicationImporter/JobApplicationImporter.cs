@@ -35,6 +35,10 @@ internal static class JobApplicationImporter
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         try
         {
+            // Keep imports from choosing the same unused source reference concurrently.
+            await using (var importLock = new NpgsqlCommand("SELECT pg_advisory_xact_lock(4826, 1)", connection, transaction))
+                await importLock.ExecuteNonQueryAsync(cancellationToken);
+
             var inserted = 0;
             var updated = 0;
             var skipped = 0;
@@ -104,7 +108,6 @@ internal static class JobApplicationImporter
                 NationalId = Cell(reader, headers, "เลขบัตรประชาชน"),
                 BirthDate = Date(reader, headers, "วันเกิด"),
                 StartDate = Date(reader, headers, "วันเริ่มงาน") ?? default,
-                SupervisorName = Cell(reader, headers, "Boss"),
                 Position = Cell(reader, headers, "ตำแหน่ง"),
                 Department = Cell(reader, headers, "แผนก"),
                 MaritalStatus = Cell(reader, headers, "สถานภาพ"),
@@ -153,7 +156,24 @@ internal static class JobApplicationImporter
         CancellationToken cancellationToken)
     {
         var validation = ValidationMessage(row.Employee);
+        var nationalId = string.Concat(row.Employee.NationalId.Where(character => !char.IsWhiteSpace(character) && character != '-'));
+        var personReferenceId = nationalId.Length == 13 && nationalId.All(char.IsAsciiDigit)
+            ? "JOB-APPLICANT:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{row.SourceReferenceId}:{nationalId}")))
+            : null;
         const string sql = """
+            WITH source_reference AS (
+                SELECT CASE WHEN @person_reference_id IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM public.pre_employees existing
+                    CROSS JOIN LATERAL (
+                        SELECT regexp_replace(COALESCE(NULLIF(BTRIM(existing.source_payload ->> 'เลขบัตรประชาชน'), ''),
+                            existing.employee_data ->> 'nationalId', ''), '[[:space:]-]', '', 'g') AS national_id
+                    ) identity
+                    WHERE existing.source_system = @source_system
+                      AND (existing.source_reference_id = @person_reference_id
+                           OR (existing.source_reference_id = @source_reference_id
+                               AND identity.national_id ~ '^[0-9]{13}$' AND identity.national_id <> @national_id))
+                ) THEN @person_reference_id ELSE @source_reference_id END AS id
+            )
             INSERT INTO public.pre_employees
                 (source_system, source_reference_id, source_payload, employee_code, title,
                  first_name_th, last_name_th, full_name_en, nickname, email_address,
@@ -161,13 +181,25 @@ internal static class JobApplicationImporter
                  start_date, supervisor_name, leave_approver_name, employment_type,
                  work_location, status, validation_message, imported_by, imported_by_name,
                  imported_at, created_by, created_by_name, employee_data, recruit_url)
-            VALUES
-                (@source_system, @source_reference_id, @source_payload, NULL, @title,
+            SELECT @source_system, source_reference.id, @source_payload, NULL, @title,
                  @first_name, @last_name, @full_name_en, @nickname, NULL,
                  NULL, NULL, NULL, @department, @position,
-                 @start_date, @supervisor, NULL, NULL,
+                 @start_date, NULL, NULL, NULL,
                  NULL, 'INCOMPLETE', @validation, 'SYSTEM', 'Job Application Import',
-                 CURRENT_TIMESTAMP, 'SYSTEM', 'Job Application Import', @employee_data, @recruit_url)
+                 CURRENT_TIMESTAMP, 'SYSTEM', 'Job Application Import', @employee_data, @recruit_url
+            FROM source_reference
+            WHERE EXISTS (
+                SELECT FROM public.pre_employees existing
+                WHERE existing.source_system = @source_system AND existing.source_reference_id = source_reference.id
+            ) OR NOT EXISTS (
+                SELECT FROM public.employee_personal_info personal
+                JOIN public.employees employee ON employee.id = personal.employee_id AND employee.is_active
+                LEFT JOIN public.employee_company_info company ON company.employee_id = employee.id
+                WHERE regexp_replace(@national_id, '[[:space:]-]', '', 'g') ~ '^[0-9]{13}$'
+                  AND regexp_replace(personal.national_id, '[[:space:]-]', '', 'g') =
+                      regexp_replace(@national_id, '[[:space:]-]', '', 'g')
+                  AND btrim(company.employee_status) IS DISTINCT FROM @resigned_status
+            )
             ON CONFLICT (source_system, source_reference_id)
                 WHERE source_system IS NOT NULL AND source_reference_id IS NOT NULL
             DO UPDATE SET recruit_url=EXCLUDED.recruit_url,
@@ -179,6 +211,9 @@ internal static class JobApplicationImporter
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         AddText(command, "source_system", SourceSystem);
         AddText(command, "source_reference_id", row.SourceReferenceId);
+        AddText(command, "person_reference_id", personReferenceId);
+        AddText(command, "national_id", nationalId);
+        AddText(command, "resigned_status", EmployeeStatusValues.Resigned);
         command.Parameters.Add("source_payload", NpgsqlDbType.Jsonb).Value = row.SourcePayload;
         AddText(command, "title", row.Employee.Title);
         AddText(command, "first_name", row.Employee.FirstName);
@@ -188,7 +223,6 @@ internal static class JobApplicationImporter
         AddText(command, "department", row.Employee.Department);
         AddText(command, "position", row.Employee.Position);
         AddDate(command, "start_date", row.Employee.StartDate == default ? null : row.Employee.StartDate);
-        AddText(command, "supervisor", row.Employee.SupervisorName);
         AddText(command, "validation", validation);
         command.Parameters.Add("employee_data", NpgsqlDbType.Jsonb).Value =
             JsonSerializer.Serialize(row.Employee, JsonOptions);

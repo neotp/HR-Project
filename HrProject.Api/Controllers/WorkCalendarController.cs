@@ -22,7 +22,7 @@ public sealed class WorkCalendarController(
     {
         const string sql = """
             SELECT id, calendar_date, day_type, name, note,
-                   updated_by, updated_by_name, updated_at
+                   updated_by, updated_by_name, updated_at, name_en
             FROM public.work_calendar_days
             WHERE (@year IS NULL OR EXTRACT(YEAR FROM calendar_date) = @year)
             ORDER BY calendar_date, id
@@ -47,9 +47,9 @@ public sealed class WorkCalendarController(
         if (actor is null || !string.Equals(actor, request.ActionBy, StringComparison.OrdinalIgnoreCase)) return Forbid();
         var dayType = request.DayType.Trim().ToUpperInvariant();
         var validationError = Validate(
-            request.CalendarDate,
             dayType,
             request.Name,
+            request.NameEnglish,
             request.ActionBy,
             request.ActionByName);
         if (validationError is not null)
@@ -57,15 +57,16 @@ public sealed class WorkCalendarController(
 
         const string sql = """
             INSERT INTO public.work_calendar_days
-                (calendar_date, day_type, name, note,
+                (calendar_date, day_type, name, name_en, note,
                  created_by, created_by_name, updated_by, updated_by_name)
             VALUES
-                (@calendar_date, @day_type, @name, @note,
+                (@calendar_date, @day_type, @name, @name_en, @note,
                  @action_by, @action_by_name, @action_by, @action_by_name)
             ON CONFLICT (calendar_date)
             DO UPDATE SET
                 day_type = EXCLUDED.day_type,
                 name = EXCLUDED.name,
+                name_en = COALESCE(EXCLUDED.name_en, work_calendar_days.name_en),
                 note = EXCLUDED.note,
                 updated_by = EXCLUDED.updated_by,
                 updated_by_name = EXCLUDED.updated_by_name,
@@ -79,6 +80,7 @@ public sealed class WorkCalendarController(
             command.Parameters.AddWithValue("calendar_date", request.CalendarDate);
             command.Parameters.AddWithValue("day_type", dayType);
             command.Parameters.AddWithValue("name", request.Name.Trim());
+            command.Parameters.Add(new NpgsqlParameter<string?>("name_en", request.NameEnglish?.Trim()));
             command.Parameters.Add(new NpgsqlParameter<string?>(
                 "note",
                 string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim()));
@@ -101,9 +103,9 @@ public sealed class WorkCalendarController(
         if (actor is null || !string.Equals(actor, request.ActionBy, StringComparison.OrdinalIgnoreCase)) return Forbid();
         var dayType = request.DayType.Trim().ToUpperInvariant();
         var validationError = Validate(
-            request.CalendarDate,
             dayType,
             request.Name,
+            request.NameEnglish,
             request.ActionBy,
             request.ActionByName);
         if (validationError is not null)
@@ -131,6 +133,7 @@ public sealed class WorkCalendarController(
             SET calendar_date = @calendar_date,
                 day_type = @day_type,
                 name = @name,
+                name_en = COALESCE(@name_en, name_en),
                 note = @note,
                 updated_by = @action_by,
                 updated_by_name = @action_by_name,
@@ -144,6 +147,7 @@ public sealed class WorkCalendarController(
             command.Parameters.AddWithValue("calendar_date", request.CalendarDate);
             command.Parameters.AddWithValue("day_type", dayType);
             command.Parameters.AddWithValue("name", request.Name.Trim());
+            command.Parameters.Add(new NpgsqlParameter<string?>("name_en", request.NameEnglish?.Trim()));
             command.Parameters.Add(new NpgsqlParameter<string?>(
                 "note", string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim()));
             command.Parameters.AddWithValue("action_by", request.ActionBy.Trim());
@@ -169,7 +173,6 @@ public sealed class WorkCalendarController(
     {
         var actor = await GetAuthorizedEditor(cancellationToken);
         if (actor is null || !string.Equals(actor, request.ActionBy, StringComparison.OrdinalIgnoreCase)) return Forbid();
-        var dayType = request.DayType.Trim().ToUpperInvariant();
         if (request.Items.Count == 0)
             return BadRequest("กรุณาเลือกอย่างน้อย 1 วัน");
         if (request.Items.Count > 366)
@@ -177,12 +180,16 @@ public sealed class WorkCalendarController(
         if (request.Items.Select(item => item.CalendarDate).Distinct().Count() != request.Items.Count)
             return BadRequest("พบวันที่ซ้ำในรายการที่เลือก");
 
-        foreach (var item in request.Items)
+        var items = request.Items
+            .Select(item => (Item: item, DayType: (item.DayType ?? request.DayType).Trim().ToUpperInvariant()))
+            .ToArray();
+
+        foreach (var (item, dayType) in items)
         {
             var validationError = Validate(
-                item.CalendarDate,
                 dayType,
                 item.Name,
+                item.NameEnglish,
                 request.ActionBy,
                 request.ActionByName);
             if (validationError is not null)
@@ -191,15 +198,16 @@ public sealed class WorkCalendarController(
 
         const string sql = """
             INSERT INTO public.work_calendar_days
-                (calendar_date, day_type, name, note,
+                (calendar_date, day_type, name, name_en, note,
                  created_by, created_by_name, updated_by, updated_by_name)
             VALUES
-                (@calendar_date, @day_type, @name, @note,
+                (@calendar_date, @day_type, @name, @name_en, @note,
                  @action_by, @action_by_name, @action_by, @action_by_name)
             ON CONFLICT (calendar_date)
             DO UPDATE SET
                 day_type = EXCLUDED.day_type,
                 name = EXCLUDED.name,
+                name_en = COALESCE(EXCLUDED.name_en, work_calendar_days.name_en),
                 note = EXCLUDED.note,
                 updated_by = EXCLUDED.updated_by,
                 updated_by_name = EXCLUDED.updated_by_name,
@@ -208,12 +216,13 @@ public sealed class WorkCalendarController(
 
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
-        foreach (var item in request.Items)
+        foreach (var (item, dayType) in items)
         {
             await using var command = new NpgsqlCommand(sql, connection, transaction);
             command.Parameters.AddWithValue("calendar_date", item.CalendarDate);
             command.Parameters.AddWithValue("day_type", dayType);
             command.Parameters.AddWithValue("name", item.Name.Trim());
+            command.Parameters.Add(new NpgsqlParameter<string?>("name_en", item.NameEnglish?.Trim()));
             command.Parameters.Add(new NpgsqlParameter<string?>(
                 "note",
                 string.IsNullOrWhiteSpace(item.Note) ? null : item.Note.Trim()));
@@ -241,7 +250,7 @@ public sealed class WorkCalendarController(
     {
         const string sql = """
             SELECT id, calendar_date, day_type, name, note,
-                   updated_by, updated_by_name, updated_at
+                   updated_by, updated_by_name, updated_at, name_en
             FROM public.work_calendar_days
             WHERE id = @id
             """;
@@ -253,9 +262,9 @@ public sealed class WorkCalendarController(
     }
 
     private static string? Validate(
-        DateOnly calendarDate,
         string dayType,
         string name,
+        string? nameEnglish,
         string actionBy,
         string actionByName)
     {
@@ -265,10 +274,8 @@ public sealed class WorkCalendarController(
             string.IsNullOrWhiteSpace(actionBy) ||
             string.IsNullOrWhiteSpace(actionByName))
             return "กรุณากรอกชื่อวันและข้อมูลผู้บันทึกให้ครบถ้วน";
-        if (dayType == "WORKING_SATURDAY" &&
-            calendarDate.DayOfWeek != DayOfWeek.Saturday)
-            return "วันเสาร์ทำงานต้องเลือกวันที่ตรงกับวันเสาร์เท่านั้น";
-
+        if (name.Trim().Length > 200 || nameEnglish?.Trim().Length > 200)
+            return "ชื่อแต่ละภาษาต้องไม่เกิน 200 ตัวอักษร";
         return null;
     }
 
@@ -280,7 +287,8 @@ public sealed class WorkCalendarController(
         reader.IsDBNull(4) ? null : reader.GetString(4),
         reader.GetString(5),
         reader.GetString(6),
-        reader.GetFieldValue<DateTimeOffset>(7));
+        reader.GetFieldValue<DateTimeOffset>(7),
+        reader.IsDBNull(8) ? null : reader.GetString(8));
 
     private async Task<string?> GetAuthorizedEditor(CancellationToken cancellationToken)
     {

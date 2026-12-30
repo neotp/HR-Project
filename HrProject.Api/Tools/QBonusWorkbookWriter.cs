@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text;
 using System.Xml;
+using HrProject.Shared;
 using HrProject.Shared.Models;
 
 namespace HrProject.Api.Tools;
@@ -41,13 +42,13 @@ internal static class QBonusWorkbookWriter
                   <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml" />
                 </Relationships>
                 """);
-            AddText(archive, "xl/styles.xml", """
+            AddText(archive, "xl/styles.xml", $"""
                 <?xml version="1.0" encoding="utf-8"?>
                 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
                   <numFmts count="1"><numFmt numFmtId="164" formatCode="0.###%"/></numFmts>
                   <fonts count="2">
-                    <font><sz val="10"/><name val="Arial"/></font>
-                    <font><b/><sz val="10"/><name val="Arial"/></font>
+                    <font><sz val="{XlsxExportStyle.FontSize}"/><name val="{XlsxExportStyle.FontName}"/></font>
+                    <font><b/><sz val="{XlsxExportStyle.FontSize}"/><name val="{XlsxExportStyle.FontName}"/></font>
                   </fonts>
                   <fills count="2">
                     <fill><patternFill patternType="none"/></fill>
@@ -58,23 +59,23 @@ internal static class QBonusWorkbookWriter
                   </borders>
                   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
                   <cellXfs count="3">
-                    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-                    <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-                    <xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+                    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="0"/></xf>
+                    <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="0"/></xf>
+                    <xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment wrapText="0"/></xf>
                   </cellXfs>
                   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
                 </styleSheet>
                 """);
             WriteSheet(archive, "xl/worksheets/sheet1.xml",
-                ["Item", "Code", "Name", "Department", "มาสาย(ครั้ง)", "มาสาย(นาที)",
+                ["Code", "Name", "Department", "มาสาย(ครั้ง)", "มาสาย(นาที)",
                  "ป่วยใบแพทย์(ชม.)", "ป่วยไม่แพทย์(ชม.)", "พักร้อน(ชม.)", "ขาดงาน(นาที)",
                  "ลาหักเงิน(ชม.)", "ลาคลอด/ลาบวช(ชม.)", "หัวหน้า", "หมายเหตุ",
                  "มาสายครั้ง %", "มาสายนาที %", "สาย", "ป่วยใบแพทย์", "ป่วยไม่แพทย์",
                  "ขาดงาน", "ลากิจ(ไม่รับเงินเดือน)", "ลาคลอด/ลาบวช", "รวมหัก (%)",
                  "Waive", "%", "รวมหัก (%)"],
-                rows.Select((row, index) => new object?[]
+                rows.Select(row => new object?[]
                 {
-                    index + 1, row.EmployeeId, row.EmployeeName, row.Department,
+                    row.EmployeeId, row.EmployeeName, row.Department,
                     row.LateOccurrences, row.LateMinutes,
                     SumQuantity(row, "SICK_CERT"), SumQuantity(row, "SICK_NO_CERT"),
                     SumQuantity(row, "VACATION"), row.AbsentMinutes,
@@ -89,7 +90,7 @@ internal static class QBonusWorkbookWriter
                     ExcelPercent(SumGross(row, "UNPAID", "PATERNITY", "ORDINATION")),
                     ExcelPercent(row.GrossPercent), row.WaivedPercent > 0 ? "Waive" : "-",
                     ExcelPercent(row.WaivedPercent), ExcelPercent(row.NetPercent)
-                }), [15, 16, 17, 18, 19, 20, 21, 22, 23, 25, 26]);
+                }), [14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 25]);
         }
         return stream.ToArray();
     }
@@ -122,7 +123,7 @@ internal static class QBonusWorkbookWriter
         xml.WriteStartElement("sheetViews", ns);
         xml.WriteStartElement("sheetView", ns);
         xml.WriteAttributeString("workbookViewId", "0");
-        xml.WriteAttributeString("showGridLines", "0");
+        xml.WriteAttributeString("showGridLines", "1");
         xml.WriteStartElement("pane", ns);
         xml.WriteAttributeString("ySplit", "1");
         xml.WriteAttributeString("topLeftCell", "A2");
@@ -130,13 +131,16 @@ internal static class QBonusWorkbookWriter
         xml.WriteEndElement();
         xml.WriteEndElement();
         xml.WriteEndElement();
+        xml.WriteStartElement("sheetFormatPr", ns);
+        xml.WriteAttributeString("defaultRowHeight", XlsxExportStyle.RowHeight);
+        xml.WriteEndElement();
         xml.WriteStartElement("cols", ns);
         for (var column = 1; column <= headers.Length; column++)
         {
             xml.WriteStartElement("col", ns);
             xml.WriteAttributeString("min", column.ToString());
             xml.WriteAttributeString("max", column.ToString());
-            xml.WriteAttributeString("width", (column is 3 or 4 ? 28 : 18).ToString());
+            xml.WriteAttributeString("width", Math.Max(column is 2 or 3 ? 28 : 18, headers[column - 1].Length + 4).ToString());
             xml.WriteAttributeString("customWidth", "1");
             xml.WriteEndElement();
         }
@@ -158,8 +162,8 @@ internal static class QBonusWorkbookWriter
     {
         xml.WriteStartElement("row", ns);
         xml.WriteAttributeString("r", rowNumber.ToString());
-        if (rowNumber == 1) xml.WriteAttributeString("ht", "35");
-        if (rowNumber == 1) xml.WriteAttributeString("customHeight", "1");
+        xml.WriteAttributeString("ht", XlsxExportStyle.RowHeight);
+        xml.WriteAttributeString("customHeight", "1");
         for (var i = 0; i < values.Length; i++)
         {
             var value = values[i];

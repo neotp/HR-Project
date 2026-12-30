@@ -338,13 +338,13 @@ if (args.Length >= 1 && string.Equals(args[0], "--preview-q-bonus-live", StringC
             UNION ALL
             SELECT creator_employee_id,leave_date
             FROM public.leave_documents
-            WHERE leave_date>=DATE '2026-01-01' AND status='APPROVED'
+            WHERE leave_date>=DATE '2026-01-01' AND status IN ('APPROVED', 'CANCEL_REQUESTED')
         )
         SELECT (SELECT count(*) FROM public.attendance_daily_records
                 WHERE work_date>=DATE '2026-01-01'
                   AND final_status IN ('PRESENT','LATE','ABSENT')),
                (SELECT count(*) FROM public.leave_documents
-                WHERE leave_date>=DATE '2026-01-01' AND status='APPROVED'),
+                WHERE leave_date>=DATE '2026-01-01' AND status IN ('APPROVED', 'CANCEL_REQUESTED')),
                (SELECT count(*) FROM (SELECT DISTINCT employee_id,
                        EXTRACT(YEAR FROM source_date),EXTRACT(QUARTER FROM source_date)
                        FROM sources) q)
@@ -423,7 +423,7 @@ if (args.Length >= 1 && string.Equals(args[0], "--verify-q-bonus-live", StringCo
                (SELECT count(*) FROM public.q_bonus_result_items item
                 LEFT JOIN public.leave_documents document ON document.id=item.source_id
                 WHERE item.unit='ชั่วโมง'
-                  AND (document.id IS NULL OR document.status<>'APPROVED'))
+                  AND (document.id IS NULL OR document.status NOT IN ('APPROVED', 'CANCEL_REQUESTED')))
         """);
     await using var liveReader = await liveCommand.ExecuteReaderAsync();
     if (!await liveReader.ReadAsync()) throw new InvalidOperationException("Q Bonus live verification returned no row.");
@@ -1102,7 +1102,7 @@ if (args.Length >= 1 && string.Equals(args[0], "--verify-leave-quota-year-alloca
             ) AS allocation_trigger_exists,
             COALESCE((
                 SELECT COUNT(*) FROM public.leave_documents d
-                WHERE d.status IN ('PENDING_APPROVAL', 'APPROVED', 'EDIT_REQUESTED')
+                WHERE d.status IN ('PENDING_APPROVAL', 'APPROVED', 'EDIT_REQUESTED', 'CANCEL_REQUESTED')
                   AND COALESCE((SELECT SUM(a.allocated_hours)
                                 FROM public.leave_document_quota_allocations a
                                 WHERE a.leave_document_id = d.id AND a.released_at IS NULL), 0)
@@ -1565,7 +1565,7 @@ if (args.Length >= 1 && string.Equals(args[0], "--reset-attendance-daily-to-toda
     var approvedLeaveDates = new List<(string EmployeeId, DateOnly Date)>();
     await using (var command = new NpgsqlCommand("""
         SELECT DISTINCT creator_employee_id,leave_date FROM public.leave_documents
-        WHERE status='APPROVED'
+        WHERE status IN ('APPROVED', 'CANCEL_REQUESTED')
         """, resetConnection, resetTransaction))
     await using (var reader = await command.ExecuteReaderAsync())
         while (await reader.ReadAsync())
@@ -2473,11 +2473,14 @@ builder.Services.AddSingleton<IPasswordHasher<HrProject.Api.Controllers.LocalAut
     PasswordHasher<HrProject.Api.Controllers.LocalAuthenticationController.LocalUser>>();
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton<MicrosoftGraphMailService>();
+builder.Services.AddSingleton<MicrosoftGraphDirectoryService>();
+builder.Services.AddHostedService<DailyLeaveEmailWorker>();
 builder.Services.AddSingleton<LeaveApprovalEmailService>();
 builder.Services.AddSingleton<LeaveDecisionEmailService>();
 builder.Services.AddSingleton<LeaveCancellationEmailService>();
 builder.Services.AddSingleton<AttendanceReviewEmailNotificationService>();
 builder.Services.AddSingleton<WorkflowEmailNotificationService>();
+builder.Services.AddHostedService<AttendanceAdjustmentEmailWorker>();
 builder.Services.AddSingleton<OutlookCalendarSyncService>();
 builder.Services.AddHostedService<OutlookCalendarRetryWorker>();
 builder.Services.AddSingleton<CompanyCalendarOutlookSyncService>();
@@ -2581,14 +2584,24 @@ builder.Services.AddAuthentication(options =>
 builder.Services.AddSingleton<IAuthorizationHandler, MicrosoftEmployeeAccess>();
 builder.Services.AddAuthorization(options =>
 {
-    options.AddPolicy("EmployeeIntegrationRead", policy =>
+    (string Name, string Scope)[] integrationPolicies =
+    [
+        ("EmployeeIntegrationRead", ApiClientTokenService.ReadScope),
+        ("AttendanceEventIntegrationWrite", ApiClientTokenService.EventWriteScope),
+        ("WorkCalendarIntegrationRead", ApiClientTokenService.WorkCalendarReadScope)
+    ];
+    foreach (var (name, scope) in integrationPolicies)
     {
-        policy.AddAuthenticationSchemes(ApiClientTokenService.AuthenticationScheme);
-        policy.RequireAuthenticatedUser();
-        policy.RequireAssertion(context =>
-            context.User.HasClaim("auth_source", "API_CLIENT") &&
-            context.User.HasClaim("scope", ApiClientTokenService.ReadScope));
-    });
+        options.AddPolicy(name, policy =>
+        {
+            policy.AddAuthenticationSchemes(ApiClientTokenService.AuthenticationScheme);
+            policy.RequireAuthenticatedUser();
+            policy.RequireClaim("auth_source", "API_CLIENT");
+            policy.RequireClaim("scope", scope);
+            policy.RequireAssertion(context =>
+                ApiClientTokenService.ResolveScope(builder.Configuration, context.User.FindFirst("client_id")?.Value) == scope);
+        });
+    }
     var hrIdentityPolicy = new AuthorizationPolicyBuilder(entraScheme, LocalJwtService.AuthenticationScheme)
         .RequireAuthenticatedUser()
         .RequireAssertion(context =>

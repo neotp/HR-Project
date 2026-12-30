@@ -17,7 +17,7 @@
 
 .attendance-summary {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 1rem;
     margin-bottom: 1.5rem;
 }
@@ -72,7 +72,8 @@
 .summary-workdays { --summary-color: #1a2848; }
 .summary-present { --summary-color: #16a34a; }
 .summary-late { --summary-color: #f59e0b; }
-.summary-away { --summary-color: #ef4444; }
+.summary-leave { --summary-color: #2563eb; }
+.summary-absent { --summary-color: #ef4444; }
 
 .calendar-card {
     overflow: visible;
@@ -92,6 +93,10 @@
 }
 
 .calendar-data-error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .75rem;
     color: #b45309;
     background: #fffbeb;
     border-color: #fde68a;
@@ -133,6 +138,14 @@
     cursor: pointer;
 }
 .create-event-button:hover { background: #ea580c; border-color: #ea580c; }
+
+.bulk-event-result {
+    padding: .65rem .9rem;
+    border: 1px solid #a7f3d0;
+    border-radius: .55rem;
+    background: #ecfdf5;
+    color: #065f46;
+}
 
 .month-navigation {
     display: flex;
@@ -733,12 +746,15 @@
 .event-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .event-form-field { display: grid; gap: .42rem; min-width: 0; color: #334155; font-size: .8rem; font-weight: 700; }
 .event-form-field > span i { color: #dc2626; font-style: normal; }
+.event-form-field .format-hint { margin-inline-start: .25rem; color: #64748b; font-size: .9em; font-style: italic; font-weight: 400; white-space: nowrap; }
 .event-form-field input, .event-form-field select, .event-form-field textarea { width: 100%; min-height: 42px; padding: .55rem .7rem; color: #1e293b; background: #fff; border: 1px solid #cbd5e1; border-radius: .5rem; font: inherit; font-weight: 400; }
 .event-form-field textarea { min-height: 90px; resize: vertical; }
 .event-form-full { grid-column: 1 / -1; }
-.event-modal > footer { display: grid; grid-template-columns: auto 1fr auto auto; gap: .65rem; align-items: center; padding: .9rem 1.25rem; border-top: 1px solid #e2e8f0; }
+.event-modal > footer { display: flex; flex-wrap: wrap; gap: .65rem; align-items: center; padding: .9rem 1.25rem; border-top: 1px solid #e2e8f0; }
+.event-footer-actions { display: flex; gap: .65rem; margin-inline-start: auto; }
 .event-modal > footer button { min-height: 40px; padding: .5rem .9rem; border-radius: .5rem; font: inherit; font-size: .8rem; font-weight: 700; cursor: pointer; }
-.cancel-event-button { color: #475569; background: #fff; border: 1px solid #cbd5e1; }
+.cancel-event-button { min-width: 4.5rem; color: #fff; background: #dc2626; border: 1px solid #dc2626; }
+.cancel-event-button:hover:enabled { background: #b91c1c; border-color: #b91c1c; }
 .save-event-button { color: #fff; background: #ff6b35; border: 1px solid #ff6b35; }
 .delete-event-button { color: #b91c1c; background: #fff; border: 1px solid #fecaca; }
 .event-modal button:disabled { cursor: not-allowed; opacity: .6; }
@@ -915,8 +931,23 @@
 
     .event-form-grid { grid-template-columns: 1fr; }
     .event-form-full { grid-column: auto; }
-    .event-modal > footer { grid-template-columns: 1fr 1fr; }
-    .event-modal > footer > span { display: none; }
-    .delete-event-button { grid-column: 1 / -1; }
 }
 .attendance-link-notice{padding:.75rem 1rem;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:.6rem}
+fieldset.event-form-grid {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.event-form-grid:disabled ::deep :is(input, select, textarea) {
+    color: #64748b;
+    background: #e2e8f0;
+    border-color: #cbd5e1;
+    cursor: not-allowed;
+    opacity: 1;
+}
+
+.event-form-grid:disabled textarea {
+    resize: none;
+}

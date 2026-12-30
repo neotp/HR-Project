@@ -6,7 +6,7 @@
 @inject PageAvailabilityState PageAvailability
 @inject LocalAuthSession LocalSession
 
-<PageTitle>คู่มือการใช้งาน | HR Project</PageTitle>
+<PageTitle>คู่มือการใช้งาน | HR Management</PageTitle>
 <section class="manage-page user-guide-page" @ref="guideRoot">
     <header class="page-header-card"><div class="page-header-content"><div class="page-header-text">
         <h1>คู่มือการใช้งาน</h1><p>เลือกหน้าและหัวข้อ เพื่ออ่านขั้นตอนพร้อมภาพประกอบ</p>
@@ -101,7 +101,18 @@
             </section>
         </div>
     }
-    <dialog class="guide-lightbox" aria-label="ภาพประกอบขนาดเต็ม"><button type="button" data-guide-close>ปิดภาพ ×</button><img alt="" /><p></p></dialog>
+    <dialog class="guide-lightbox" aria-label="ภาพประกอบขนาดเต็ม">
+        <div class="guide-lightbox-tools" role="group" aria-label="เครื่องมือซูมรูป">
+            <button type="button" data-guide-zoom="0.8" aria-label="ซูมออก">−</button>
+            <output id="guide-image-scale" aria-live="polite">100%</output>
+            <button type="button" data-guide-zoom="1.25" aria-label="ซูมเข้า">+</button>
+            <button type="button" data-guide-fit>พอดีจอ</button>
+            <button type="button" data-guide-actual>ขนาดจริง</button>
+            <button type="button" data-guide-close>ปิดภาพ ×</button>
+        </div>
+        <div id="guide-image-viewport" class="guide-image-viewport"><img id="guide-image-full" alt="" draggable="false" /></div>
+        <p></p>
+    </dialog>
 </section>
 
 @code {
@@ -126,7 +137,7 @@
         try
         {
             using var client = ClientFactory.CreateClient();
-            catalog = await client.GetFromJsonAsync(Navigation.ToAbsoluteUri("guides/user/guide.json?v=20261117-manager-1"), UserGuideJsonContext.Default.UserGuideCatalog) ?? throw new InvalidOperationException("Empty guide");
+            catalog = await client.GetFromJsonAsync(Navigation.ToAbsoluteUri("guides/user/guide.json?v=20261203"), UserGuideJsonContext.Default.UserGuideCatalog) ?? throw new InvalidOperationException("Empty guide");
         }
         catch (Exception exception) when (exception is HttpRequestException or System.Text.Json.JsonException or InvalidOperationException or TaskCanceledException) { loadError = true; }
         finally { loading = false; }
@@ -135,7 +146,7 @@
     {
         if (firstRender)
         {
-            module = await JS.InvokeAsync<IJSObjectReference>("import", Navigation.ToAbsoluteUri("js/user-guide.js?v=20261117-2").ToString());
+            module = await JS.InvokeAsync<IJSObjectReference>("import", Navigation.ToAbsoluteUri("js/user-guide.js?v=20261130").ToString());
             await module.InvokeVoidAsync("initialize", guideRoot);
         }
         if (module is not null && expandAllPending)

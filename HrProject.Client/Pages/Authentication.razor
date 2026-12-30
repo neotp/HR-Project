@@ -3,7 +3,7 @@
 @attribute [AllowAnonymous]
 @inject NavigationManager Navigation
 
-@if (!IsLoggedOut)
+@if (!IsLoggedOut && !IsLoginFailed)
 {
     <RemoteAuthenticatorView Action="@Action" OnLogOutSucceeded="HandleLogOutSucceeded" />
 }
@@ -14,10 +14,15 @@
     private bool IsLoggedOut =>
         string.Equals(Action, "logged-out", StringComparison.OrdinalIgnoreCase);
 
+    private bool IsLoginFailed =>
+        string.Equals(Action, "login-failed", StringComparison.OrdinalIgnoreCase);
+
     protected override void OnParametersSet()
     {
         if (IsLoggedOut)
             NavigateToLogin();
+        else if (IsLoginFailed)
+            Navigation.NavigateToApp("login?signInError=microsoft", replace: true);
     }
 
     private void HandleLogOutSucceeded(RemoteAuthenticationState _)

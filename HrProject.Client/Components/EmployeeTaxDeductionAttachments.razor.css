@@ -1,0 +1,8 @@
+.tax-files { margin-top: 1rem; padding: 1rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: .65rem; }
+.tax-files h3 { margin: 0 0 .6rem; color: #14213d; font-size: .92rem; }
+.tax-files label { display: grid; gap: .4rem; font-size: .85rem; }
+.tax-files ul { list-style: none; padding: 0; margin: .6rem 0 0; }
+.tax-files li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.tax-files button { background: transparent; color: #1d4ed8; border: 0; padding: .3rem 0; text-decoration: underline; }
+.tax-files p { margin: .4rem 0 0; font-size: .85rem; }
+.tax-file-error { color: #b91c1c; }

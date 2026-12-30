@@ -53,12 +53,14 @@
     [Parameter] public EventCallback OnOpen { get; set; }
     [Parameter] public bool Disabled { get; set; }
     [Parameter] public bool ShowDetails { get; set; } = true;
+    [Parameter] public bool UseThaiProvinceNames { get; set; }
     [Parameter] public bool KeepSelectionWhileSearching { get; set; }
     [Parameter] public string Placeholder { get; set; } = "-- เลือกหรือพิมพ์ค้นหา --";
 
     private string searchText = string.Empty;
     private string filterText = string.Empty;
     private string synchronizedValue = string.Empty;
+    private string synchronizedLabel = string.Empty;
     private bool isOpen;
     private bool isLoadingOptions;
     private bool optionsLoadFailed;
@@ -78,9 +80,14 @@
 
     protected override void OnParametersSet()
     {
-        if (string.Equals(Value, synchronizedValue, StringComparison.OrdinalIgnoreCase)) return;
-        synchronizedValue = Value ?? string.Empty;
-        searchText = synchronizedValue;
+        var value = Value ?? string.Empty;
+        var label = UseThaiProvinceNames ? ProvinceLabels.ThaiForValue(Items, value) : value;
+        var valueChanged = !string.Equals(value, synchronizedValue, StringComparison.OrdinalIgnoreCase);
+        if (!valueChanged && string.Equals(label, synchronizedLabel, StringComparison.Ordinal)) return;
+
+        synchronizedValue = value;
+        synchronizedLabel = label;
+        if (valueChanged || !isOpen || filterText.Length == 0) searchText = label;
     }
 
     private async Task Open()
@@ -111,16 +118,17 @@
         filterText = searchText;
         isOpen = true;
         if (KeepSelectionWhileSearching || string.IsNullOrEmpty(synchronizedValue)) return;
-        synchronizedValue = string.Empty;
+        synchronizedValue = synchronizedLabel = string.Empty;
         await ValueChanged.InvokeAsync(string.Empty);
     }
 
     private async Task SelectItem(MasterDataItemDto item)
     {
-        searchText = item.NameTh;
+        searchText = synchronizedLabel = item.NameTh;
         filterText = string.Empty;
-        synchronizedValue = item.NameTh;
         isOpen = false;
+        if (UseThaiProvinceNames && ProvinceLabels.Matches(item, Value)) return;
+        synchronizedValue = item.NameTh;
         if (KeepSelectionWhileSearching && string.Equals(Value, item.NameTh, StringComparison.Ordinal)) return;
         await ValueChanged.InvokeAsync(item.NameTh);
     }
@@ -129,12 +137,12 @@
     {
         isOpen = false;
         filterText = string.Empty;
-        if (KeepSelectionWhileSearching || string.IsNullOrEmpty(synchronizedValue)) searchText = synchronizedValue;
+        if (KeepSelectionWhileSearching || string.IsNullOrEmpty(synchronizedValue)) searchText = synchronizedLabel;
     }
 
     private async Task ClearSelection()
     {
-        synchronizedValue = searchText = string.Empty;
+        synchronizedValue = synchronizedLabel = searchText = string.Empty;
         CloseDropdown();
         await ValueChanged.InvokeAsync(string.Empty);
     }

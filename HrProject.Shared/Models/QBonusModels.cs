@@ -26,9 +26,17 @@ public sealed record QBonusResultDto(
     decimal GrossPercent, decimal WaivedPercent, decimal NetPercent,
     int MissingSourceDays,
     string Status, DateTimeOffset CalculatedAt,
-    IReadOnlyList<QBonusResultItemDto> Items);
+    IReadOnlyList<QBonusResultItemDto> Items)
+{
+    public string EmployeeEnglishName { get; init; } = string.Empty;
+}
 
 public sealed record QBonusResultItemDto(
     long Id, string Category, long? SourceId, DateOnly? SourceDate,
     string Description, decimal Quantity, string Unit, decimal RatePercent,
     decimal GrossPercent, decimal WaivedPercent, decimal NetPercent);
+
+public sealed record PayrollDeductionSummaryRow(
+    string EmployeeId, string EmployeeName, string EnglishName, string Department,
+    int AbsentDays, long AbsentMinutes, int UnpaidLeaveDays, decimal UnpaidLeaveHours,
+    string? SupervisorEnglishName = null);

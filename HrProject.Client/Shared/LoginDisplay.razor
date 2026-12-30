@@ -5,8 +5,7 @@
 
 <AuthorizeView>
     <Authorized>
-        <div class="signed-in-user @(isLocal ? "local-account-link" : null)" role="@(isLocal ? "button" : null)"
-             tabindex="@(isLocal ? "0" : null)" title="@(isLocal ? "เปิดการตั้งค่าบัญชี" : null)" @onclick="OpenAccountSecurity">
+        <div class="signed-in-user">
             <span class="user-avatar">@UserInitial</span>
             <div>
                 <strong>@DisplayName</strong>
@@ -25,7 +24,6 @@
 @code {
     private CurrentMicrosoftUserDto? currentUser;
     private string claimName = "Microsoft User";
-    private bool isLocal;
 
     private string DisplayName => currentUser?.EmployeeName ?? claimName;
     private string EmployeeLabel => currentUser is null
@@ -42,8 +40,6 @@
         var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
         if (state.User.Identity?.IsAuthenticated != true)
             return;
-        isLocal = state.User.HasClaim("auth_source", "LOCAL");
-
         claimName = state.User.FindFirst("name")?.Value
             ?? state.User.FindFirst("preferred_username")?.Value
             ?? state.User.Identity.Name
@@ -56,11 +52,6 @@
         {
             currentUser = null;
         }
-    }
-
-    private void OpenAccountSecurity()
-    {
-        if (isLocal) Navigation.NavigateToApp("account/security");
     }
 
     private async Task Logout()

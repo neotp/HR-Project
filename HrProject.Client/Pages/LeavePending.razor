@@ -1,8 +1,9 @@
 @page "/leave/pending"
 @inject HttpClient Http
+@inject NavigationManager Navigation
 @using Microsoft.AspNetCore.Components
 
-<PageTitle>เอกสารรออนุมัติ | HR Project</PageTitle>
+<PageTitle>เอกสารรออนุมัติ | HR Management</PageTitle>
 
 <section class="manage-page pending-page">
     <header class="page-header-card">
@@ -18,25 +19,33 @@
     <section class="content-card criteria-card search-filter-card">
         <div class="content-card-header">ค้นหาเอกสาร</div>
         <div class="content-card-body">
-            <SearchFilterBar HasActiveFilters="@(selectedLeaveTypes.Count > 0 || startDate.HasValue || endDate.HasValue)">
+            <SearchFilterBar HasActiveFilters="@(selectedLeaveTypes.Count > 0 || selectedApprovers.Count > 0 || startDate.HasValue || endDate.HasValue)"
+                             ExpandOnLoad="@(initialApproverFilter.Length > 0)">
                 <Primary>
-                    <input type="search" class="filter-keyword" aria-label="คำค้นหา" @bind="searchText" @bind:event="oninput" @onkeydown="SearchOnEnter" placeholder="เลขที่เอกสาร ชื่อพนักงาน หรือแผนก" />
+                    <input type="search" class="filter-keyword" aria-label="คำค้นหา"
+                           @bind="searchText" @bind:event="oninput" @bind:after="Search"
+                           placeholder="เลขที่เอกสาร ชื่อพนักงาน หรือแผนก" />
                 </Primary>
-                <Actions>
-                    <button class="btn btn-primary" type="button" @onclick="Search">ค้นหา</button>
-                </Actions>
                 <Filters>
                     <div class="criteria-grid">
                         <div class="criteria-field"><span class="criteria-field-label">ประเภทการลา</span>
                             <CriteriaMultiSelect Options="@LeaveTypeFilterOptions" Values="@selectedLeaveTypes" ValuesChanged="SetLeaveTypeFilters" />
                         </div>
+                        @if (CanFilterApprovers)
+                        {
+                            <div class="criteria-field"><span class="criteria-field-label">ผู้อนุมัติ</span>
+                                <RemoteEmployeeSearchSelect Value="@ApproverPickerValue" SelectedDisplayText="@approverDisplayText"
+                                                            EmployeeChanged="SetApproverFilter" AriaLabel="ผู้อนุมัติ"
+                                                            Placeholder="-- เลือกหรือพิมพ์ค้นหาผู้อนุมัติ --" />
+                            </div>
+                        }
                         <label>
                             วันที่ลาเริ่มต้น
-                            <DateTimePicker @bind-Value="startDate" AriaLabel="วันที่ลาเริ่มต้น" />
+                            <DateTimePicker @bind-Value="startDate" @bind-Value:after="Search" AriaLabel="วันที่ลาเริ่มต้น" />
                         </label>
                         <label>
                             วันที่ลาสิ้นสุด
-                            <DateTimePicker @bind-Value="endDate" AriaLabel="วันที่ลาสิ้นสุด" />
+                            <DateTimePicker @bind-Value="endDate" @bind-Value:after="Search" AriaLabel="วันที่ลาสิ้นสุด" />
                         </label>
                         <div class="criteria-actions">
                             <button class="btn btn-reset" type="button" @onclick="Reset">ล้างข้อมูล</button>
@@ -65,8 +74,8 @@
             {
                 <div class="bulk-toolbar">
                     <label class="bulk-select-all">
-                        <span>เลือกทั้งหมด</span>
-                        <input type="checkbox" checked="@AreAllPageItemsSelected" @onchange="ToggleCurrentPage" />
+                        <span>เลือกทั้งหมดทุกหน้า</span>
+                        <input type="checkbox" aria-label="เลือกทั้งหมดทุกหน้าตามตัวกรอง" checked="@AreAllMatchingItemsSelected" disabled="@(isBulkSaving || SelectableDocumentIds.Count == 0)" @onchange="ToggleAllMatching" />
                     </label>
                     @if (!string.IsNullOrWhiteSpace(bulkMessage))
                     {
@@ -89,8 +98,8 @@
                         <thead>
                             <tr>
                                 <th class="select-column">
-                                    <input type="checkbox" aria-label="เลือกทั้งหมดในหน้านี้"
-                                           checked="@AreAllPageItemsSelected" @onchange="ToggleCurrentPage" />
+                                    <input type="checkbox" aria-label="เลือกทั้งหมดทุกหน้าตามตัวกรอง"
+                                           checked="@AreAllMatchingItemsSelected" disabled="@(isBulkSaving || SelectableDocumentIds.Count == 0)" @onchange="ToggleAllMatching" />
                                 </th>
                                 <th>เลขที่เอกสาร</th>
                                 <th class="person-name-column">ผู้ขอลา</th>
@@ -116,7 +125,7 @@
                                     <tr class="pending-document-row @(expandedCommentDocumentId == document.Id ? "comment-row-open" : null)">
                                         <td class="select-column">
                                             <input type="checkbox" aria-label="เลือก @document.DocumentNo"
-                                                   disabled="@(!CanApprove(document))"
+                                                   disabled="@(isBulkSaving || (!CanApprove(document) && !CanReject(document)))"
                                                    checked="@selectedIds.Contains(document.Id)"
                                                    @onchange="eventArgs => ToggleItem(document.Id, (bool?)eventArgs.Value == true)" />
                                         </td>
@@ -192,6 +201,10 @@
                     <label>วันที่ลา<input value="@selectedDocument.LeaveDate.ToString("dd/MM/yyyy")" disabled /></label>
                     <label>เวลาเริ่มต้น<input value="@selectedDocument.StartTime.ToString("HH:mm")" disabled /></label>
                     <label>จำนวนชั่วโมง<input value="@selectedDocument.LeaveHours.ToString("0.##")" disabled /></label>
+                    @if (LeaveMedicalCertificate.AppliesTo(selectedDocument.LeaveTypeCode, selectedDocument.LeaveTypeName))
+                    {
+                        <label>ใบรับรองแพทย์<input value="@LeaveMedicalCertificate.Text(selectedDocument.HasMedicalCertificate)" disabled /></label>
+                    }
                     <label class="full-width">เหตุผลการลา<textarea rows="3" disabled>@selectedDocument.LeaveReason</textarea></label>
                 </div>
                 <LeaveAttachmentViewer DocumentId="@selectedDocument.Id" />
@@ -246,9 +259,18 @@
     [SupplyParameterFromQuery(Name = "openComments")]
     public bool OpenRequestedComments { get; set; }
 
+    [SupplyParameterFromQuery(Name = "approverEmployeeId")]
+    public string[]? DeepLinkApproverEmployeeIds { get; set; }
+
     private string searchText = string.Empty;
     private readonly HashSet<string> selectedLeaveTypes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> selectedApprovers = new(StringComparer.OrdinalIgnoreCase);
+    private string[] initialApproverFilter = [];
+    private string approverDisplayText = string.Empty;
+    private string ApproverPickerValue => string.Join(",", selectedApprovers);
     private IReadOnlyList<CriteriaFilterOption> LeaveTypeFilterOptions => leaveTypes.Select(x => new CriteriaFilterOption(x.NameTh, x.NameTh)).ToList();
+    private bool CanFilterApprovers => allowedActions.Contains("VIEW_ALL") ||
+        allowedActions.Contains("APPROVE") || allowedActions.Contains("REJECT");
     private DateTime? startDate;
     private DateTime? endDate;
     private bool isLoading = true;
@@ -291,16 +313,18 @@
     }
     private LeaveDocumentDto? selectedDocument;
     private string? deepLinkAction;
-    private List<LeaveDocumentDto> PageSelectableDocuments => PagedDocuments.Where(item => CanApprove(item) || CanReject(item)).ToList();
+    private List<long> SelectableDocumentIds => filteredDocuments.Where(item => CanApprove(item) || CanReject(item)).Select(item => item.Id).ToList();
     private int SelectedCanApproveCount => documents.Count(item => selectedIds.Contains(item.Id) && CanApprove(item));
     private int SelectedCanRejectCount => documents.Count(item => selectedIds.Contains(item.Id) && CanReject(item));
-    private bool AreAllPageItemsSelected => PageSelectableDocuments.Count > 0 &&
-        PageSelectableDocuments.All(document => selectedIds.Contains(document.Id));
+    private bool AreAllMatchingItemsSelected => selectedIds.Count > 0 && SelectableDocumentIds.All(selectedIds.Contains);
 
     protected override async Task OnInitializedAsync()
     {
         try
         {
+            if (DeepLinkDocumentId is long documentId && !await ResolveDocumentLink(documentId))
+                return;
+
             currentUser = await Http.GetFromJsonAsync<CurrentMicrosoftUserDto>("api/auth/me");
             if (currentUser is null || string.IsNullOrWhiteSpace(currentUser.EmployeeId))
                 throw new InvalidOperationException("บัญชี Microsoft ยังไม่ได้เชื่อมกับข้อมูลพนักงาน");
@@ -337,12 +361,10 @@
 
                 if (targetDocument is not null)
                 {
+                    searchText = targetDocument.DocumentNo;
+                    Search();
                     if (OpenRequestedComments)
                     {
-                        searchText = targetDocument.DocumentNo;
-                        selectedLeaveTypes.Clear();
-                        startDate = endDate = null;
-                        Search();
                         expandedCommentDocumentId = targetDocument.Id;
                     }
                     else
@@ -370,31 +392,77 @@
         }
     }
 
-    private void SearchOnEnter(KeyboardEventArgs args)
+    private async Task<bool> ResolveDocumentLink(long documentId)
     {
-        if (args.Key == "Enter") Search();
+        try
+        {
+            var destination = await Http.GetFromJsonAsync<LeaveDocumentLinkDestinationDto>(
+                $"api/leave-documents/{documentId}/link-destination");
+            if (destination?.PagePath == "leave/pending") return true;
+            if (destination?.PagePath is "leave/documents" or "leave/all-documents")
+            {
+                var display = OpenRequestedComments ? "&openComments=true" : "&openDocument=true";
+                Navigation.NavigateToApp($"{destination.PagePath}?documentId={documentId}{display}", replace: true);
+                return false;
+            }
+        }
+        catch (HttpRequestException exception) when (exception.StatusCode is
+            System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden)
+        {
+            // Missing and inaccessible documents use the same message.
+        }
+        loadError = "ไม่พบเอกสารที่เปิดจากอีเมล หรือคุณไม่มีสิทธิ์เข้าถึงเอกสารนี้";
+        return false;
+    }
+
+    protected override void OnParametersSet()
+    {
+        string[] approvers = [];
+        if (CanFilterApprovers && !DeepLinkDocumentId.HasValue && currentUser is { } user)
+        {
+            approvers = (DeepLinkApproverEmployeeIds ?? []).Where(code => !string.IsNullOrWhiteSpace(code))
+                .Select(code => code.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (approvers.Length == 0) approvers = [user.EmployeeId];
+        }
+        if (initialApproverFilter.SequenceEqual(approvers, StringComparer.OrdinalIgnoreCase)) return;
+
+        initialApproverFilter = approvers;
+        selectedApprovers.Clear();
+        selectedApprovers.UnionWith(approvers);
+        approverDisplayText = string.Join(", ", approvers.Select(ApproverDisplayName));
+        Search();
     }
 
     private void Search()
     {
         currentPage = 1;
+        RefreshResults();
+    }
+
+    private void RefreshResults()
+    {
         filteredDocuments = documents.Where(document =>
             document.Status == "PENDING_APPROVAL" &&
             (string.IsNullOrWhiteSpace(searchText) ||
              document.DocumentNo.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
              document.CreatorName.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
+             document.CreatorEnglishName.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
              document.CreatorDepartment.Contains(searchText, StringComparison.OrdinalIgnoreCase)) &&
             (selectedLeaveTypes.Count == 0 || selectedLeaveTypes.Contains(document.LeaveTypeName)) &&
+            (selectedApprovers.Count == 0 || selectedApprovers.Contains(ApproverFilterValue(document))) &&
             (!startDate.HasValue || document.LeaveDate >= DateOnly.FromDateTime(startDate.Value)) &&
             (!endDate.HasValue || document.LeaveDate <= DateOnly.FromDateTime(endDate.Value)))
             .ToList();
-        selectedIds.IntersectWith(filteredDocuments.Select(document => document.Id));
+        currentPage = Pagination.ClampPage(currentPage, filteredDocuments.Count, pageSize);
+        selectedIds.IntersectWith(SelectableDocumentIds);
     }
 
     private void Reset()
     {
         searchText = string.Empty;
         selectedLeaveTypes.Clear();
+        selectedApprovers.Clear();
+        approverDisplayText = string.Empty;
         startDate = endDate = null;
         Search();
     }
@@ -404,6 +472,34 @@
         selectedLeaveTypes.Clear(); selectedLeaveTypes.UnionWith(values); Search();
         return Task.CompletedTask;
     }
+
+    private void SetApproverFilter(Employee? approver)
+    {
+        selectedApprovers.Clear();
+        approverDisplayText = string.Empty;
+        if (approver is not null)
+        {
+            selectedApprovers.Add(approver.EmployeeCode);
+            approverDisplayText = FormatApproverLabel(approver.EmployeeCode, approver.FullName);
+        }
+        Search();
+    }
+
+    private string ApproverDisplayName(string code)
+    {
+        if (currentUser is { } user && string.Equals(user.EmployeeId, code, StringComparison.OrdinalIgnoreCase))
+            return FormatApproverLabel(code, string.IsNullOrWhiteSpace(user.EmployeeName) ? user.DisplayName : user.EmployeeName);
+
+        var document = documents.FirstOrDefault(item => string.Equals(ApproverFilterValue(item), code, StringComparison.OrdinalIgnoreCase));
+        return FormatApproverLabel(code, document?.PendingApproverName ?? document?.ApproverName);
+    }
+
+    private static string FormatApproverLabel(string code, string? name) => string.IsNullOrWhiteSpace(name)
+        ? EmployeeCodeFormat.Display(code)
+        : $"{name} ({EmployeeCodeFormat.Display(code)})";
+
+    private static string ApproverFilterValue(LeaveDocumentDto document) =>
+        document.PendingApproverEmployeeId ?? document.ApproverEmployeeId ?? $"name:{document.ApproverName.Trim()}";
 
     private async Task OpenDocument(LeaveDocumentDto document)
     {
@@ -487,13 +583,15 @@
         bulkMessage = null;
     }
 
-    private void ToggleCurrentPage(ChangeEventArgs eventArgs)
+    private void ToggleAllMatching(ChangeEventArgs eventArgs)
     {
-        var selected = (bool?)eventArgs.Value == true;
-        foreach (var document in PageSelectableDocuments)
-        {
-            if (selected) selectedIds.Add(document.Id); else selectedIds.Remove(document.Id);
-        }
+        if (isBulkSaving)
+            return;
+
+        if (eventArgs.Value is true)
+            selectedIds.UnionWith(SelectableDocumentIds);
+        else
+            selectedIds.ExceptWith(SelectableDocumentIds);
         bulkMessage = null;
     }
 
@@ -521,7 +619,7 @@
         }
         documents.RemoveAll(item => succeeded.Contains(item.Id));
         selectedIds.ExceptWith(succeeded);
-        Search();
+        RefreshResults();
         bulkSucceeded = failed.Count == 0;
         bulkMessage = failed.Count == 0
             ? $"อนุมัติเรียบร้อย {succeeded.Count} รายการ"
@@ -551,7 +649,7 @@
         }
         documents.RemoveAll(item => succeeded.Contains(item.Id));
         selectedIds.ExceptWith(succeeded);
-        Search();
+        RefreshResults();
         bulkSucceeded = failed.Count == 0;
         bulkMessage = failed.Count == 0 ? $"ไม่อนุมัติเรียบร้อย {succeeded.Count} รายการ" : $"สำเร็จ {succeeded.Count} รายการ; ไม่สำเร็จ: {string.Join(", ", failed)}";
         if (failed.Count == 0) bulkRejectRemark = string.Empty;
@@ -585,7 +683,7 @@
             }
 
             documents.RemoveAll(document => document.Id == selectedDocument.Id);
-            Search();
+            RefreshResults();
             CloseDocument();
         }
         catch (Exception exception)

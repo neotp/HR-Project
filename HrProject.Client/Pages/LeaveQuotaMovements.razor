@@ -1,7 +1,7 @@
 @page "/leave/quota-movements"
 @inject HttpClient Http
 
-<PageTitle>Movement โควต้าวันลา | HR Project</PageTitle>
+<PageTitle>Movement โควต้าวันลา | HR Management</PageTitle>
 
 <section class="manage-page quota-movement-page">
     <header class="page-header-card">
@@ -18,15 +18,13 @@
         <section class="content-card movement-criteria-card search-filter-card">
             <div class="content-card-header">ค้นหาพนักงาน</div>
             <div class="content-card-body">
-                <SearchFilterBar HasActiveFilters="@(departmentSearch.Length > 0 || selectedYear != DateTime.Today.Year)">
+                <SearchFilterBar HasActiveFilters="@(selectedDepartments.Count > 0 || selectedYear != DateTime.Today.Year)">
                     <Primary>
                         <EmployeeSearchSelect Items="@EmployeeSearchOptions" Value="@employeeSearch" ValueChanged="SetEmployeeSearch" AriaLabel="รหัสหรือชื่อพนักงาน" Placeholder="-- เลือกหรือพิมพ์ค้นหาพนักงาน --" />
                     </Primary>
                     <Filters>
                         <div class="movement-criteria-grid">
-                            <label>แผนก
-                                <StringSearchSelect Items="@DepartmentSearchOptions" @bind-Value="departmentSearch" @bind-Value:after="ApplyEmployeeFilter" Placeholder="-- เลือกหรือพิมพ์ค้นหาแผนก --" />
-                            </label>
+                            <div class="multi-search-field"><span>แผนก</span><CriteriaMultiSelect Options="@CriteriaFilterOption.FromValues(DepartmentSearchOptions)" @bind-Values="selectedDepartments" @bind-Values:after="ApplyEmployeeFilter" /></div>
                             <label>ปีโควต้า
                                 <StringSearchSelect Items="@YearSearchOptions" Value="@selectedYear.ToString()" ValueChanged="SetSelectedYear" AllowEmpty="false" Placeholder="-- เลือกหรือพิมพ์ค้นหาปีโควต้า --" />
                             </label>
@@ -49,8 +47,8 @@
                 }
                 else
                 {
-                    <div class="table-responsive">
-                        <table class="table employee-table movement-employee-table mobile-card-table">
+                    <div class="table-responsive horizontal-data-table" tabindex="0" role="region" aria-label="ตาราง Movement โควต้าวันลารายพนักงาน">
+                        <table class="table employee-table movement-employee-table">
                             <thead><tr><th>รหัสพนักงาน</th><th class="person-name-column">ชื่อพนักงาน</th><th>แผนก</th><th>ประเภทลา</th><th>โควต้ารวม (ชั่วโมง)</th><th>ใช้ไป (ชั่วโมง)</th><th>คงเหลือ (ชั่วโมง)</th><th>Movement ล่าสุด</th><th></th></tr></thead>
                             <tbody>
                                 @if (filteredEmployees.Count == 0)
@@ -136,8 +134,8 @@
                 }
                 else
                 {
-                    <div class="table-responsive">
-                        <table class="table employee-table movement-ledger-table mobile-card-table">
+                    <div class="table-responsive horizontal-data-table" tabindex="0" role="region" aria-label="ตารางประวัติ Movement โควต้าวันลา">
+                        <table class="table employee-table movement-ledger-table">
                             <thead><tr><th>วันเวลา</th><th>ประเภทการลา</th><th>รายการ</th><th>เลขที่อ้างอิง</th><th>ยอดก่อน (ชั่วโมง)</th><th>เข้า (ชั่วโมง)</th><th>ออก (ชั่วโมง)</th><th>คงเหลือ (ชั่วโมง)</th><th>ผู้ดำเนินการ</th><th>หมายเหตุ</th></tr></thead>
                             <tbody>
                                 @if (filteredMovements.Count == 0) { <tr><td colspan="10" class="no-results">ไม่พบ Movement ตามเงื่อนไข</td></tr> }
@@ -199,7 +197,8 @@
     private LeaveDocumentDto? selectedLeaveDocument;
     private bool isLoading = true, isDetailLoading;
     private string? loadError, detailError;
-    private string employeeSearch = "", departmentSearch = "", referenceFilter = "";
+    private string employeeSearch = "", referenceFilter = "";
+    private IReadOnlyCollection<string> selectedDepartments = [];
     private readonly HashSet<string> selectedLeaveTypeIds = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> selectedMovementTypes = new(StringComparer.OrdinalIgnoreCase);
     private DateTime? startDate, endDate;
@@ -217,6 +216,7 @@
         {
             EmployeeCode = employee.EmployeeId,
             FirstName = employee.EmployeeName,
+            EnglishFullName = employee.EmployeeEnglishName,
             Department = employee.Department
         })
         .ToList();
@@ -262,8 +262,11 @@
     private void ApplyEmployeeFilter()
     {
         filteredEmployees = employees.Where(x =>
-            (string.IsNullOrWhiteSpace(employeeSearch) || x.EmployeeId.Contains(employeeSearch, StringComparison.OrdinalIgnoreCase) || x.EmployeeName.Contains(employeeSearch, StringComparison.OrdinalIgnoreCase)) &&
-            (string.IsNullOrWhiteSpace(departmentSearch) || x.Department.Contains(departmentSearch, StringComparison.OrdinalIgnoreCase))).ToList();
+            (string.IsNullOrWhiteSpace(employeeSearch) ||
+             x.EmployeeId.Contains(employeeSearch, StringComparison.OrdinalIgnoreCase) ||
+             x.EmployeeName.Contains(employeeSearch, StringComparison.OrdinalIgnoreCase) ||
+             x.EmployeeEnglishName.Contains(employeeSearch, StringComparison.OrdinalIgnoreCase)) &&
+            (selectedDepartments.Count == 0 || selectedDepartments.Contains(x.Department, StringComparer.OrdinalIgnoreCase))).ToList();
         employeePage = 1;
     }
 
@@ -341,5 +344,5 @@
         _ => item.MovementType
     };
     private static string MovementClass(LeaveQuotaMovementDto item) => item.HoursIn > 0 ? "movement-credit" : "movement-debit";
-    private static string LeaveStatusText(string status) => status switch { "PENDING_APPROVAL" => "รออนุมัติ", "APPROVED" => "อนุมัติแล้ว", "REJECTED" => "ไม่อนุมัติ", "EDIT_REQUESTED" => "ขอแก้ไข", "CANCELLED" => "ยกเลิก", _ => status };
+    private static string LeaveStatusText(string status) => status switch { "PENDING_APPROVAL" => "รออนุมัติ", "APPROVED" => "อนุมัติแล้ว", "REJECTED" => "ไม่อนุมัติ", "EDIT_REQUESTED" => "ขอแก้ไข", "CANCEL_REQUESTED" => "ขอยกเลิก", "CANCELLED" => "ยกเลิก", _ => status };
 }

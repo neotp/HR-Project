@@ -1,0 +1,188 @@
+@inject HttpClient Http
+
+<section class="bonus-deduction-card">
+    <div class="bonus-deduction-heading">
+        <div>
+            <h3>ข้อมูลการหักโบนัส</h3>
+            <p>ข้อมูลภายในสำหรับผู้ได้รับสิทธิ์เท่านั้น</p>
+        </div>
+        @if (bonusDeduction?.IsOverridden == true)
+        {
+            <span class="bonus-override-badge">ปรับเป็นรายเอกสารแล้ว</span>
+        }
+    </div>
+    @if (isBonusLoading)
+    {
+        <div class="state-message">กำลังโหลดข้อมูลการหักโบนัส...</div>
+    }
+    else
+    {
+        @if (!string.IsNullOrWhiteSpace(bonusError))
+        {
+            <div class="state-message error" role="alert">@bonusError</div>
+        }
+        @if (saveSucceeded)
+        {
+            <p role="status" class="bonus-save-message">บันทึกข้อมูลการหักโบนัสแล้ว</p>
+        }
+        @if (bonusDeduction is not null)
+        {
+            <div class="bonus-form-grid">
+                <label class="bonus-check">
+                    <input type="checkbox" checked="@editBonusIsDeducted" disabled />
+                    หักโบนัส
+                </label>
+                <label>เปอร์เซ็นต์ที่หัก
+                    <input type="number" min="0" max="100" step="0.01"
+                           value="@editBonusPercent" disabled />
+                </label>
+                @if (LeaveTypeCode == "PERSONAL")
+                {
+                    <div class="bonus-field bonus-check bonus-waive-toggle">
+                        <input id="@WaiveToggleInputId" type="checkbox" checked="@editBonusIsWaived" aria-label="Waive / ยกเว้นการหัก"
+                               @onchange="SetBonusWaived"
+                               disabled="@(!CanEdit || Disabled || isBonusSaving)" />
+                        <label for="@(PassiveFieldCaptions ? null : WaiveToggleInputId)">Waive / ยกเว้นการหัก</label>
+                    </div>
+                }
+                @if (LeaveTypeCode == "PERSONAL" && editBonusIsWaived)
+                {
+                    <div class="bonus-waive-fields">
+                        <div class="bonus-waive-reason" @onkeydown:stopPropagation>
+                            <label for="@(PassiveFieldCaptions ? null : waiveReasonInputId)">เหตุผล Waive</label>
+                            <SearchableSelect InputId="@waiveReasonInputId" AriaLabel="เหตุผล Waive" Placeholder="-- เลือกเหตุผล --">
+                                <select tabindex="-1" @bind="editBonusWaiveReasonId" disabled="@(!CanEdit || Disabled || isBonusSaving)">
+                                    <option value="">-- เลือกเหตุผล --</option>
+                                    @foreach (var reason in bonusWaiveReasons.Where(item => item.ApplicableLeaveTypeCode == "PERSONAL"))
+                                    {
+                                        <option value="@reason.Id">@reason.NameTh</option>
+                                    }
+                                </select>
+                            </SearchableSelect>
+                        </div>
+                        <label>% Waive ต่อ 8 ชั่วโมง
+                            <input type="number" value="@SelectedWaivePercent" disabled />
+                        </label>
+                    </div>
+                }
+                <div class="bonus-field bonus-reason">
+                    <label for="@(PassiveFieldCaptions ? null : BonusReasonInputId)">เหตุผลในการปรับหรือยกเว้น</label>
+                    <textarea id="@BonusReasonInputId" rows="2" @bind="editBonusReason" aria-label="เหตุผลในการปรับหรือยกเว้น"
+                              disabled="@(!CanEdit || Disabled || isBonusSaving)"
+                              placeholder="หมายเหตุเพิ่มเติม (ถ้ามี)"></textarea>
+                </div>
+            </div>
+            @if (CanEdit)
+            {
+                <div class="bonus-actions">
+                    <button class="btn btn-primary" type="button" disabled="@(Disabled || isBonusSaving)" @onclick="SaveBonusDeduction">
+                        @(isBonusSaving ? "กำลังบันทึก..." : "บันทึกข้อมูลการหักโบนัส")
+                    </button>
+                </div>
+            }
+        }
+    }
+</section>
+
+@code {
+    [Parameter] public long DocumentId { get; set; }
+    [Parameter] public string LeaveTypeCode { get; set; } = string.Empty;
+    [Parameter] public string ActorEmployeeId { get; set; } = string.Empty;
+    [Parameter] public string ActorName { get; set; } = string.Empty;
+    [Parameter] public bool CanEdit { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public bool PassiveFieldCaptions { get; set; }
+
+    private readonly string waiveReasonInputId = $"waive-reason-{Guid.NewGuid():N}";
+    private string WaiveToggleInputId => $"{waiveReasonInputId}-toggle";
+    private string BonusReasonInputId => $"{waiveReasonInputId}-notes";
+    private bool saveSucceeded;
+    private LeaveBonusDeductionDto? bonusDeduction;
+    private bool isBonusLoading;
+    private bool isBonusSaving;
+    private string? bonusError;
+    private bool editBonusIsDeducted;
+    private decimal editBonusPercent;
+    private bool editBonusIsWaived;
+    private string editBonusWaiveReasonId = string.Empty;
+    private List<QBonusWaiveReasonDto> bonusWaiveReasons = [];
+    private decimal SelectedWaivePercent => long.TryParse(editBonusWaiveReasonId, out var id)
+        ? bonusWaiveReasons.FirstOrDefault(item => item.Id == id)?.WaivePercentPerDay ?? 0 : 0;
+    private string editBonusReason = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        isBonusLoading = true;
+        bonusError = null;
+        try
+        {
+            bonusDeduction = await Http.GetFromJsonAsync<LeaveBonusDeductionDto>(
+                $"api/leave-documents/{DocumentId}/bonus-deduction?actingEmployeeId={Uri.EscapeDataString(ActorEmployeeId)}");
+            bonusWaiveReasons = await Http.GetFromJsonAsync<List<QBonusWaiveReasonDto>>(
+                "api/q-bonus/waive-reasons") ?? [];
+            if (bonusDeduction is not null)
+            {
+                editBonusIsDeducted = bonusDeduction.IsDeducted;
+                editBonusPercent = bonusDeduction.DeductionPercent;
+                editBonusIsWaived = bonusDeduction.IsWaived;
+                editBonusWaiveReasonId = bonusDeduction.WaiveReasonId?.ToString() ?? string.Empty;
+                editBonusReason = bonusDeduction.AdjustmentReason ?? string.Empty;
+            }
+        }
+        catch (Exception exception)
+        {
+            bonusError = $"โหลดข้อมูลการหักโบนัสไม่สำเร็จ: {exception.Message}";
+        }
+        finally
+        {
+            isBonusLoading = false;
+        }
+    }
+
+    private async Task SaveBonusDeduction()
+    {
+        if (!CanEdit || Disabled || isBonusSaving || bonusDeduction is null) return;
+        saveSucceeded = false;
+        if (editBonusIsWaived && !long.TryParse(editBonusWaiveReasonId, out _))
+        {
+            bonusError = "กรุณาเลือกเหตุผล Waive";
+            return;
+        }
+        isBonusSaving = true;
+        bonusError = null;
+        try
+        {
+            var request = new UpdateLeaveBonusDeductionRequest(
+                editBonusIsDeducted, editBonusPercent, editBonusIsWaived,
+                editBonusReason, ActorEmployeeId, ActorName)
+            {
+                WaiveReasonId = editBonusIsWaived && long.TryParse(editBonusWaiveReasonId, out var reasonId)
+                    ? reasonId : null
+            };
+            using var response = await Http.PutAsJsonAsync(
+                $"api/leave-documents/{DocumentId}/bonus-deduction", request);
+            if (!response.IsSuccessStatusCode)
+            {
+                bonusError = (await response.Content.ReadAsStringAsync()).Trim('"');
+                return;
+            }
+            bonusDeduction = await response.Content.ReadFromJsonAsync<LeaveBonusDeductionDto>();
+            saveSucceeded = true;
+        }
+        catch (Exception exception)
+        {
+            bonusError = $"บันทึกข้อมูลการหักโบนัสไม่สำเร็จ: {exception.Message}";
+        }
+        finally
+        {
+            isBonusSaving = false;
+        }
+    }
+
+    private void SetBonusWaived(ChangeEventArgs args)
+    {
+        saveSucceeded = false;
+        editBonusIsWaived = args.Value is true;
+        if (!editBonusIsWaived) editBonusWaiveReasonId = string.Empty;
+    }
+}

@@ -57,7 +57,7 @@ public sealed class PreEmployeesController(
         const string sql = """
             SELECT id, employee_code, first_name_th, last_name_th, full_name_en,
                    email_address, business_unit, department, position_name, status, created_at,
-                   did_not_start_work
+                   did_not_start_work, start_date
             FROM public.pre_employees
             ORDER BY CASE status WHEN 'READY' THEN 0 WHEN 'INCOMPLETE' THEN 1
                                  WHEN 'DRAFT' THEN 2 ELSE 3 END,
@@ -72,7 +72,10 @@ public sealed class PreEmployeesController(
                 reader.GetInt64(0), S(reader, 1) ?? "", S(reader, 2) ?? "", S(reader, 3) ?? "",
                 S(reader, 4) ?? "", S(reader, 5) ?? "", S(reader, 6) ?? "", S(reader, 7) ?? "",
                 S(reader, 8) ?? "", reader.GetString(9), reader.GetFieldValue<DateTimeOffset>(10),
-                reader.GetBoolean(11)));
+                reader.GetBoolean(11))
+            {
+                StartDate = reader.IsDBNull(12) ? null : reader.GetFieldValue<DateOnly>(12)
+            });
         }
         return Ok(result);
     }
@@ -89,6 +92,86 @@ public sealed class PreEmployeesController(
         return item is null ? NotFound() : Ok(item);
     }
 
+    [HttpGet("entra-users")]
+    public async Task<ActionResult<IReadOnlyList<EntraUserOption>>> SearchEntraUsers(
+        [FromServices] MicrosoftGraphDirectoryService directory,
+        [FromQuery] string? search,
+        CancellationToken cancellationToken)
+    {
+        var actor = await GetActor(cancellationToken);
+        if (actor is null) return Unauthorized();
+        if (!await Can(actor.Value.EmployeeId, "EDIT", cancellationToken)) return Forbid();
+
+        var term = search?.Trim() ?? string.Empty;
+        if (term.Length > 100) return BadRequest("คำค้นต้องไม่เกิน 100 ตัวอักษร");
+        if (term.Length == 1) return Ok(Array.Empty<EntraUserOption>());
+
+        using var lookup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        lookup.CancelAfter(TimeSpan.FromSeconds(12));
+        try
+        {
+            return Ok(await LoadAvailableEntraUsers(directory, term, lookup.Token));
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested &&
+            exception is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException)
+        {
+            logger.LogWarning(exception, "Microsoft Entra user lookup failed");
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "ค้นหาบัญชี Microsoft Entra ไม่สำเร็จ");
+        }
+    }
+
+    private async Task<IReadOnlyList<EntraUserOption>> LoadAvailableEntraUsers(
+        MicrosoftGraphDirectoryService directory, string term, CancellationToken cancellationToken)
+    {
+        const string sql = """
+            SELECT c.email2, b.email_address
+            FROM public.employees e
+            JOIN public.employee_company_info c ON c.employee_id=e.id
+            LEFT JOIN public.employee_basic_info b ON b.employee_id=e.id
+            WHERE e.is_active AND BTRIM(c.employee_status) = @employee_status
+            """;
+        var emails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var loginEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using (var command = dataSource.CreateCommand(sql))
+        {
+            command.Parameters.AddWithValue("employee_status", EmployeeStatusValues.Employee);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                if (S(reader, 0)?.Trim() is { Length: > 0 } email) emails.Add(email);
+                if (S(reader, 1)?.Trim() is { Length: > 0 } loginEmail) loginEmails.Add(loginEmail);
+            }
+        }
+
+        const int limit = 25;
+        var emailCount = 0;
+        var loginCount = 0;
+        var options = new List<EntraUserOption>(limit * 2);
+        await foreach (var page in directory.SearchPagesAsync(term, cancellationToken))
+        {
+            foreach (var user in page)
+            {
+                string? mail = null;
+                string? principalName = null;
+                if (emailCount < limit && user.Mail?.Trim() is { Length: > 0 } email && emails.Add(email))
+                {
+                    mail = email;
+                    emailCount++;
+                }
+                if (loginCount < limit && user.UserPrincipalName?.Trim() is { Length: > 0 } loginEmail && loginEmails.Add(loginEmail))
+                {
+                    principalName = loginEmail;
+                    loginCount++;
+                }
+                if (mail is not null || principalName is not null)
+                    options.Add(user with { Mail = mail, UserPrincipalName = principalName });
+            }
+            if (emailCount == limit && loginCount == limit) break;
+        }
+
+        return options.OrderBy(option => option.DisplayName, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
     [HttpPost]
     public async Task<ActionResult<PreEmployeeDto>> Create(
         SavePreEmployeeRequest request, CancellationToken cancellationToken)
@@ -99,7 +182,8 @@ public sealed class PreEmployeesController(
 
         if (ValidateRecruitUrl(request.Url) is { } urlError) return BadRequest(urlError);
 
-        var validation = Validate(request);
+        var employee = ResolveEmployee(request);
+        var validation = ValidateEmployee(employee);
         const string sql = """
             INSERT INTO public.pre_employees
                 (source_system, source_reference_id, employee_code, title, first_name_th,
@@ -119,13 +203,27 @@ public sealed class PreEmployeesController(
             """;
         try
         {
-            await using var command = dataSource.CreateCommand(sql);
-            AddParameters(command, request, validation is null ? "READY" : "INCOMPLETE", validation);
-            command.Parameters.AddWithValue("actor", actor.Value.EmployeeId);
-            command.Parameters.AddWithValue("actor_name", actor.Value.Name);
-            var id = (long)(await command.ExecuteScalarAsync(cancellationToken))!;
-            await ReplacePreEmployeeResponsibilityProvinces(id, request.EmployeeData?.ResponsibilityProvinces,
-                request.EmployeeData?.ResponsibilityProvince, cancellationToken);
+            long id;
+            bool queuedForLotusNotes;
+            await using (var connection = await dataSource.OpenConnectionAsync(cancellationToken))
+            {
+                await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+                await LockDraftIdentities(connection, transaction, cancellationToken);
+                if (await FindDraftIdentityConflict(connection, transaction, employee, null, cancellationToken) is { } conflict)
+                    return Conflict(conflict);
+
+                await using var command = new NpgsqlCommand(sql, connection, transaction);
+                AddParameters(command, request, validation is null ? "READY" : "INCOMPLETE", validation);
+                command.Parameters.AddWithValue("actor", actor.Value.EmployeeId);
+                command.Parameters.AddWithValue("actor_name", actor.Value.Name);
+                id = (long)(await command.ExecuteScalarAsync(cancellationToken))!;
+                await ReplacePreEmployeeResponsibilityProvinces(connection, transaction, id, request.EmployeeData?.ResponsibilityProvinces,
+                    request.EmployeeData?.ResponsibilityProvince, cancellationToken);
+                queuedForLotusNotes = await QueueDraftForLotusNotes(connection, transaction, id,
+                    employee, cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            if (queuedForLotusNotes) lotusNotesOutboxSignal.Notify();
             try
             {
                 await workflowNotificationService.SendAsync(
@@ -155,7 +253,8 @@ public sealed class PreEmployeesController(
         if (actor is null) return Unauthorized();
         if (!await Can(actor.Value.EmployeeId, "EDIT", cancellationToken)) return Forbid();
         if (ValidateRecruitUrl(request.Url) is { } urlError) return BadRequest(urlError);
-        var validation = Validate(request);
+        var employee = ResolveEmployee(request);
+        var validation = ValidateEmployee(employee);
         const string sql = """
             UPDATE public.pre_employees SET
                 source_system=@source_system, source_reference_id=@source_reference_id,
@@ -166,21 +265,39 @@ public sealed class PreEmployeesController(
                 position_name=@position, start_date=@start_date, supervisor_name=@supervisor,
                 leave_approver_name=@approver, employment_type=@employment_type,
                 work_location=@work_location, status=@status, validation_message=@validation_message,
-                employee_data=@employee_data::jsonb, recruit_url=@recruit_url,
+                employee_data=CASE
+                    WHEN @employee_data::jsonb->>'savingsLotteryNumber' IS NULL
+                         AND employee_data->>'savingsLotteryNumber' IS NOT NULL
+                    THEN jsonb_set(@employee_data::jsonb, '{savingsLotteryNumber}', employee_data->'savingsLotteryNumber')
+                    ELSE @employee_data::jsonb
+                END, recruit_url=@recruit_url,
                 reviewed_by=@actor, reviewed_by_name=@actor_name, reviewed_at=CURRENT_TIMESTAMP
             WHERE id=@id AND status NOT IN ('CONVERTED','CANCELLED')
               AND did_not_start_work = FALSE
             """;
         try
         {
-            await using var command = dataSource.CreateCommand(sql);
-            AddParameters(command, request, validation is null ? "READY" : "INCOMPLETE", validation);
-            command.Parameters.AddWithValue("id", id);
-            command.Parameters.AddWithValue("actor", actor.Value.EmployeeId);
-            command.Parameters.AddWithValue("actor_name", actor.Value.Name);
-            if (await command.ExecuteNonQueryAsync(cancellationToken) == 0) return Conflict("รายการนี้สร้างพนักงานแล้วหรือไม่สามารถแก้ไขได้");
-            await ReplacePreEmployeeResponsibilityProvinces(id, request.EmployeeData?.ResponsibilityProvinces,
-                request.EmployeeData?.ResponsibilityProvince, cancellationToken);
+            bool queuedForLotusNotes;
+            await using (var connection = await dataSource.OpenConnectionAsync(cancellationToken))
+            {
+                await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+                await LockDraftIdentities(connection, transaction, cancellationToken);
+                if (await FindDraftIdentityConflict(connection, transaction, employee, id, cancellationToken) is { } conflict)
+                    return Conflict(conflict);
+
+                await using var command = new NpgsqlCommand(sql, connection, transaction);
+                AddParameters(command, request, validation is null ? "READY" : "INCOMPLETE", validation);
+                command.Parameters.AddWithValue("id", id);
+                command.Parameters.AddWithValue("actor", actor.Value.EmployeeId);
+                command.Parameters.AddWithValue("actor_name", actor.Value.Name);
+                if (await command.ExecuteNonQueryAsync(cancellationToken) == 0) return Conflict("รายการนี้สร้างพนักงานแล้วหรือไม่สามารถแก้ไขได้");
+                await ReplacePreEmployeeResponsibilityProvinces(connection, transaction, id, request.EmployeeData?.ResponsibilityProvinces,
+                    request.EmployeeData?.ResponsibilityProvince, cancellationToken);
+                queuedForLotusNotes = await QueueDraftForLotusNotes(connection, transaction, id,
+                    employee, cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            if (queuedForLotusNotes) lotusNotesOutboxSignal.Notify();
             return Ok(await Find(id, cancellationToken));
         }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
@@ -190,6 +307,7 @@ public sealed class PreEmployeesController(
     }
 
     [HttpPost("{id:long}/convert")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<ActionResult<ConvertPreEmployeeResult>> Convert(long id, CancellationToken cancellationToken)
     {
         var actor = await GetActor(cancellationToken);
@@ -200,6 +318,7 @@ public sealed class PreEmployeesController(
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         try
         {
+            await LockDraftIdentities(connection, transaction, cancellationToken);
             SavePreEmployeeRequest draft;
             string status;
             const string lockSql = """
@@ -240,12 +359,21 @@ public sealed class PreEmployeesController(
             var employeeCode = EmployeeCodeFormat.NormalizeNew(employee.EmployeeCode);
             var createLocalAccount = employee.EmployeeStatus != EmployeeStatusValues.Resigned
                 && await IsPgsCompany(connection, transaction, employee.Company, cancellationToken);
-            var localUsername = employee.EnglishFullName?.Trim() ?? string.Empty;
+            var localUsername = employee.ThaiFullName?.Trim() ?? string.Empty;
             if (createLocalAccount && (localUsername.Length == 0 || localUsername.Length > 100))
-                return BadRequest("กรุณากรอกชื่อ–นามสกุลภาษาอังกฤษไม่เกิน 100 ตัวอักษร เพื่อใช้เป็นชื่อผู้ใช้ Local ของพนักงาน PGS");
+                return BadRequest("กรุณากรอกชื่อ–นามสกุลภาษาไทยไม่เกิน 100 ตัวอักษร เพื่อใช้เป็นชื่อผู้ใช้ Local ของพนักงาน PGS");
             if (!await WorkScheduleValueValidator.IsKnownAsync(
                     connection, transaction, employee.WorkSchedule, cancellationToken))
                 return BadRequest(WorkScheduleValueValidator.InvalidMessage);
+
+            // Serialize conversions for the same national ID, including separate applications.
+            await using (var command = new NpgsqlCommand("""
+                SELECT pg_advisory_xact_lock(hashtextextended('pre-employee-national-id:' || @national_id, 0))
+                """, connection, transaction))
+            {
+                command.Parameters.AddWithValue("national_id", employee.NationalId);
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
 
             const string duplicateSql = """
                 SELECT EXISTS
@@ -254,14 +382,27 @@ public sealed class PreEmployeesController(
                     LEFT JOIN public.employee_basic_info basic ON basic.employee_id=employee.id
                     WHERE UPPER(employee.employee_code)=UPPER(@employee_code)
                        OR (@email <> '' AND LOWER(BTRIM(basic.email_address))=LOWER(@email))
+                ), EXISTS
+                (
+                    SELECT FROM public.employee_personal_info personal
+                    JOIN public.employees employee ON employee.id = personal.employee_id AND employee.is_active
+                    LEFT JOIN public.employee_company_info company ON company.employee_id = employee.id
+                    WHERE regexp_replace(personal.national_id, '[[:space:]-]', '', 'g') = @national_id
+                      AND btrim(company.employee_status) IS DISTINCT FROM @resigned_status
                 )
                 """;
             await using (var command = new NpgsqlCommand(duplicateSql, connection, transaction))
             {
                 command.Parameters.AddWithValue("employee_code", employeeCode);
                 command.Parameters.AddWithValue("email", employee.Email?.Trim() ?? "");
-                if ((bool)(await command.ExecuteScalarAsync(cancellationToken))!)
+                command.Parameters.AddWithValue("national_id", employee.NationalId);
+                command.Parameters.AddWithValue("resigned_status", EmployeeStatusValues.Resigned);
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+                await reader.ReadAsync(cancellationToken);
+                if (reader.GetBoolean(0))
                     return Conflict("รหัสพนักงานหรืออีเมลนี้มีอยู่ในระบบแล้ว");
+                if (reader.GetBoolean(1))
+                    return Conflict("เลขบัตรประชาชนนี้เป็นของพนักงานที่ยังทำงานอยู่ในระบบแล้ว");
             }
 
             long employeeId;
@@ -270,9 +411,15 @@ public sealed class PreEmployeesController(
                 command.Parameters.AddWithValue("code", employeeCode);
                 employeeId = (long)(await command.ExecuteScalarAsync(cancellationToken))!;
             }
-            if (createLocalAccount && !await InsertLocalAccount(connection, transaction, employeeCode,
-                    localUsername, actor.Value.EmployeeId, cancellationToken))
-                return Conflict("ชื่อผู้ใช้ Local นี้มีอยู่ในระบบแล้ว กรุณาตรวจสอบชื่อ–นามสกุลภาษาอังกฤษก่อนสร้างพนักงาน PGS");
+            LocalInitialCredentialsDto? localCredentials = null;
+            if (createLocalAccount)
+            {
+                var password = await LocalInitialPassword.ReserveAsync(connection, transaction, configuration, cancellationToken);
+                if (!await InsertLocalAccount(connection, transaction, employeeCode, localUsername,
+                        password, actor.Value.EmployeeId, cancellationToken))
+                    return Conflict("ชื่อผู้ใช้ Local นี้มีอยู่ในระบบแล้ว กรุณาตรวจสอบชื่อ–นามสกุลภาษาไทยก่อนสร้างพนักงาน PGS");
+                localCredentials = new LocalInitialCredentialsDto(localUsername, password);
+            }
 
             await InitialLeaveQuotaService.CreateForNewEmployee(
                 connection,
@@ -283,6 +430,7 @@ public sealed class PreEmployeesController(
                 actor.Value.Name,
                 cancellationToken);
             await InsertFullEmployeeData(connection, transaction, employeeId, employee, cancellationToken);
+            await EmployeesController.InsertAccountingInfo(connection, transaction, employeeId, employee, cancellationToken);
             await InsertReportingToAssignments(connection, transaction, employeeId,
                 employee.ReportingToAssignments, cancellationToken);
             if (!string.IsNullOrWhiteSpace(draft.Url))
@@ -301,6 +449,8 @@ public sealed class PreEmployeesController(
                 recruitLinkCommand.Parameters.AddWithValue("added_by_name", actor.Value.Name);
                 await recruitLinkCommand.ExecuteNonQueryAsync(cancellationToken);
             }
+            var bossNotesEmail = await LotusNotesEmployeeOutbox.FindBossNotesEmailAsync(connection, transaction,
+                employee.SupervisorEmployeeId, employee.SupervisorName, cancellationToken);
             const string outboxSql = """
                 INSERT INTO public.lotus_notes_employee_outbox
                     (pre_employee_id, employee_id, employee_code, employee_name,
@@ -321,7 +471,7 @@ public sealed class PreEmployeesController(
                     Environment.GetEnvironmentVariable("LOTUS_NOTES_DATABASE") ??
                     configuration["LotusNotes:Database"] ?? "Employee");
                 command.Parameters.AddWithValue("external_key", employee.NationalId.Trim());
-                command.Parameters.AddWithValue("payload", LotusNotesEmployeePayloadBuilder.Build(employee));
+                command.Parameters.AddWithValue("payload", LotusNotesEmployeePayloadBuilder.Build(employee, bossNotesEmail));
                 await command.ExecuteNonQueryAsync(cancellationToken);
             }
             const string finishSql = """
@@ -339,7 +489,7 @@ public sealed class PreEmployeesController(
             }
             await transaction.CommitAsync(cancellationToken);
             lotusNotesOutboxSignal.Notify();
-            return Ok(new ConvertPreEmployeeResult(id, employeeId, employeeCode));
+            return Ok(new ConvertPreEmployeeResult(id, employeeId, employeeCode) { LocalCredentials = localCredentials });
         }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
         {
@@ -383,7 +533,7 @@ public sealed class PreEmployeesController(
     }
 
     private async Task<bool> InsertLocalAccount(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        string employeeCode, string username, string actorEmployeeId, CancellationToken cancellationToken)
+        string employeeCode, string username, string password, string actorEmployeeId, CancellationToken cancellationToken)
     {
         const string sql = """
             INSERT INTO public.local_user_accounts
@@ -395,7 +545,8 @@ public sealed class PreEmployeesController(
         command.Parameters.AddWithValue("employee_id", employeeCode);
         command.Parameters.AddWithValue("username", username);
         command.Parameters.AddWithValue("normalized_username", username.ToUpperInvariant());
-        command.Parameters.AddWithValue("password_hash", LocalAuthenticationController.HashInitialPassword(passwordHasher, employeeCode, username));
+        command.Parameters.AddWithValue("password_hash",
+            LocalAuthenticationController.HashInitialPassword(passwordHasher, employeeCode, username, password));
         command.Parameters.AddWithValue("created_by", actorEmployeeId);
         return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }
@@ -496,9 +647,96 @@ public sealed class PreEmployeesController(
         return item;
     }
 
-    private static string? Validate(SavePreEmployeeRequest request)
+    private async Task<bool> QueueDraftForLotusNotes(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, long id, Employee employee, CancellationToken token)
     {
-        return ValidateEmployee(ResolveEmployee(request));
+        var nationalId = employee.NationalId?.Trim();
+        if (!LotusNotesEmployeeOutbox.IsValidKey(nationalId)) return false;
+
+        const string sql = """
+            SELECT EXISTS (
+                SELECT 1 FROM public.employee_personal_info personal
+                JOIN public.employees employee ON employee.id = personal.employee_id AND employee.is_active
+                LEFT JOIN public.employee_company_info company ON company.employee_id = employee.id
+                WHERE regexp_replace(personal.national_id, '[[:space:]-]', '', 'g') = @national_id
+                  AND btrim(company.employee_status) IS DISTINCT FROM @resigned_status
+            )
+            """;
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("national_id", nationalId!);
+        command.Parameters.AddWithValue("resigned_status", EmployeeStatusValues.Resigned);
+        if (await command.ExecuteScalarAsync(token) is true) return false;
+
+        var bossNotesEmail = await LotusNotesEmployeeOutbox.FindBossNotesEmailAsync(connection, transaction,
+            employee.SupervisorEmployeeId, employee.SupervisorName, token);
+        return await LotusNotesEmployeeOutbox.QueueAsync(connection, transaction, configuration,
+            "DRAFT_SAVED", id, null, string.Empty, employee.FullName, nationalId,
+            LotusNotesEmployeePayloadBuilder.BuildDraft(employee, bossNotesEmail), token);
+    }
+
+    private static async Task LockDraftIdentities(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken token)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT pg_advisory_xact_lock(hashtextextended('pre-employee-draft-identity', 0))",
+            connection, transaction);
+        await command.ExecuteNonQueryAsync(token);
+    }
+
+    private static async Task<string?> FindDraftIdentityConflict(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, Employee employee,
+        long? draftId, CancellationToken token)
+    {
+        var code = EmployeeCodeFormat.NormalizeNew(employee.EmployeeCode);
+        var emails = new[] { employee.Email, employee.Email2 }
+            .Where(email => !string.IsNullOrWhiteSpace(email))
+            .Select(email => email.Trim().ToLowerInvariant())
+            .Distinct()
+            .ToArray();
+        if (code.Length == 0 && emails.Length == 0) return null;
+
+        const string sql = """
+            WITH candidates AS (
+                SELECT 'Employee' AS source, e.employee_code AS code,
+                       b.email_address AS email, c.email2
+                FROM public.employees e
+                LEFT JOIN public.employee_basic_info b ON b.employee_id = e.id
+                LEFT JOIN public.employee_company_info c ON c.employee_id = e.id
+                UNION ALL
+                SELECT 'Pre-Employee', d.employee_code, d.email_address, d.employee_data->>'email2'
+                FROM public.pre_employees d
+                WHERE d.id IS DISTINCT FROM @draft_id
+                  AND d.status IN ('DRAFT', 'INCOMPLETE', 'READY')
+                  AND NOT d.did_not_start_work
+            ), matches AS (
+                SELECT source,
+                       @code <> '' AND
+                           CASE WHEN btrim(code) ~ '^[0-9]{1,6}$' THEN lpad(btrim(code), 6, '0')
+                                ELSE upper(btrim(code)) END = upper(@code) AS code_match,
+                       lower(btrim(email)) = ANY(@emails) OR
+                           lower(btrim(email2)) = ANY(@emails) AS email_match
+                FROM candidates
+            )
+            SELECT source, bool_or(code_match) IS TRUE, bool_or(email_match) IS TRUE
+            FROM matches
+            WHERE code_match OR email_match
+            GROUP BY source
+            ORDER BY source
+            """;
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.Add(new NpgsqlParameter<long?>("draft_id", draftId));
+        command.Parameters.AddWithValue("code", code);
+        command.Parameters.AddWithValue("emails", emails);
+        await using var reader = await command.ExecuteReaderAsync(token);
+        var messages = new List<string>();
+        while (await reader.ReadAsync(token))
+        {
+            var fields = reader.GetBoolean(1) && reader.GetBoolean(2)
+                ? "รหัสพนักงานและอีเมล"
+                : reader.GetBoolean(1) ? "รหัสพนักงาน" : "อีเมล";
+            messages.Add($"{fields}ซ้ำกับข้อมูลใน {reader.GetString(0)}");
+        }
+        return messages.Count == 0 ? null : string.Join(" และ ", messages);
     }
 
     private static string? ValidateRecruitUrl(string? value)
@@ -522,6 +760,8 @@ public sealed class PreEmployeesController(
         if (string.IsNullOrWhiteSpace(employee.LastName)) missing.Add("นามสกุล");
         if (string.IsNullOrWhiteSpace(employee.Department)) missing.Add("แผนก");
         if (string.IsNullOrWhiteSpace(employee.Position)) missing.Add("ตำแหน่ง");
+        if (PreEmployeeEmailRules.Validate(employee.Company, employee.Email2, employee.Email) is { } emailError)
+            missing.Add(emailError);
         if (string.IsNullOrWhiteSpace(employee.NationalId)) missing.Add("เลขบัตรประชาชน");
         else if (employee.NationalId.Length != 13 || employee.NationalId.Any(character => !char.IsDigit(character)))
             missing.Add("เลขบัตรประชาชนต้องเป็นตัวเลข 13 หลัก");
@@ -531,6 +771,11 @@ public sealed class PreEmployeesController(
             missing.Add("ประวัติการศึกษารองรับได้ไม่เกิน 2 รายการตาม Form Lotus Notes");
         if (employee.TrainingHistory.Count > 12)
             missing.Add("ประวัติการอบรมรองรับได้ไม่เกิน 12 รายการตาม Form Lotus Notes");
+        if (employee.SocialSecurityNumber?.Trim().Length > 50 ||
+            employee.TaxpayerIdentificationNumber?.Trim().Length > 50 ||
+            employee.SalaryAccountNumber?.Trim().Length > 50 ||
+            employee.SavingsLotteryNumber?.Trim().Length > 50)
+            missing.Add("ข้อมูลทางบัญชีแต่ละช่องต้องไม่เกิน 50 ตัวอักษร");
         return missing.Count == 0 ? null : $"ข้อมูลไม่ครบ: {string.Join(", ", missing)}";
     }
 
@@ -538,6 +783,10 @@ public sealed class PreEmployeesController(
     {
         var employee = ResolveEmployee(request);
         employee.SyncLinkedAddresses();
+        employee.SocialSecurityNumber = employee.SocialSecurityNumber?.Trim() ?? string.Empty;
+        employee.TaxpayerIdentificationNumber = employee.TaxpayerIdentificationNumber?.Trim() ?? string.Empty;
+        employee.SalaryAccountNumber = employee.SalaryAccountNumber?.Trim() ?? string.Empty;
+        employee.SavingsLotteryNumber = employee.SavingsLotteryNumber?.Trim();
         employee.ResponsibilityProvince = EmployeesController.JoinResponsibilityProvinces(
             employee.ResponsibilityProvinces, employee.ResponsibilityProvince);
         employee.EmployeeStatus = EmployeeStatusValues.Normalize(employee.EmployeeStatus);
@@ -598,10 +847,10 @@ public sealed class PreEmployeesController(
             """;
         await using (var q=new NpgsqlCommand(basic,c,t)){q.Parameters.AddWithValue("id",id);AddText(q,"title",e.Title);AddText(q,"first",e.FirstName);AddText(q,"last",e.LastName);AddText(q,"thai",e.ThaiFullName);AddText(q,"english",e.EnglishFullName);AddText(q,"nickname",e.Nickname);AddText(q,"lotus",e.LotusNotesEmail);AddText(q,"email",e.Email);AddText(q,"mobile",e.PersonalMobile);AddText(q,"home",e.HomePhone);AddText(q,"image",e.ProfileImageDataUrl);await q.ExecuteNonQueryAsync(token);}
         const string company = """
-            INSERT INTO public.employee_company_info(employee_id,email2,company_name,business_unit,division,department,section_name,position_name,job_code,supervisor_name,supervisor_employee_id,leave_approver_name,leave_approver_employee_id,functional_supervisor_name,buddy_name,employment_type,work_schedule,work_location,employee_status,internal_extension,direct_phone,company_mobile,mac_address,branch_code,branch_name,responsibility_province,checklist_type,products_responsible,start_date,appointment_date,provident_fund_start_date,work_experience_type,has_company_parking,can_travel_upcountry,exclude_attendance_calculation)
-            VALUES(@id,@email2,@company,@bu,@division,@department,@section,@position,@job,@supervisor,@supervisor_employee_id,@approver,@leave_approver_employee_id,@functional,@buddy,@employment,@schedule,@location,@status,@extension,@direct,@company_mobile,@mac,@branch_code,@branch_name,@province,@checklist,@products,@start,@appointment,@fund,@experience,@parking,@travel,@exclude)
+            INSERT INTO public.employee_company_info(employee_id,email2,company_name,business_unit,division,department,section_name,position_name,job_code,supervisor_name,supervisor_employee_id,leave_approver_name,leave_approver_employee_id,functional_supervisor_name,buddy_name,buddy_employee_id,employment_type,work_schedule,work_location,employee_status,internal_extension,direct_phone,company_mobile,mac_address,branch_code,branch_name,responsibility_province,checklist_type,products_responsible,start_date,appointment_date,provident_fund_start_date,work_experience_type,has_company_parking,can_travel_upcountry,exclude_attendance_calculation)
+            VALUES(@id,@email2,@company,@bu,@division,@department,@section,@position,@job,@supervisor,@supervisor_employee_id,@approver,@leave_approver_employee_id,@functional,@buddy,@buddy_employee_id,@employment,@schedule,@location,@status,@extension,@direct,@company_mobile,@mac,@branch_code,@branch_name,@province,@checklist,@products,@start,@appointment,@fund,@experience,@parking,@travel,@exclude)
             """;
-        await using (var q=new NpgsqlCommand(company,c,t)){q.Parameters.AddWithValue("id",id);AddText(q,"email2",e.Email2);AddText(q,"company",e.Company);AddText(q,"bu",e.BusinessUnit);AddText(q,"division",e.Division);AddText(q,"department",e.Department);AddText(q,"section",e.Section);AddText(q,"position",e.Position);AddText(q,"job",e.JobCode);AddText(q,"supervisor",e.SupervisorName);AddText(q,"supervisor_employee_id",e.SupervisorEmployeeId);AddText(q,"approver",e.LeaveApproverName);AddText(q,"leave_approver_employee_id",e.LeaveApproverEmployeeId);AddText(q,"functional",e.FunctionalSupervisorName);AddText(q,"buddy",e.BuddyName);AddText(q,"employment",e.EmploymentType);AddText(q,"schedule",e.WorkSchedule);AddText(q,"location",e.WorkLocation);AddText(q,"status",e.EmployeeStatus);AddText(q,"extension",e.InternalExtension);AddText(q,"direct",e.DirectPhone);AddText(q,"company_mobile",e.CompanyMobile);AddText(q,"mac",e.MacAddress);AddText(q,"branch_code",e.BranchCode);AddText(q,"branch_name",e.BranchName);AddText(q,"province",EmployeesController.JoinResponsibilityProvinces(e.ResponsibilityProvinces,e.ResponsibilityProvince));AddText(q,"checklist",e.ChecklistType);AddText(q,"products",e.ProductsResponsible);AddDate(q,"start",e.StartDate==default?null:e.StartDate);AddDate(q,"appointment",e.AppointmentDate);AddDate(q,"fund",e.ProvidentFundStartDate);AddText(q,"experience",e.WorkExperienceType);AddBoolean(q,"parking",e.HasCompanyParking);AddBoolean(q,"travel",e.CanTravelUpcountry);q.Parameters.AddWithValue("exclude",e.ExcludeAttendanceCalculation);await q.ExecuteNonQueryAsync(token);}
+        await using (var q=new NpgsqlCommand(company,c,t)){q.Parameters.AddWithValue("id",id);AddText(q,"email2",e.Email2);AddText(q,"company",e.Company);AddText(q,"bu",e.BusinessUnit);AddText(q,"division",e.Division);AddText(q,"department",e.Department);AddText(q,"section",e.Section);AddText(q,"position",e.Position);AddText(q,"job",e.JobCode);AddText(q,"supervisor",e.SupervisorName);AddText(q,"supervisor_employee_id",e.SupervisorEmployeeId);AddText(q,"approver",e.LeaveApproverName);AddText(q,"leave_approver_employee_id",e.LeaveApproverEmployeeId);AddText(q,"functional",e.FunctionalSupervisorName);AddText(q,"buddy",e.BuddyName);AddText(q,"buddy_employee_id",e.BuddyEmployeeId);AddText(q,"employment",e.EmploymentType);AddText(q,"schedule",e.WorkSchedule);AddText(q,"location",e.WorkLocation);AddText(q,"status",e.EmployeeStatus);AddText(q,"extension",e.InternalExtension);AddText(q,"direct",e.DirectPhone);AddText(q,"company_mobile",e.CompanyMobile);AddText(q,"mac",e.MacAddress);AddText(q,"branch_code",e.BranchCode);AddText(q,"branch_name",e.BranchName);AddText(q,"province",EmployeesController.JoinResponsibilityProvinces(e.ResponsibilityProvinces,e.ResponsibilityProvince));AddText(q,"checklist",e.ChecklistType);AddText(q,"products",e.ProductsResponsible);AddDate(q,"start",e.StartDate==default?null:e.StartDate);AddDate(q,"appointment",e.AppointmentDate);AddDate(q,"fund",e.ProvidentFundStartDate);AddText(q,"experience",e.WorkExperienceType);AddBoolean(q,"parking",e.HasCompanyParking);AddBoolean(q,"travel",e.CanTravelUpcountry);q.Parameters.AddWithValue("exclude",e.ExcludeAttendanceCalculation);await q.ExecuteNonQueryAsync(token);}
         await EmployeesController.ReplaceResponsibilityProvinces(c, t, id, e.ResponsibilityProvinces, e.ResponsibilityProvince, token);
         const string personal = """
             INSERT INTO public.employee_personal_info(
@@ -667,11 +916,10 @@ public sealed class PreEmployeesController(
         }
     }
 
-    private async Task ReplacePreEmployeeResponsibilityProvinces(
-        long preEmployeeId, IEnumerable<string>? values, string? fallback, CancellationToken token)
+    private static async Task ReplacePreEmployeeResponsibilityProvinces(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, long preEmployeeId,
+        IEnumerable<string>? values, string? fallback, CancellationToken token)
     {
-        await using var connection = await dataSource.OpenConnectionAsync(token);
-        await using var transaction = await connection.BeginTransactionAsync(token);
         var names = EmployeesController.SplitResponsibilityProvinces(
             EmployeesController.JoinResponsibilityProvinces(values, fallback));
         await using (var delete = new NpgsqlCommand(
@@ -699,7 +947,6 @@ public sealed class PreEmployeesController(
             insert.Parameters.AddWithValue("display_order", index + 1);
             await insert.ExecuteNonQueryAsync(token);
         }
-        await transaction.CommitAsync(token);
     }
 
     private async Task<List<string>> LoadPreEmployeeResponsibilityProvinces(long preEmployeeId, CancellationToken token)

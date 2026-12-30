@@ -62,7 +62,8 @@ public sealed class EmployeeIntegrationController(NpgsqlDataSource dataSource) :
                        FROM public.employee_product_targets target
                        JOIN public.product_business_units product_bu ON product_bu.id = target.product_business_unit_id
                        WHERE target.employee_id = e.id AND target.is_current = TRUE AND product_bu.is_active = TRUE
-                   ), '')
+                   ), ''),
+                   NULLIF(BTRIM(b.email_alias), '')
             FROM public.employees e
             LEFT JOIN public.employee_basic_info b ON b.employee_id = e.id
             LEFT JOIN public.employee_company_info c ON c.employee_id = e.id
@@ -124,7 +125,8 @@ public sealed class EmployeeIntegrationController(NpgsqlDataSource dataSource) :
                     supervisorCode is not null || supervisorName is not null
                         ? new EmployeeIntegrationPerson(supervisorCode, supervisorName)
                         : null,
-                    reader.GetString(11), reader.GetString(12), reader.GetString(13), reader.GetString(14)));
+                    reader.GetString(11), reader.GetString(12), reader.GetString(13), reader.GetString(14),
+                    Text(reader, 15)));
             }
         }
 
@@ -173,7 +175,8 @@ public sealed class EmployeeIntegrationController(NpgsqlDataSource dataSource) :
             reportingTypes.Select(type => new EmployeeIntegrationReportingTo(
                 type.Code, type.NameTh, type.NameEn,
                 assignments.GetValueOrDefault((employee.DatabaseId, type.Code)))).ToArray(),
-            employee.Brand, employee.CommGroup, employee.CommGroupTargetKey, employee.BuBrand
+            employee.Brand, employee.CommGroup, employee.CommGroupTargetKey, employee.BuBrand,
+            employee.LotusNotesEmail
         )).ToArray();
         return Ok(new EmployeeIntegrationPage(pageNumber, responsePageSize, hasMore, result));
     }
@@ -186,7 +189,7 @@ public sealed class EmployeeIntegrationController(NpgsqlDataSource dataSource) :
         long DatabaseId, string EmployeeCode, string? NameTh, string? NameEn,
         string? Email, string? Extension, string? BusinessUnit, string? Department,
         string? Position, EmployeeIntegrationPerson? Supervisor, string Brand, string CommGroup,
-        string CommGroupTargetKey, string BuBrand);
+        string CommGroupTargetKey, string BuBrand, string? LotusNotesEmail);
 }
 
 public sealed record EmployeeIntegrationPage(
@@ -197,7 +200,8 @@ public sealed record EmployeeIntegrationEmployee(
     string? Extension, string? BusinessUnit, string? Department, string? Position,
     EmployeeIntegrationPerson? Supervisor,
     IReadOnlyList<EmployeeIntegrationReportingTo> ReportingTo,
-    string Brand = "", string CommGroup = "", string CommGroupTargetKey = "", string BuBrand = "");
+    string Brand = "", string CommGroup = "", string CommGroupTargetKey = "", string BuBrand = "",
+    string? LotusNotesEmail = null);
 
 public sealed record EmployeeIntegrationPerson(string? EmployeeCode, string? Name);
 

@@ -1,0 +1,116 @@
+@{
+    var directReports = Reports[Member.EmployeeCode].ToList();
+}
+
+<li class="team-branch">
+    @if (!(Member.CanOpenDetails ?? Depth > 0))
+    {
+        <div class="team-member team-manager @SearchMatchClass">
+            @MemberCard
+        </div>
+    }
+    else
+    {
+        <a class="team-member @SearchMatchClass" href="@($"{ChartPath}/{Uri.EscapeDataString(Member.EmployeeCode)}")">
+            @MemberCard
+        </a>
+    }
+    @if (directReports.Count > 0)
+    {
+        <button class="team-toggle" type="button" aria-expanded="@Expanded.ToString().ToLowerInvariant()"
+                aria-label="@($"{(Expanded ? "ซ่อน" : "แสดง")}ลูกน้องของ {Member.Name}")"
+                @onclick="ToggleBranch">
+            <span aria-hidden="true">@(Expanded ? "▾" : "▸")</span> @directReports.Count คน
+        </button>
+        @if (Expanded)
+        {
+            var leafReports = directReports.Where(report => !Reports.Contains(report.EmployeeCode)).ToList();
+            if (leafReports.Count > 1 && leafReports.Count == directReports.Count)
+            {
+                <ul class="team-reports team-reports-spine">
+                    @ReportCards(leafReports)
+                </ul>
+            }
+            else
+            {
+                <ul class="team-reports team-reports-horizontal">
+                    @ReportCards(leafReports.Count > 1
+                        ? directReports.Where(report => Reports.Contains(report.EmployeeCode))
+                        : directReports)
+                    @if (leafReports.Count > 1)
+                    {
+                        <li class="team-branch team-leaf-group">
+                            <ul class="team-reports team-reports-spine" aria-label="ลูกน้องโดยตรงที่ไม่มีลูกน้อง">
+                                @ReportCards(leafReports)
+                            </ul>
+                        </li>
+                    }
+                </ul>
+            }
+        }
+    }
+</li>
+
+@code {
+    [Parameter, EditorRequired] public LeaveTeamMemberDto Member { get; set; } = default!;
+    [Parameter, EditorRequired] public ILookup<string, LeaveTeamMemberDto> Reports { get; set; } = default!;
+    [Parameter, EditorRequired] public string ChartPath { get; set; } = string.Empty;
+    [Parameter] public int Depth { get; set; }
+    [Parameter] public int BranchCommandVersion { get; set; }
+    [Parameter] public bool ExpandAllBranches { get; set; }
+    [Parameter, EditorRequired] public IReadOnlySet<string> MatchedCodes { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlySet<string> SearchBranches { get; set; } = default!;
+
+    private bool? expanded;
+    private bool? searchExpanded;
+    private IReadOnlySet<string>? previousSearchBranches;
+    private int lastBranchCommandVersion;
+    private bool IsSearchBranch => SearchBranches.Contains(Member.EmployeeCode);
+    private bool Expanded => IsSearchBranch ? searchExpanded ?? true : expanded ?? Depth == 0;
+    private string? SearchMatchClass => MatchedCodes.Contains(Member.EmployeeCode) ? "is-search-match" : null;
+
+    protected override void OnParametersSet()
+    {
+        if (!ReferenceEquals(previousSearchBranches, SearchBranches))
+        {
+            previousSearchBranches = SearchBranches;
+            searchExpanded = null;
+        }
+        if (BranchCommandVersion == lastBranchCommandVersion) return;
+        expanded = ExpandAllBranches;
+        searchExpanded = IsSearchBranch ? ExpandAllBranches : null;
+        lastBranchCommandVersion = BranchCommandVersion;
+    }
+
+    private void ToggleBranch()
+    {
+        if (IsSearchBranch) searchExpanded = !Expanded;
+        else expanded = !Expanded;
+    }
+
+    private RenderFragment ReportCards(IEnumerable<LeaveTeamMemberDto> reports) => @<text>
+        @foreach (var report in reports)
+        {
+            <LeaveTeamBranch Member="@report" Reports="@Reports" ChartPath="@ChartPath" Depth="@(Depth + 1)"
+                             BranchCommandVersion="@BranchCommandVersion" ExpandAllBranches="@ExpandAllBranches" MatchedCodes="@MatchedCodes"
+                             SearchBranches="@SearchBranches" @key="report.EmployeeCode" />
+        }
+    </text>;
+
+    private RenderFragment MemberCard => @<text>
+        <div class="team-member-body">
+            <span class="team-avatar" aria-hidden="true">
+                <LeaveTeamAvatar Member="@Member" />
+            </span>
+            <div class="team-member-info">
+                <strong>@Member.Name</strong>
+                @if (Depth == 0 || !string.IsNullOrWhiteSpace(Member.Position))
+                {
+                    <span class="team-position">@(string.IsNullOrWhiteSpace(Member.Position) ? "หัวหน้าทีม" : Member.Position)</span>
+                }
+                <small>@EmployeeCodeFormat.Display(Member.EmployeeCode) @Member.Department</small>
+            </div>
+        </div>
+    </text>;
+
+}

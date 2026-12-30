@@ -1,0 +1,40 @@
+@inject IHttpClientFactory HttpClientFactory
+@implements IDisposable
+
+@if (profilePhoto is not null)
+{
+    <img src="@profilePhoto" alt="" decoding="async" @onerror="() => profilePhoto = null" />
+}
+else
+{
+    @System.Globalization.StringInfo.GetNextTextElement(Member.Name.Trim())
+}
+
+@code {
+    [Parameter, EditorRequired] public LeaveTeamMemberDto Member { get; set; } = default!;
+
+    private readonly CancellationTokenSource photoLoad = new();
+    private string? profilePhoto;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Member.HasProfilePhoto) return;
+        var token = photoLoad.Token;
+        try
+        {
+            using var http = HttpClientFactory.CreateClient("HrApiBackground");
+            var image = await http.GetStringAsync(
+                $"api/leave-documents/team/{Uri.EscapeDataString(Member.EmployeeCode)}/photo", token);
+            if (image.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
+                profilePhoto = image;
+        }
+        catch (HttpRequestException) { }
+        catch (OperationCanceledException) { }
+    }
+
+    public void Dispose()
+    {
+        photoLoad.Cancel();
+        photoLoad.Dispose();
+    }
+}

@@ -86,7 +86,8 @@ public sealed record WorkScheduleMasterDto(
     bool IsActive,
     DateOnly EffectiveFrom,
     IReadOnlyList<WorkScheduleDayDto> Days,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    bool TreatEightHourLeaveAsFullDay = false);
 
 public sealed record SaveWorkScheduleMasterRequest(
     string Code,
@@ -95,4 +96,5 @@ public sealed record SaveWorkScheduleMasterRequest(
     int DisplayOrder,
     bool IsActive,
     DateOnly EffectiveFrom,
-    IReadOnlyList<WorkScheduleDayDto> Days);
+    IReadOnlyList<WorkScheduleDayDto> Days,
+    bool TreatEightHourLeaveAsFullDay = false);

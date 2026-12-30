@@ -16,11 +16,13 @@ public sealed class HistoricalAttendanceSources(
     ILogger<HistoricalAttendanceSources> logger)
 {
     private static readonly TimeSpan BangkokOffset = TimeSpan.FromHours(7);
+    private static readonly TimeSpan DahuaRetryDelay = TimeSpan.FromMinutes(15);
+    private DateTimeOffset retryDahuaAt;
 
     internal async Task<HistoricalAttendanceDay> ReadAsync(AttendanceKey key, CancellationToken token)
     {
         var hikvisionTask = ReadHikvisionAsync(key, token);
-        var dahuaTask = dahua.ReadEmployeeScansAsync(key, token);
+        var dahuaTask = ReadDahuaAsync(key, token);
         var wifiTask = wifi.ReadEmployeeFirstConnectionAsync(key, token);
         await Task.WhenAll(hikvisionTask, dahuaTask, wifiTask);
 
@@ -30,24 +32,63 @@ public sealed class HistoricalAttendanceSources(
         return new HistoricalAttendanceDay(scans, await wifiTask);
     }
 
+    private async Task<DateTime[]> ReadDahuaAsync(AttendanceKey key, CancellationToken token)
+    {
+        if (DateTimeOffset.UtcNow >= retryDahuaAt)
+        {
+            try
+            {
+                return await dahua.ReadEmployeeScansAsync(key, token);
+            }
+            catch (DahuaSourceException exception)
+            {
+                retryDahuaAt = DateTimeOffset.UtcNow.Add(DahuaRetryDelay);
+                logger.LogWarning(exception,
+                    "Historical attendance is using stored Dahua scans and other attendance sources. Live Dahua will be retried after {RetryAt}.",
+                    retryDahuaAt);
+            }
+        }
+
+        const string sql = """
+            SELECT scan.captured_local_at
+            FROM public.attendance_dahua_scans scan
+            JOIN public.attendance_dahua_person_mappings mapping ON mapping.person_id = scan.person_id
+            WHERE mapping.employee_code = @employee_id
+              AND scan.captured_local_at >= @start AND scan.captured_local_at < @end
+            """;
+        await using var command = dataSource.CreateCommand(sql);
+        command.Parameters.AddWithValue("employee_id", key.EmployeeId);
+        var start = key.WorkDate.ToDateTime(TimeOnly.MinValue);
+        command.Parameters.AddWithValue("start", start);
+        command.Parameters.AddWithValue("end", start.AddDays(1));
+        var scans = new List<DateTime>();
+        await using var reader = await command.ExecuteReaderAsync(token);
+        while (await reader.ReadAsync(token))
+            scans.Add(reader.GetDateTime(0));
+        return scans.ToArray();
+    }
+
     private async Task<DateTime[]> ReadHikvisionAsync(AttendanceKey key, CancellationToken token)
     {
+        var sourceIds = await GetHikvisionSourceIdsAsync(key.EmployeeId, token);
         var connectionString = configuration.GetConnectionString("HikvisionDatabase")
             ?? throw new InvalidOperationException("Hikvision attendance source is not configured.");
         await using var source = new SqlConnection(connectionString);
         await source.OpenAsync(token);
         var table = await HikvisionAttendanceWorker.ResolveSourceTable(source, options.Value, token);
         var qualified = $"{HikvisionAttendanceWorker.Quote(table.Schema)}.{HikvisionAttendanceWorker.Quote(table.Table)}";
+        var idParameters = string.Join(", ", sourceIds.Select((_, index) => $"@employee_id_{index}"));
         var sql = $"""
             SELECT CONVERT(datetime2, [datetime]), CONVERT(nvarchar(300), [DeviceNo])
             FROM {qualified}
             WHERE [datetime] >= @start AND [datetime] < @end
-              AND LTRIM(RTRIM(CONVERT(nvarchar(50), [ID]))) COLLATE Latin1_General_100_BIN2 = @employee_id
+              AND LTRIM(RTRIM(CONVERT(nvarchar(50), [ID]))) COLLATE Latin1_General_100_BIN2 IN ({idParameters})
             """;
         await using var command = new SqlCommand(sql, source) { CommandTimeout = 45 };
         command.Parameters.Add("start", SqlDbType.DateTime2).Value = key.WorkDate.ToDateTime(TimeOnly.MinValue);
         command.Parameters.Add("end", SqlDbType.DateTime2).Value = key.WorkDate.AddDays(1).ToDateTime(TimeOnly.MinValue);
-        command.Parameters.Add("employee_id", SqlDbType.NVarChar, 50).Value = key.EmployeeId;
+        for (var index = 0; index < sourceIds.Count; index++)
+            command.Parameters.Add($"employee_id_{index}", SqlDbType.NVarChar, 50).Value = sourceIds[index];
         var scans = new HashSet<(DateTime Time, string? Device)>();
         await using var reader = await command.ExecuteReaderAsync(token);
         while (await reader.ReadAsync(token))
@@ -55,11 +96,32 @@ public sealed class HistoricalAttendanceSources(
         return scans.Select(scan => scan.Time).ToArray();
     }
 
+    private async Task<List<string>> GetHikvisionSourceIdsAsync(string employeeId, CancellationToken token)
+    {
+        var sourceIds = new List<string> { employeeId };
+        if (employeeId.Length != 6 || employeeId[0] != '0' || !employeeId.All(char.IsAsciiDigit))
+            return sourceIds;
+
+        // Use the same exact-code precedence as the live attendance_camera_scans view.
+        const string sql = """
+            SELECT candidate.source_id
+            FROM generate_series(1, 5) AS lengths(width)
+            CROSS JOIN LATERAL (SELECT right(@employee_id, lengths.width) AS source_id) candidate
+            WHERE lpad(candidate.source_id, 6, '0') = @employee_id
+              AND NOT EXISTS (SELECT FROM public.employees e WHERE e.employee_code=candidate.source_id)
+            """;
+        await using var command = dataSource.CreateCommand(sql);
+        command.Parameters.AddWithValue("employee_id", employeeId);
+        await using var reader = await command.ExecuteReaderAsync(token);
+        while (await reader.ReadAsync(token))
+            sourceIds.Add(reader.GetString(0));
+        return sourceIds;
+    }
+
     internal async Task PruneAsync(DateOnly cutoff, CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(configuration.GetConnectionString("HikvisionDatabase")))
             throw new InvalidOperationException("Hikvision attendance source is not configured.");
-        dahua.ValidateSettings();
         wifi.ValidateHistoricalSettings();
 
         var localCutoff = cutoff.ToDateTime(TimeOnly.MinValue);

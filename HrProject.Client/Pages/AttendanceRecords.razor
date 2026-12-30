@@ -3,22 +3,24 @@
 @inject IJSRuntime JS
 @implements IAsyncDisposable
 
-<PageTitle>การมาทำงาน | HR Project</PageTitle>
-
-<section class="manage-page attendance-records-page">
+<section class="attendance-records-page @(IsTeamView ? null : "manage-page")">
+    @if (!IsTeamView)
+    {
+    <PageTitle>การมาทำงาน | HR Management</PageTitle>
     <header class="page-header-card"><div class="page-header-content"><div class="page-header-text">
         <h1><span class="records-header-icon" aria-hidden="true">◷</span> การมาทำงาน</h1>
         <p>ตรวจสอบประวัติและส่งข้อโต้แย้งรายการการมาทำงานของคุณ</p>
     </div></div></header>
+    }
 
-    <section class="issue-summary" aria-label="สรุปการมาทำงานของฉัน">
+    <section class="issue-summary" aria-label="สรุปการมาทำงาน">
         <article class="issue-summary-card late-summary"><span class="summary-icon">◷</span><div><span>มาสายทั้งหมด</span><strong>@LateCount.ToString("N0")</strong><small>วัน</small></div></article>
         <article class="issue-summary-card absent-summary"><span class="summary-icon">!</span><div><span>ขาดงานทั้งหมด</span><strong>@AbsentCount.ToString("N0")</strong><small>วัน</small></div></article>
     </section>
 
     <section class="content-card criteria-card search-filter-card">
         <div class="content-card-body">
-            <SearchFilterBar HasActiveFilters="@(selectedStatuses.Count > 0 || startDate.HasValue || endDate.HasValue)">
+            <SearchFilterBar HasActiveFilters="@(selectedStatuses.Count > 0 || selectedYear != DateTime.Today.Year || startDate.HasValue || endDate.HasValue)">
                 <Primary>
                     <strong>ค้นหาประวัติการมาทำงาน</strong>
                 </Primary>
@@ -40,9 +42,20 @@
                                 </div>
                             </details>
                         </div>
+                        <label>
+                            ปี
+                            <SearchableSelect>
+                                <select @bind="selectedYear" @bind:after="ChangeYear" disabled="@isLoading">
+                                    @foreach (var year in AvailableYears)
+                                    {
+                                        <option value="@year">@year</option>
+                                    }
+                                </select>
+                            </SearchableSelect>
+                        </label>
                         <label>วันที่เริ่มต้น<DateOnlyPicker @bind-Value="startDate" @bind-Value:after="ApplyFilter" AriaLabel="วันที่เริ่มต้น" /></label>
                         <label>วันที่สิ้นสุด<DateOnlyPicker @bind-Value="endDate" @bind-Value:after="ApplyFilter" AriaLabel="วันที่สิ้นสุด" /></label>
-                        <button class="clear-filter-button" type="button" @onclick="ClearFilter">ล้างข้อมูล</button>
+                        <button class="clear-filter-button" type="button" @onclick="ClearFilter" disabled="@isLoading">ล้างข้อมูล</button>
                     </div>
                 </Filters>
             </SearchFilterBar>
@@ -50,31 +63,34 @@
     </section>
 
     <section class="content-card records-card">
-        <div class="content-card-header records-card-header"><span>รายการการมาทำงานของฉัน</span><span class="record-count">@filteredRecords.Count.ToString("N0") รายการ</span></div>
+        <div class="content-card-header records-card-header"><span>@(IsTeamView ? "รายการการมาทำงาน" : "รายการการมาทำงานของฉัน")</span><span class="record-count">@filteredRecords.Count.ToString("N0") รายการ</span></div>
         <div class="records-table-scroll"><table class="records-table mobile-card-table">
             <thead>
                 <tr>
                     <th>วันที่</th><th class="record-field-status">สถานะ</th><th>เวลาเข้า</th><th>เวลาออก</th><th>มาสาย</th>
-                    <th>ขาดงาน</th><th class="record-field-events">Event</th><th>หมายเหตุ</th><th>ดำเนินการ</th>
+                    <th>ขาดงาน</th><th class="record-field-events">Event</th><th>หมายเหตุ</th>
+                    @if (!IsTeamView) { <th>ดำเนินการ</th> }
                 </tr>
             </thead>
             <tbody>
-            @if (isLoading) { <tr><td colspan="9"><div class="records-loading"><span></span>กำลังโหลดข้อมูลการมาทำงาน...</div></td></tr> }
-            else if (!string.IsNullOrWhiteSpace(loadError)) { <tr><td colspan="9"><div class="records-load-error">@loadError</div></td></tr> }
-            else if (PagedRecords.Count == 0) { <tr><td colspan="9"><div class="records-empty-state"><span class="empty-icon">✓</span><strong>ไม่พบรายการการมาทำงาน</strong><span>ลองเปลี่ยนสถานะหรือช่วงวันที่ที่ใช้ค้นหา</span></div></td></tr> }
+            @if (isLoading) { <tr><td colspan="@ColumnCount"><div class="records-loading"><span></span>กำลังโหลดข้อมูลการมาทำงาน...</div></td></tr> }
+            else if (!string.IsNullOrWhiteSpace(loadError)) { <tr><td colspan="@ColumnCount"><div class="records-load-error">@loadError</div></td></tr> }
+            else if (PagedRecords.Count == 0) { <tr><td colspan="@ColumnCount"><div class="records-empty-state"><span class="empty-icon">✓</span><strong>ไม่พบรายการการมาทำงาน</strong><span>ลองเปลี่ยนสถานะหรือช่วงวันที่ที่ใช้ค้นหา</span></div></td></tr> }
             else
             {
                 @foreach (var record in PagedRecords)
                 {
                     var hasResponse = HasResponseHistory(record.Id);
-                    var needsReview = record.RequiresReview || responseHistory.Any(item =>
-                        item.Response.AttendanceDailyId == record.Id && item.Response.Status == "SUBMITTED");
+                    var needsReview = record.RequiresReview || HasPendingResponse(record.Id);
                     <tr class="attendance-record-row @(expandedCommentDailyId == record.Id ? "comment-row-open" : null)">
                         <td class="record-field-date">
-                            <CommentToggleButton CommentCount="@record.CommentCount"
+                            @if (!IsTeamView)
+                            {
+                                <CommentToggleButton CommentCount="@record.CommentCount"
                                                  IsExpanded="@(expandedCommentDailyId == record.Id)"
                                                  AriaLabel="@($"ความคิดเห็นวันที่ {record.WorkDate:dd/MM/yyyy}")"
                                                  OnToggle="() => ToggleComments(record.Id)" />
+                            }
                             @record.WorkDate.ToString("dd/MM/yyyy")
                         </td>
                         <td class="record-field-status">
@@ -100,13 +116,15 @@
                                 @if (!hasResponse && !needsReview) { <span>–</span> }
                             </div>
                         </td>
-                        <td class="record-field-actions">
+                        @if (!IsTeamView)
+                        {
+                          <td class="record-field-actions">
                             <div class="record-actions">
                                 @if (hasResponse)
                                 {
                                     <button class="history-button" type="button" @onclick="() => OpenHistory(record.Id)">ดูประวัติข้อโต้แย้ง</button>
                                 }
-                                @if (CanSubmitResponse(record))
+                                @if (CanSubmitResponse(record) || HasPendingResponse(record.Id))
                                 {
                                     <button class="response-button" type="button" @onclick="() => OpenResponse(record)">ข้อโต้แย้ง</button>
                                 }
@@ -115,7 +133,8 @@
                                     <span class="response-unavailable">@ResponseUnavailableText(record)</span>
                                 }
                             </div>
-                        </td>
+                          </td>
+                        }
                     </tr>
                     @if (expandedCommentDailyId == record.Id)
                     {
@@ -145,34 +164,62 @@
                     <div><span>สถานะ</span><strong>@StatusText(selectedRecord)@(selectedRecord.RequiresReview ? " · รอตรวจสอบ" : "")</strong></div>
                 </section>
                 @if (responsesLoading) { <div class="response-loading"><span></span>กำลังตรวจสอบข้อมูลข้อโต้แย้ง...</div> }
-                else if (ExistingPendingResponse is not null)
+                else if (ExistingPendingResponse is { } pending && !isEditingResponse)
                 {
-                    <section class="existing-response"><strong>ส่งข้อโต้แย้งแล้ว · รอดำเนินการ</strong><p>@ExistingPendingResponse.ResponseText</p><small>ส่งเมื่อ @ExistingPendingResponse.SubmittedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</small>
-                    <div class="response-issue-tags">@foreach (var issue in ExistingPendingResponse.Issues) { <span>@IssueTypeText(issue.IssueType) · @IssueStatusText(issue.Status)</span> }</div>
-                    @if (ExistingPendingResponse.Attachments.Count > 0) { <div class="existing-files">@foreach (var file in ExistingPendingResponse.Attachments) { <span>@file.FileName <small>@FormatFileSize(file.FileSizeBytes)</small></span> }</div> }
+                    <section class="existing-response">
+                        <strong>ส่งข้อโต้แย้งแล้ว · รอดำเนินการ</strong>
+                        <p>@pending.ResponseText</p>
+                        <small>ส่งเมื่อ @pending.SubmittedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</small>
+                        <div class="response-issue-tags">@foreach (var issue in pending.Issues) { <span>@IssueTypeText(issue.IssueType) · @IssueStatusText(issue.Status)</span> }</div>
+                        @if (pending.Attachments.Count > 0) { <div class="existing-files">@foreach (var file in pending.Attachments) { <span>@file.FileName <small>@FormatFileSize(file.FileSizeBytes)</small></span> }</div> }
                     </section>
                 }
-                else
+                else if (isEditingResponse || (responsesLoaded && CanSubmitResponse(selectedRecord)))
                 {
+                    var editing = isEditingResponse ? ExistingPendingResponse : null;
+                    var issueTypes = editing?.Issues.Select(issue => issue.IssueType).ToList() ?? AvailableIssueTypes(selectedRecord);
                     <div class="response-field"><span class="field-label">เลือกประเภทข้อโต้แย้ง <span class="required">*</span></span><div class="response-issue-options">
-                        @foreach (var issueType in AvailableIssueTypes(selectedRecord))
+                        @foreach (var issueType in issueTypes)
                         {
-                            <label><input type="checkbox" checked="@selectedResponseIssueTypes.Contains(issueType)" @onchange="eventArgs => SetResponseIssueType(issueType, eventArgs.Value as bool? == true)" /> @IssueTypeText(issueType)</label>
+                            <label><input type="checkbox" checked="@(isEditingResponse || selectedResponseIssueTypes.Contains(issueType))" disabled="@(isEditingResponse || isSubmitting)" @onchange="eventArgs => SetResponseIssueType(issueType, eventArgs.Value as bool? == true)" /> @IssueTypeText(issueType)</label>
                         }
                     </div></div>
-                    <label class="response-field"><span class="field-label">ข้อโต้แย้ง <span class="required">*</span></span><textarea maxlength="4000" rows="5" @bind="responseText" placeholder="กรอกรายละเอียดหรือเหตุผลที่ต้องการโต้แย้ง"></textarea></label>
+                    <label class="response-field"><span class="field-label">ข้อโต้แย้ง <span class="required">*</span></span><textarea maxlength="4000" rows="5" @bind="responseText" disabled="@isSubmitting" placeholder="กรอกรายละเอียดหรือเหตุผลที่ต้องการโต้แย้ง"></textarea></label>
                     <div class="response-field">
                         <label for="attendance-attachments">เอกสารแนบ</label>
                         <InputFile id="attendance-attachments" class="file-picker-input" @key="attachmentInputVersion"
+                                   disabled="@(isSubmitting || isReadingAttachments || RemainingResponseAttachments <= 0)"
                                    OnChange="SelectResponseAttachments" multiple accept=".pdf,.jpg,.jpeg,.png" />
-                        <small class="attachment-help">แนบได้หลายไฟล์ สูงสุด 10 ไฟล์ และแต่ละไฟล์ต้องไม่เกิน 10 MB (PDF, JPG หรือ PNG)</small>
-                        @if (responseAttachments.Count > 0) { <div class="selected-attachments">@foreach (var attachment in responseAttachments) { <span title="@attachment.FileName">@attachment.FileName <button type="button" aria-label="ลบไฟล์" @onclick="() => RemoveAttachment(attachment)">×</button></span> }</div> }
+                        <small class="attachment-help">แนบได้รวมสูงสุด 10 ไฟล์ และแต่ละไฟล์ต้องไม่เกิน 10 MB (PDF, JPG หรือ PNG)</small>
+                        @if (editing?.Attachments.Count > 0)
+                        {
+                            <small class="attachment-help">ไฟล์ที่แนบไว้แล้ว</small>
+                            <div class="existing-files">
+                                @foreach (var file in editing.Attachments)
+                                {
+                                    <span>@file.FileName <small>@FormatFileSize(file.FileSizeBytes)</small></span>
+                                }
+                            </div>
+                        }
+                        @if (responseAttachments.Count > 0) { <div class="selected-attachments">@foreach (var attachment in responseAttachments) { <span title="@attachment.FileName">@attachment.FileName <button type="button" aria-label="ลบไฟล์" disabled="@(isSubmitting || isReadingAttachments)" @onclick="() => RemoveAttachment(attachment)">×</button></span> }</div> }
                     </div>
                 }
                 @if (!string.IsNullOrWhiteSpace(responseError)) { <div class="response-error">@responseError</div> }
             </div>
             <footer class="response-modal-footer"><button class="secondary-button" type="button" disabled="@isSubmitting" @onclick="CloseResponse">ปิด</button>
-                @if (!responsesLoading && ExistingPendingResponse is null) { <button class="submit-response-button" type="button" disabled="@isSubmitting" @onclick="SubmitResponse">@if (isSubmitting) { <span class="button-spinner"></span> } @(isSubmitting ? "กำลังส่ง..." : "ส่งข้อโต้แย้ง")</button> }
+                @if (isEditingResponse)
+                {
+                    <button class="secondary-button" type="button" disabled="@(isSubmitting || isReadingAttachments)" @onclick="CancelResponseEdit">ยกเลิกการแก้ไข</button>
+                    <button class="submit-response-button" type="button" disabled="@(isSubmitting || isReadingAttachments)" @onclick="SaveResponseEdit">@(isSubmitting ? "กำลังบันทึก..." : "บันทึกการแก้ไข")</button>
+                }
+                else if (ExistingPendingResponse is { } editable && string.Equals(editable.SubmittedBy, currentEmployeeId, StringComparison.OrdinalIgnoreCase))
+                {
+                    <button class="submit-response-button" type="button" @onclick="() => BeginResponseEdit(editable)">แก้ไขข้อโต้แย้ง</button>
+                }
+                else if (responsesLoaded && ExistingPendingResponse is null && CanSubmitResponse(selectedRecord))
+                {
+                    <button class="submit-response-button" type="button" disabled="@(isSubmitting || isReadingAttachments)" @onclick="SubmitResponse">@if (isSubmitting) { <span class="button-spinner"></span> } @(isSubmitting ? "กำลังส่ง..." : "ส่งข้อโต้แย้ง")</button>
+                }
             </footer>
         </section>
     </div>
@@ -206,7 +253,7 @@
                             {
                                 <article class="history-review-item">
                                     <div><strong>@IssueTypeText(issue.IssueType)</strong><span class="history-status @IssueStatusClass(issue.Status)">@IssueStatusText(issue.Status)</span></div>
-                                    @if (!string.IsNullOrWhiteSpace(issue.ReviewNote)) { <p><span>หมายเหตุผู้ตรวจ:</span> @issue.ReviewNote</p> }
+                                    @if (!string.IsNullOrWhiteSpace(issue.ReviewNote)) { <p><span>หมายเหตุ</span> @issue.ReviewNote</p> }
                                     @if (!string.IsNullOrWhiteSpace(issue.ReviewedByName) || issue.ReviewedAt.HasValue) { <small>ตรวจโดย @(issue.ReviewedByName ?? issue.ReviewedBy ?? "-")@(issue.ReviewedAt.HasValue ? $" · {issue.ReviewedAt.Value.ToLocalTime():dd/MM/yyyy HH:mm}" : "")</small> }
                                 </article>
                             }
@@ -231,12 +278,15 @@
         <section class="history-preview-modal" @onclick:stopPropagation="true"><header><div><h2>เอกสารแนบ</h2><p>@previewFile.FileName</p></div><button type="button" aria-label="ปิด" @onclick="ClosePreview">×</button></header><div class="history-preview-body">
             @if (previewLoading) { <div class="preview-state">กำลังโหลดเอกสาร...</div> }
             else if (!string.IsNullOrWhiteSpace(previewError)) { <div class="preview-state error">@previewError</div> }
-            else if (!string.IsNullOrWhiteSpace(previewUrl)) { @if (previewFile.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) { <img src="@previewUrl" alt="@previewFile.FileName" /> } else { <iframe src="@($"{previewUrl}#toolbar=0&navpanes=0")" title="@previewFile.FileName"></iframe> } }
+            else if (!string.IsNullOrWhiteSpace(previewUrl)) { <AttachmentPreviewContent @key="previewUrl" Url="@previewUrl" ContentType="@previewFile.ContentType" FileName="@previewFile.FileName" /> }
         </div></section>
     </div>
 }
 
 @code {
+    [Parameter] public LeaveTeamMemberDto? TeamMember { get; set; }
+    private bool IsTeamView => TeamMember is not null;
+    private int ColumnCount => IsTeamView ? 8 : 9;
     [SupplyParameterFromQuery(Name = "dailyId")] public long? TargetDailyId { get; set; }
     [SupplyParameterFromQuery(Name = "workDate")] public string? TargetWorkDate { get; set; }
     private List<AttendanceDailyDto> records = [];
@@ -256,6 +306,10 @@
         1 => StatusFilterOptions.First(x => x.Code == selectedStatuses.First()).Label,
         _ => $"เลือกแล้ว {selectedStatuses.Count} สถานะ"
     };
+    private int selectedYear = DateTime.Today.Year;
+    private int initialYear = DateTime.Today.Year;
+    private IEnumerable<int> AvailableYears => Enumerable.Range(DateTime.Today.Year - 4, 5)
+        .Append(initialYear).Distinct().OrderDescending();
     private DateOnly? startDate;
     private DateOnly? endDate;
     private int currentPage = 1;
@@ -276,41 +330,74 @@
     private readonly List<AttendanceAttachmentUploadDto> responseAttachments = [];
     private List<AttendanceResponseDto> existingResponses = [];
     private bool responsesLoading;
+    private bool responsesLoaded;
+    private bool isEditingResponse;
+    private bool isReadingAttachments;
     private bool isSubmitting;
     private string? responseError;
     private int attachmentInputVersion;
-    private int LateCount => records.Count(item => item.LateMinutes > 0);
-    private int AbsentCount => records.Count(item => item.MissingMinutes > 0 || item.FinalStatus == "ABSENT");
+    private int LateCount => filteredRecords.Count(item => item.LateMinutes > 0);
+    private int AbsentCount => filteredRecords.Count(item => item.MissingMinutes > 0 || item.FinalStatus == "ABSENT");
     private List<AttendanceDailyDto> PagedRecords => filteredRecords.Skip((currentPage - 1) * pageSize).Take(pageSize).ToList();
     private List<AttendanceResponseHistoryItemDto> SelectedHistoryItems => selectedHistoryDailyId.HasValue
         ? responseHistory.Where(item => item.Response.AttendanceDailyId == selectedHistoryDailyId.Value).OrderByDescending(item => item.Response.SubmittedAt).ToList()
         : [];
     private AttendanceResponseDto? ExistingPendingResponse => existingResponses.FirstOrDefault(item => item.Status == "SUBMITTED");
+    private int RemainingResponseAttachments => 10 - responseAttachments.Count -
+        (isEditingResponse ? ExistingPendingResponse?.Attachments.Count ?? 0 : 0);
 
     protected override async Task OnInitializedAsync()
     {
         try
         {
-            var currentUser = await Http.GetFromJsonAsync<CurrentMicrosoftUserDto>("api/auth/me");
-            if (string.IsNullOrWhiteSpace(currentUser?.EmployeeId)) throw new InvalidOperationException("ไม่พบบัญชีพนักงานที่เชื่อมกับ Microsoft");
-            currentEmployeeId = currentUser.EmployeeId;
-            var targetDate = DateOnly.TryParse(TargetWorkDate, out var parsedTargetDate)
+            currentEmployeeId = TeamMember?.EmployeeCode ??
+                (await Http.GetFromJsonAsync<CurrentMicrosoftUserDto>("api/auth/me"))?.EmployeeId ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(currentEmployeeId)) throw new InvalidOperationException("ไม่พบบัญชีพนักงานที่เชื่อมกับ Microsoft");
+            var targetDate = DateOnly.TryParseExact(TargetWorkDate, "O", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var parsedTargetDate)
                 ? parsedTargetDate
                 : DateOnly.FromDateTime(DateTime.Today);
-            var start = new DateOnly(targetDate.Year, 1, 1);
-            var end = new DateOnly(targetDate.Year, 12, 31);
-            var recordsTask = Http.GetFromJsonAsync<List<AttendanceDailyDto>>($"api/attendance?employeeId={Uri.EscapeDataString(currentUser.EmployeeId)}&startDate={start:yyyy-MM-dd}&endDate={end:yyyy-MM-dd}&includeCalendarItems=true");
-            var historyTask = Http.GetFromJsonAsync<List<AttendanceResponseHistoryItemDto>>("api/attendance/responses/history");
+            selectedYear = initialYear = targetDate.Year;
+            var recordsTask = LoadRecordsForYear();
+            var historyTask = IsTeamView ? Task.FromResult<List<AttendanceResponseHistoryItemDto>?>([]) :
+                Http.GetFromJsonAsync<List<AttendanceResponseHistoryItemDto>>("api/attendance/responses/history");
             await Task.WhenAll(recordsTask, historyTask);
             records = recordsTask.Result ?? [];
             responseHistory = historyTask.Result ?? [];
             ApplyFilter();
-            if (TargetDailyId.HasValue && records.Any(item => item.Id == TargetDailyId.Value))
+            if (!IsTeamView && TargetDailyId.HasValue && records.Any(item => item.Id == TargetDailyId.Value))
             {
                 expandedCommentDailyId = TargetDailyId.Value;
                 var index = filteredRecords.FindIndex(item => item.Id == TargetDailyId.Value);
                 if (index >= 0) currentPage = (index / pageSize) + 1;
             }
+        }
+        catch (Exception exception) { loadError = $"โหลดข้อมูลการมาทำงานไม่สำเร็จ: {exception.Message}"; }
+        finally { isLoading = false; }
+    }
+
+    private Task<List<AttendanceDailyDto>?> LoadRecordsForYear()
+    {
+        var start = new DateOnly(selectedYear, 1, 1);
+        var end = new DateOnly(selectedYear, 12, 31);
+        var teamView = IsTeamView ? "&teamView=true" : string.Empty;
+        return Http.GetFromJsonAsync<List<AttendanceDailyDto>>(
+            $"api/attendance?employeeId={Uri.EscapeDataString(currentEmployeeId)}&startDate={start:O}&endDate={end:O}&includeCalendarItems=true{teamView}");
+    }
+
+    private async Task ChangeYear()
+    {
+        if (isLoading || string.IsNullOrEmpty(currentEmployeeId)) return;
+
+        isLoading = true;
+        loadError = null;
+        expandedCommentDailyId = null;
+        records = [];
+        ApplyFilter();
+        try
+        {
+            records = await LoadRecordsForYear() ?? [];
+            ApplyFilter();
         }
         catch (Exception exception) { loadError = $"โหลดข้อมูลการมาทำงานไม่สำเร็จ: {exception.Message}"; }
         finally { isLoading = false; }
@@ -323,7 +410,20 @@
             .OrderByDescending(item => item.WorkDate).ToList();
         currentPage = 1;
     }
-    private void ClearFilter() { selectedStatuses.Clear(); startDate = null; endDate = null; ApplyFilter(); }
+    private async Task ClearFilter()
+    {
+        selectedStatuses.Clear();
+        startDate = endDate = null;
+        if (selectedYear != DateTime.Today.Year || loadError is not null)
+        {
+            selectedYear = DateTime.Today.Year;
+            await ChangeYear();
+        }
+        else
+        {
+            ApplyFilter();
+        }
+    }
     private void SetStatusFilter(string code, bool selected) { if (selected) selectedStatuses.Add(code); else selectedStatuses.Remove(code); ApplyFilter(); }
     private void ClearStatusSelection() { selectedStatuses.Clear(); ApplyFilter(); }
 
@@ -337,31 +437,117 @@
 
     private async Task OpenResponse(AttendanceDailyDto record)
     {
-        if (!CanSubmitResponse(record)) return;
+        if (IsTeamView || (!CanSubmitResponse(record) && !HasPendingResponse(record.Id))) return;
         selectedRecord = record; responseText = string.Empty; responseAttachments.Clear(); existingResponses = []; responseError = null; attachmentInputVersion++; responsesLoading = true;
+        responsesLoaded = false;
+        isEditingResponse = false;
         selectedResponseIssueTypes.Clear();
         foreach (var issueType in AvailableIssueTypes(record)) selectedResponseIssueTypes.Add(issueType);
-        try { existingResponses = await Http.GetFromJsonAsync<List<AttendanceResponseDto>>($"api/attendance/{record.Id}/responses") ?? []; }
+        try
+        {
+            existingResponses = await Http.GetFromJsonAsync<List<AttendanceResponseDto>>($"api/attendance/{record.Id}/responses") ?? [];
+            responsesLoaded = true;
+        }
         catch (Exception exception) { responseError = $"โหลดข้อโต้แย้งเดิมไม่สำเร็จ: {exception.Message}"; }
         finally { responsesLoading = false; }
     }
-    private void CloseResponse() { if (isSubmitting) return; selectedRecord = null; responseAttachments.Clear(); selectedResponseIssueTypes.Clear(); existingResponses = []; responseError = null; }
+    private void CloseResponse() { if (isSubmitting || isReadingAttachments) return; selectedRecord = null; responseAttachments.Clear(); selectedResponseIssueTypes.Clear(); existingResponses = []; responseError = null; }
+
+    private void BeginResponseEdit(AttendanceResponseDto pending)
+    {
+        responseText = pending.ResponseText;
+        responseError = null;
+        isEditingResponse = true;
+    }
+
+    private void CancelResponseEdit()
+    {
+        responseText = string.Empty;
+        responseAttachments.Clear();
+        attachmentInputVersion++;
+        responseError = null;
+        isEditingResponse = false;
+    }
+
+    private async Task SaveResponseEdit()
+    {
+        if (ExistingPendingResponse is not { } pending || isSubmitting || isReadingAttachments) return;
+        var updatedText = responseText.Trim();
+        if (updatedText.Length == 0)
+        {
+            responseError = "กรุณากรอกข้อโต้แย้ง";
+            return;
+        }
+
+        isSubmitting = true;
+        responseError = null;
+        try
+        {
+            using var response = await Http.PatchAsJsonAsync(
+                $"api/attendance/{pending.AttendanceDailyId}/responses/{pending.Id}",
+                new UpdateAttendanceResponseRequest(updatedText, pending.ResponseText, responseAttachments, pending.Attachments.Count));
+            if (!response.IsSuccessStatusCode)
+            {
+                if (response.StatusCode == System.Net.HttpStatusCode.RequestEntityTooLarge)
+                {
+                    responseError = "ขนาดไฟล์แนบรวมเกินที่เซิร์ฟเวอร์รับได้ กรุณาลดขนาดไฟล์แล้วลองอีกครั้ง";
+                    return;
+                }
+
+                var detail = (await response.Content.ReadAsStringAsync()).Trim().Trim('"');
+                responseError = string.IsNullOrWhiteSpace(detail) || detail.StartsWith('<')
+                    ? "บันทึกการแก้ไขข้อโต้แย้งไม่สำเร็จ กรุณาลองอีกครั้ง"
+                    : detail;
+                return;
+            }
+
+            var attachments = await response.Content.ReadFromJsonAsync<List<AttendanceResponseAttachmentDto>>() ?? [];
+            var updated = pending with { ResponseText = updatedText, Attachments = attachments };
+            existingResponses = existingResponses.Select(item => item.Id == updated.Id ? updated : item).ToList();
+            responseHistory = responseHistory.Select(item => item.Response.Id == updated.Id ? item with { Response = updated } : item).ToList();
+            CancelResponseEdit();
+        }
+        catch (HttpRequestException)
+        {
+            responseError = "บันทึกการแก้ไขข้อโต้แย้งไม่สำเร็จ กรุณาลองอีกครั้ง";
+        }
+        finally
+        {
+            isSubmitting = false;
+        }
+    }
 
     private async Task SelectResponseAttachments(InputFileChangeEventArgs eventArgs)
     {
         responseError = null;
-        var remaining = 10 - responseAttachments.Count;
-        if (remaining <= 0) { responseError = "แนบไฟล์ได้ไม่เกิน 10 ไฟล์ต่อครั้ง"; return; }
+        var remaining = RemainingResponseAttachments;
+        if (remaining <= 0) { responseError = "แนบไฟล์ได้รวมไม่เกิน 10 ไฟล์ต่อข้อโต้แย้ง"; return; }
         IReadOnlyList<IBrowserFile> files;
         try { files = eventArgs.GetMultipleFiles(remaining); } catch (InvalidOperationException) { responseError = $"เลือกไฟล์ได้อีกไม่เกิน {remaining} ไฟล์"; return; }
         const long maxFileSize = 10 * 1024 * 1024;
-        foreach (var file in files)
+        var selected = new List<AttendanceAttachmentUploadDto>(files.Count);
+        isReadingAttachments = true;
+        try
         {
-            var extension = Path.GetExtension(file.Name).ToLowerInvariant();
-            if (extension is not (".pdf" or ".jpg" or ".jpeg" or ".png")) { responseError = $"ไฟล์ {file.Name} ไม่รองรับ รองรับเฉพาะ PDF, JPG และ PNG"; return; }
-            if (file.Size == 0 || file.Size > maxFileSize) { responseError = $"ไฟล์ {file.Name} ต้องมีขนาดมากกว่า 0 และไม่เกิน 10 MB"; return; }
-            await using var stream = file.OpenReadStream(maxFileSize); using var memory = new MemoryStream(); await stream.CopyToAsync(memory);
-            responseAttachments.Add(new AttendanceAttachmentUploadDto(Path.GetFileName(file.Name), string.IsNullOrWhiteSpace(file.ContentType) ? "application/octet-stream" : file.ContentType, memory.ToArray()));
+            foreach (var file in files)
+            {
+                var extension = Path.GetExtension(file.Name).ToLowerInvariant();
+                if (extension is not (".pdf" or ".jpg" or ".jpeg" or ".png")) { responseError = $"ไฟล์ {file.Name} ไม่รองรับ รองรับเฉพาะ PDF, JPG และ PNG"; return; }
+                if (file.Size == 0 || file.Size > maxFileSize) { responseError = $"ไฟล์ {file.Name} ต้องมีขนาดมากกว่า 0 และไม่เกิน 10 MB"; return; }
+                await using var stream = file.OpenReadStream(maxFileSize);
+                using var memory = new MemoryStream();
+                await stream.CopyToAsync(memory);
+                selected.Add(new AttendanceAttachmentUploadDto(Path.GetFileName(file.Name), string.IsNullOrWhiteSpace(file.ContentType) ? "application/octet-stream" : file.ContentType, memory.ToArray()));
+            }
+            responseAttachments.AddRange(selected);
+        }
+        catch (IOException)
+        {
+            responseError = "อ่านไฟล์แนบไม่สำเร็จ กรุณาเลือกไฟล์อีกครั้ง";
+        }
+        finally
+        {
+            isReadingAttachments = false;
         }
     }
     private void RemoveAttachment(AttendanceAttachmentUploadDto attachment) { responseAttachments.Remove(attachment); attachmentInputVersion++; }
@@ -381,20 +567,34 @@
     {
         "APPROVED" => "อนุมัติแล้ว",
         "REJECTED" => "ไม่อนุมัติ",
+        "AUTO_CLOSED" => "ปิดอัตโนมัติ",
         _ => "รอตรวจสอบ"
     };
 
     private async Task SubmitResponse()
     {
-        if (selectedRecord is null || isSubmitting) return;
+        if (selectedRecord is null || isSubmitting || isReadingAttachments) return;
         responseError = null;
         if (selectedResponseIssueTypes.Count == 0) { responseError = "กรุณาเลือกประเภทข้อโต้แย้งอย่างน้อย 1 รายการ"; return; }
         if (string.IsNullOrWhiteSpace(responseText)) { responseError = "กรุณากรอกข้อโต้แย้ง"; return; }
         isSubmitting = true;
         try
         {
-            var response = await Http.PostAsJsonAsync($"api/attendance/{selectedRecord.Id}/responses", new AttendanceResponseRequest(responseText.Trim(), responseAttachments, selectedResponseIssueTypes.ToList()));
-            if (!response.IsSuccessStatusCode) { var detail = (await response.Content.ReadAsStringAsync()).Trim().Trim('\"'); responseError = string.IsNullOrWhiteSpace(detail) ? "ส่งข้อโต้แย้งไม่สำเร็จ" : detail; return; }
+            using var response = await Http.PostAsJsonAsync($"api/attendance/{selectedRecord.Id}/responses", new AttendanceResponseRequest(responseText.Trim(), responseAttachments, selectedResponseIssueTypes.ToList()));
+            if (!response.IsSuccessStatusCode)
+            {
+                if (response.StatusCode == System.Net.HttpStatusCode.RequestEntityTooLarge)
+                {
+                    responseError = "ขนาดไฟล์แนบรวมเกินที่เซิร์ฟเวอร์รับได้ กรุณาลดขนาดไฟล์แล้วลองส่งอีกครั้ง";
+                    return;
+                }
+
+                var detail = (await response.Content.ReadAsStringAsync()).Trim().Trim('"');
+                responseError = string.IsNullOrWhiteSpace(detail) || detail.StartsWith('<')
+                    ? "ส่งข้อโต้แย้งไม่สำเร็จ กรุณาลองอีกครั้ง"
+                    : detail;
+                return;
+            }
             var saved = await response.Content.ReadFromJsonAsync<AttendanceResponseDto>();
             if (saved is not null)
             {
@@ -438,6 +638,8 @@
             : item.FinalStatus == "IN_PROGRESS" ? "status-inprogress" : "status-present";
     private static string DisplayTime(DateTime? value) => value?.ToString("HH:mm") ?? "-";
     private bool HasResponseHistory(long attendanceDailyId) => responseHistory.Any(item => item.Response.AttendanceDailyId == attendanceDailyId);
+    private bool HasPendingResponse(long attendanceDailyId) => responseHistory.Any(item =>
+        item.Response.AttendanceDailyId == attendanceDailyId && item.Response.Status == "SUBMITTED");
     private void OpenHistory(long attendanceDailyId) { selectedHistoryDailyId = attendanceDailyId; }
     private async Task CloseHistory() { await ClosePreview(); selectedHistoryDailyId = null; }
     private async Task PreviewHistoryAttachment(AttendanceResponseHistoryItemDto item, AttendanceResponseAttachmentDto file)
@@ -455,7 +657,14 @@
     private async Task ClosePreview() { await RevokePreview(); previewFile = null; previewError = null; }
     private async Task RevokePreview() { if (!string.IsNullOrWhiteSpace(previewUrl)) await JS.InvokeVoidAsync("hrPreview.revokeObjectUrl", previewUrl); previewUrl = null; }
     public async ValueTask DisposeAsync() => await RevokePreview();
-    private static string ResponseStatusText(string status) => status switch { "APPROVED" => "อนุมัติแล้ว", "PARTIALLY_APPROVED" => "อนุมัติบางส่วน", "REJECTED" => "ไม่อนุมัติ", _ => "รอตรวจสอบ" };
+    private static string ResponseStatusText(string status) => status switch
+    {
+        "APPROVED" => "อนุมัติแล้ว",
+        "PARTIALLY_APPROVED" => "อนุมัติบางส่วน",
+        "REJECTED" => "ไม่อนุมัติ",
+        "AUTO_CLOSED" => "ปิดอัตโนมัติ",
+        _ => "รอตรวจสอบ"
+    };
     private static string ResponseStatusClass(string status) => $"response-{status.ToLowerInvariant()}";
     private static string IssueStatusClass(string status) => $"issue-{status.ToLowerInvariant()}";
     private static string HistoryAttendanceStatusText(AttendanceResponseHistoryItemDto item)

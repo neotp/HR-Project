@@ -67,14 +67,7 @@
                 }
                 else if (!string.IsNullOrWhiteSpace(previewUrl))
                 {
-                    @if (previewAttachment.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
-                    {
-                        <img src="@previewUrl" alt="@previewAttachment.FileName" />
-                    }
-                    else
-                    {
-                        <iframe src="@PreviewSource" title="@previewAttachment.FileName"></iframe>
-                    }
+                    <AttachmentPreviewContent @key="previewUrl" Url="@previewUrl" ContentType="@previewAttachment.ContentType" FileName="@previewAttachment.FileName" />
                 }
             </div>
         </section>
@@ -101,9 +94,6 @@
     private string Title => Heading ?? (PendingEditRequest ? "ไฟล์แนบที่ขอเพิ่ม" : "เอกสารแนบ");
     private string EmptyText => PendingEditRequest ? "ไม่มีไฟล์แนบที่ขอเพิ่ม" : "ไม่มีเอกสารแนบ";
     private string VerificationQuery => ForVerification ? "?forVerification=true" : string.Empty;
-    private string? PreviewSource => string.IsNullOrWhiteSpace(previewUrl)
-        ? null
-        : $"{previewUrl}#toolbar=0&navpanes=0&scrollbar=1";
 
     protected override async Task OnParametersSetAsync()
     {
@@ -129,6 +119,10 @@
                 ? $"api/leave-documents/{DocumentId}/edit-requests/pending/attachments"
                 : $"api/leave-documents/{DocumentId}/attachments{VerificationQuery}";
             attachments.AddRange(await Http.GetFromJsonAsync<List<LeaveDocumentAttachmentDto>>(path) ?? []);
+        }
+        catch (HttpRequestException exception) when (exception.StatusCode == System.Net.HttpStatusCode.Forbidden)
+        {
+            loadError = "คุณไม่มีสิทธิ์ดูเอกสารแนบของรายการนี้";
         }
         catch (Exception exception)
         {

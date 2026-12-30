@@ -1,7 +1,7 @@
 @page "/attendance/calendar-settings/templates"
 @inject HttpClient Http
 
-<PageTitle>จัดการ Template PDF | HR Project</PageTitle>
+<PageTitle>จัดการ Template PDF | HR Management</PageTitle>
 
 <section class="template-page">
     <header class="page-header-card">
@@ -36,7 +36,7 @@
                         <SearchableSelect><select value="@SelectedId" @onchange="SelectVersion">
                             @foreach (var version in Versions)
                             {
-                                <option value="@version.Id">v@version.Version - @version.TemplateName @(version.IsPublished ? "(เผยแพร่แล้ว)" : "(ฉบับร่าง)")</option>
+                                <option value="@version.Id">@($"v{version.Version} - {version.TemplateName} {(version.IsPublished ? "(เผยแพร่แล้ว)" : "(ฉบับร่าง)")}")</option>
                             }
                         </select></SearchableSelect>
                     </label>
@@ -45,6 +45,16 @@
                         <span class="published-badge">กำลังใช้งาน</span>
                     }
                 </div>
+                @if (Selected is { IsPublished: false })
+                {
+                    <p class="hint draft-status">
+                        ฉบับร่าง v@(Selected.Version) ยังไม่เผยแพร่
+                        @if (PublishedVersion is { } published)
+                        {
+                            <span>PDF ปัจจุบันใช้ v@(published.Version)</span>
+                        }
+                    </p>
+                }
 
                 <fieldset>
                     <legend>ข้อมูล Template</legend>
@@ -72,7 +82,22 @@
                 <fieldset>
                     <legend>เนื้อหาและข้อกำหนด</legend>
                     <label>ข้อความนำ<textarea @bind="Settings.IntroText" rows="3" placeholder="เว้นว่างได้"></textarea></label>
-                    <label>ข้อความข้อกำหนด<textarea @bind="Settings.PolicyText" rows="4" placeholder="ใช้ | เพื่อขึ้นบรรทัดใหม่"></textarea></label>
+                    <WorkCalendarPolicyEditor @key="Settings" @bind-Value="Settings.PolicyText" />
+                </fieldset>
+
+                <fieldset>
+                    <legend>แสดงหัวข้อรายเดือนใน PDF</legend>
+                    <div class="item-name-months">
+                        @for (var index = 0; index < ThaiMonths.Length; index++)
+                        {
+                            var month = index + 1;
+                            <label class="check-row">
+                                <input type="checkbox" checked="@Settings.ShowsItemName(month)"
+                                       @onchange="e => SetItemNameVisibility(month, e.Value is true)" />
+                                @ThaiMonths[index]
+                            </label>
+                        }
+                    </div>
                 </fieldset>
 
                 <fieldset>
@@ -94,7 +119,7 @@
                 <div class="editor-actions">
                     <button class="btn-secondary" disabled="@IsSaving" @onclick="ResetFromSelected">คืนค่าของเวอร์ชันนี้</button>
                     <button class="btn-primary" disabled="@IsSaving" @onclick="SaveDraft">@(IsSaving ? "กำลังบันทึก..." : "บันทึกเป็นฉบับร่างใหม่")</button>
-                    <button class="btn-publish" disabled="@(IsSaving || Selected is null || Selected.IsPublished)" @onclick="Publish">เผยแพร่เวอร์ชันนี้</button>
+                    <button class="btn-publish" disabled="@(IsSaving || Selected is null || Selected.IsPublished)" @onclick="Publish">เผยแพร่สำหรับ PDF</button>
                 </div>
             </section>
 
@@ -114,22 +139,25 @@
                         }
                         @if (!string.IsNullOrWhiteSpace(Settings.IntroText)) { <p>@TokenText(Settings.IntroText)</p> }
                         <ol>
-                            <li>จันทร์ 6 เมษายน วันจักรี<br /><small>Monday 6 April Chakri Memorial Day</small></li>
-                            <li>จันทร์ 13 เมษายน วันสงกรานต์<br /><small>Monday 13 April Songkran Festival Day</small></li>
-                            <li>ศุกร์ 1 พฤษภาคม วันแรงงานแห่งชาติ<br /><small>Friday 1 May National Labour Day</small></li>
+                            @foreach (var sample in TemplateType == HolidayType ? HolidayPreview : SaturdayPreview)
+                            {
+                                var showName = Settings.ShowsItemName(sample.Month);
+                                <li>
+                                    @sample.ThaiDate @(showName ? sample.ThaiName : "")
+                                    @if (!string.IsNullOrEmpty(sample.EnglishDate) || (showName && !string.IsNullOrEmpty(sample.EnglishName)))
+                                    {
+                                        <br /><small>@sample.EnglishDate @(showName ? sample.EnglishName : "")</small>
+                                    }
+                                </li>
+                            }
                         </ol>
-                        @if (!string.IsNullOrWhiteSpace(Settings.PolicyText)) { <p class="policy">@TokenText(Settings.PolicyText)</p> }
+                        @if (!string.IsNullOrWhiteSpace(Settings.PolicyText)) { <p class="policy">@WorkCalendarPolicyFormatting.Render(TokenText(Settings.PolicyText))</p> }
                     </div>
                     @if (Settings.ShowFooter)
                     {
-                        <footer>
-                            <section class="preview-footer-language">
-                                @foreach (var line in FooterLines(Settings.FooterThai, true)) { <strong>@line</strong> }
-                            </section>
-                            <section class="preview-footer-language">
-                                @foreach (var line in FooterLines(Settings.FooterEnglish, false)) { <span>@line</span> }
-                            </section>
-                        </footer>
+                        <div class="preview-footer">
+                            <WorkCalendarAddressFooter FooterThai="@Settings.FooterThai" FooterEnglish="@Settings.FooterEnglish" Year="2026" />
+                        </div>
                     }
                 </article>
             </aside>
@@ -140,6 +168,21 @@
 @code {
     private const string HolidayType = "PUBLIC_HOLIDAY";
     private const string SaturdayType = "WORKING_SATURDAY";
+    private static readonly string[] ThaiMonths =
+        ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน",
+         "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
+    private static readonly (int Month, string ThaiDate, string EnglishDate, string ThaiName, string EnglishName)[] HolidayPreview =
+    [
+        (4, "จันทร์ 6 เมษายน", "Monday 6 April", "วันจักรี", "Chakri Memorial Day"),
+        (4, "จันทร์ 13 เมษายน", "Monday 13 April", "วันสงกรานต์", "Songkran Festival Day"),
+        (5, "ศุกร์ 1 พฤษภาคม", "Friday 1 May", "วันแรงงานแห่งชาติ", "National Labour Day")
+    ];
+    private static readonly (int Month, string ThaiDate, string EnglishDate, string ThaiName, string EnglishName)[] SaturdayPreview =
+    [
+        (1, "เสาร์ 17 มกราคม", "", "วันเสาร์ทำงาน", ""),
+        (4, "เสาร์ 18 เมษายน", "", "วันเสาร์ทำงาน", ""),
+        (12, "เสาร์ 19 ธันวาคม", "", "(นับสต๊อก)", "Stocktaking")
+    ];
     private string TemplateType = HolidayType;
     private List<WorkCalendarTemplateDto> Versions = [];
     private WorkCalendarTemplateDto? Selected;
@@ -148,19 +191,21 @@
     private WorkCalendarTemplateSettings Settings = new();
     private bool IsLoading = true, IsSaving, IsError;
     private string? Message;
+    private WorkCalendarTemplateDto? PublishedVersion => Versions.FirstOrDefault(item => item.IsPublished);
 
     private string PreviewStyle => $"--band:{Settings.HeaderBandColor};--accent:{Settings.AccentColor};--title:{Settings.TitleColor};--align:{Settings.TitleAlignment.ToLowerInvariant()};--margin:{Settings.PageMarginMm}mm;--font:{Settings.BaseFontSizePt}pt;--spacing:{Settings.ListSpacingMm}mm";
 
     protected override Task OnInitializedAsync() => LoadVersions();
 
     private async Task ChangeType(string type) { TemplateType = type; await LoadVersions(); }
+
     private async Task LoadVersions(long? selectId = null)
     {
         IsLoading = true; Message = null;
         try
         {
             Versions = await Http.GetFromJsonAsync<List<WorkCalendarTemplateDto>>($"api/work-calendar-templates?templateType={TemplateType}") ?? [];
-            Selected = Versions.FirstOrDefault(x => x.Id == selectId) ?? Versions.FirstOrDefault(x => x.IsPublished) ?? Versions.FirstOrDefault();
+            Selected = Versions.FirstOrDefault(item => item.Id == selectId) ?? Versions.MaxBy(item => item.Version);
             if (Selected is not null) { SelectedId = Selected.Id; ResetFromSelected(); }
             else { SelectedId = 0; TemplateName = "Template ใหม่"; Settings = Defaults(TemplateType); }
         }
@@ -189,10 +234,14 @@
         {
             var response = await Http.PostAsJsonAsync("api/work-calendar-templates", new SaveWorkCalendarTemplateRequest(TemplateType, TemplateName, Settings));
             if (!response.IsSuccessStatusCode) throw new InvalidOperationException(await response.Content.ReadAsStringAsync());
-            var saved = await response.Content.ReadFromJsonAsync<WorkCalendarTemplateDto>();
-            IsError = false; Message = "บันทึกเป็นฉบับร่างใหม่เรียบร้อยแล้ว";
-            await LoadVersions(saved?.Id);
-            Message = "บันทึกเป็นฉบับร่างใหม่เรียบร้อยแล้ว";
+            var saved = await response.Content.ReadFromJsonAsync<WorkCalendarTemplateDto>()
+                ?? throw new InvalidOperationException("ไม่ได้รับข้อมูลเวอร์ชันที่บันทึก");
+            Versions.Insert(0, saved);
+            Selected = saved;
+            SelectedId = saved.Id;
+            ResetFromSelected();
+            IsError = false;
+            Message = $"บันทึกฉบับร่าง v{saved.Version} แล้ว กดเผยแพร่สำหรับ PDF เมื่อต้องการนำเวอร์ชันนี้ไปใช้";
         }
         catch (Exception ex) { IsError = true; Message = $"บันทึกไม่สำเร็จ: {ex.Message}"; }
         finally { IsSaving = false; }
@@ -212,19 +261,34 @@
         finally { IsSaving = false; }
     }
 
-    private static string TokenText(string? value) => (value ?? "").Replace("{{year_th}}", "2569").Replace("{{year_en}}", "2026").Replace("|", "\n");
-    private static IEnumerable<string> FooterLines(string? value, bool isThai)
+    private void SetItemNameVisibility(int month, bool show)
     {
-        var text = (value ?? string.Empty)
-            .Replace("{{year_th}}", "2569")
-            .Replace("{{year_en}}", "2026")
-            .Replace("\r", string.Empty);
-        if (!text.Contains('|') && !text.Contains('\n'))
-            text = isThai
-                ? text.Replace(" เลขที่ 9 ", "|เลขที่ 9 ", StringComparison.Ordinal)
-                : text.Replace(" 9 Pakin Building", "|9 Pakin Building", StringComparison.OrdinalIgnoreCase);
-        return text.Split(['|', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        Settings.HiddenItemNameMonths.RemoveAll(value => value == month);
+        if (!show)
+            Settings.HiddenItemNameMonths.Add(month);
     }
-    private static WorkCalendarTemplateSettings Clone(WorkCalendarTemplateSettings s) => new() { HeaderBandColor=s.HeaderBandColor, AccentColor=s.AccentColor, TitleColor=s.TitleColor, ShowLogo=s.ShowLogo, LogoPosition=s.LogoPosition, TitleAlignment=s.TitleAlignment, TitleThai=s.TitleThai, TitleEnglish=s.TitleEnglish, ShowEnglishTitle=s.ShowEnglishTitle, IntroText=s.IntroText, PolicyText=s.PolicyText, FooterThai=s.FooterThai, FooterEnglish=s.FooterEnglish, ShowFooter=s.ShowFooter, PageMarginMm=s.PageMarginMm, BaseFontSizePt=s.BaseFontSizePt, ListSpacingMm=s.ListSpacingMm };
+
+    private static string TokenText(string? value) => (value ?? "").Replace("{{year_th}}", "2569").Replace("{{year_en}}", "2026").Replace("|", "\n");
+    private static WorkCalendarTemplateSettings Clone(WorkCalendarTemplateSettings s) => new()
+    {
+        HeaderBandColor = s.HeaderBandColor,
+        AccentColor = s.AccentColor,
+        TitleColor = s.TitleColor,
+        ShowLogo = s.ShowLogo,
+        LogoPosition = s.LogoPosition,
+        TitleAlignment = s.TitleAlignment,
+        TitleThai = s.TitleThai,
+        TitleEnglish = s.TitleEnglish,
+        ShowEnglishTitle = s.ShowEnglishTitle,
+        HiddenItemNameMonths = s.HiddenItemNameMonths?.ToList() ?? [],
+        IntroText = s.IntroText,
+        PolicyText = s.PolicyText,
+        FooterThai = s.FooterThai,
+        FooterEnglish = s.FooterEnglish,
+        ShowFooter = s.ShowFooter,
+        PageMarginMm = s.PageMarginMm,
+        BaseFontSizePt = s.BaseFontSizePt,
+        ListSpacingMm = s.ListSpacingMm
+    };
     private static WorkCalendarTemplateSettings Defaults(string type) => new() { TitleThai = type == HolidayType ? "ประกาศวันหยุดตามประเพณี ประจำปี {{year_th}}" : "ประกาศ|วันเสาร์ทำงานประจำปี พ.ศ. {{year_th}}", TitleEnglish = type == HolidayType ? "Announcement : Public Holidays for year {{year_en}}" : "Working Saturdays for year {{year_en}}", PolicyText = type == SaturdayType ? "เวลาทำงาน 09:00 - 17:00 น. พักกลางวัน 12:00 - 13:00 น.|วันเสาร์ที่ไม่ปรากฏในประกาศนี้ถือเป็นวันหยุดประจำสัปดาห์" : "", FooterThai = "บริษัท เอสไอเอส ดิสทริบิวชั่น (ประเทศไทย) จำกัด (มหาชน)|เลขที่ 9 อาคารภคินท์ ชั้น 9 ห้องเลขที่ 901 ถนนรัชดาภิเษก แขวงดินแดง เขตดินแดง กรุงเทพฯ 10400 โทรศัพท์ 02-020-3000", FooterEnglish = "SIS DISTRIBUTION (THAILAND) PUBLIC COMPANY LIMITED|9 Pakin Building, 9th Floor, Room No.901, Ratchadaphisek Road, Din Daeng, Bangkok 10400 Tel: +662-020-3000" };
 }

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace HrProject.Shared.Models;
 
 public sealed class Employee
@@ -27,6 +29,8 @@ public sealed class Employee
     public string EmploymentType { get; set; } = string.Empty;
     public string WorkLocation { get; set; } = string.Empty;
     public string EmployeeStatus { get; set; } = string.Empty;
+    public DateOnly? LastWorkingDate { get; set; }
+    public DateOnly? ResignationDate { get; set; }
     public string ProfileImageDataUrl { get; set; } = string.Empty;
     public string PersonalMobile { get; set; } = string.Empty;
     public string HomePhone { get; set; } = string.Empty;
@@ -83,6 +87,7 @@ public sealed class Employee
     public string EmergencyContactSubdistrict { get; set; } = string.Empty;
     public string EmergencyContactPostalCode { get; set; } = string.Empty;
     public string BuddyName { get; set; } = string.Empty;
+    public string? BuddyEmployeeId { get; set; }
     public string InternalExtension { get; set; } = string.Empty;
     public string DirectPhone { get; set; } = string.Empty;
     public string CompanyMobile { get; set; } = string.Empty;
@@ -98,6 +103,7 @@ public sealed class Employee
     public List<string> CommGroups { get; set; } = [];
     public string ChecklistType { get; set; } = string.Empty;
     public string WorkSchedule { get; set; } = string.Empty;
+    public string? CurrentWorkScheduleDisplay { get; set; }
     public string JobCode { get; set; } = string.Empty;
     public string BranchCode { get; set; } = string.Empty;
     public string BranchName { get; set; } = string.Empty;
@@ -151,6 +157,7 @@ public sealed class Employee
     public string SocialSecurityNumber { get; set; } = string.Empty;
     public string TaxpayerIdentificationNumber { get; set; } = string.Empty;
     public string SalaryAccountNumber { get; set; } = string.Empty;
+    public string? SavingsLotteryNumber { get; set; }
 
     public string FullName => $"{FirstName} {LastName}";
 }
@@ -194,4 +201,35 @@ public sealed class EmployeeEducationItem
     public string GraduationYear { get; set; } = string.Empty;
 }
 
-public sealed record EmployeeExportSelectionRequest(IReadOnlyList<int> EmployeeIds);
+public sealed record EmployeeExportSelectionRequest(IReadOnlyList<int> EmployeeIds, bool BasicOnly = false)
+{
+    public bool IncludeProfileImages { get; init; } = true;
+}
+
+public sealed record EmployeeBasicExportRow(
+    string EmployeeCode,
+    string Title,
+    string ThaiFullName,
+    string EnglishFullName,
+    string Nickname,
+    string Email2,
+    string CompanyMobile,
+    string PersonalMobile,
+    string InternalExtension,
+    string Position,
+    string BusinessUnit,
+    string Department,
+    string SupervisorName,
+    string LeaveApproverName,
+    string ResponsibilityProvince,
+    string BranchName,
+    string ResidenceProvince,
+    DateOnly? StartDate,
+    string Brand,
+    string CommGroup,
+    string ChecklistType,
+    IReadOnlyList<EmployeeReportingTo> ReportingToAssignments,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CurrentAddress = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ResidenceSubdistrict = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ResidenceDistrict = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ResidencePostalCode = null);

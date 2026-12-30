@@ -1,10 +1,14 @@
-<div class="time-minute-picker" aria-label="@AriaLabel">
+<div class="time-minute-picker @(ShowUnits ? "with-units" : null) @(FillWidth ? "fill-width" : null)" role="group" aria-label="@AriaLabel">
     <SearchableSelect FallbackToNative="true" AriaLabel="ชั่วโมง"><select value="@Value.Hour" @onchange="ChangeHour" disabled="@Disabled" aria-label="ชั่วโมง">
         @for (var hour = 0; hour < 24; hour++)
         {
             <option value="@hour">@hour.ToString("00")</option>
         }
     </select></SearchableSelect>
+    @if (ShowUnits)
+    {
+        <span class="time-minute-unit" aria-hidden="true">ชั่วโมง</span>
+    }
     <span aria-hidden="true">:</span>
     <SearchableSelect FallbackToNative="true" AriaLabel="นาที"><select value="@Value.Minute" @onchange="ChangeMinute" disabled="@Disabled" aria-label="นาที">
         @for (var minute = 0; minute < 60; minute++)
@@ -12,12 +16,18 @@
             <option value="@minute">@minute.ToString("00")</option>
         }
     </select></SearchableSelect>
+    @if (ShowUnits)
+    {
+        <span class="time-minute-unit" aria-hidden="true">นาที</span>
+    }
 </div>
 
 @code {
     [Parameter] public TimeOnly Value { get; set; }
     [Parameter] public EventCallback<TimeOnly> ValueChanged { get; set; }
     [Parameter] public bool Disabled { get; set; }
+    [Parameter] public bool ShowUnits { get; set; }
+    [Parameter] public bool FillWidth { get; set; }
     [Parameter] public string AriaLabel { get; set; } = "เวลาแบบ 24 ชั่วโมง";
 
     private Task ChangeHour(ChangeEventArgs eventArgs)

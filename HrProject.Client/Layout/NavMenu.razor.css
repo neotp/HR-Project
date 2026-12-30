@@ -65,9 +65,7 @@
     color: #ff8a5b;
     font-size: 1.05rem;
     line-height: 1;
-    transition: transform .18s ease;
 }
-.section-chevron.is-collapsed { transform: rotate(-90deg); }
 .menu-section-items { display: flex; flex-direction: column; gap: .2rem; }
 .nav-menu ::deep .menu-link {
     display: flex; align-items: center; gap: .75rem; min-height: 2.75rem; padding: .65rem .75rem;

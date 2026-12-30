@@ -8,6 +8,10 @@ public sealed record LeaveTypeDto(
 
 public sealed record MaternityLeaveEligibilityDto(string? AllowedTypeCode);
 
+public sealed record AllLeaveDocumentsListDto(
+    IReadOnlyList<LeaveDocumentDto> Items,
+    IReadOnlyList<int> AvailableYears);
+
 public sealed record LeaveDocumentDto(
     long Id,
     string DocumentNo,
@@ -30,7 +34,12 @@ public sealed record LeaveDocumentDto(
     LeaveEditRequestDto? PendingEditRequest,
     LeaveCancelRequestDto? PendingCancelRequest,
     bool CanCurrentUserReview = false,
-    int CommentCount = 0);
+    int CommentCount = 0)
+{
+    public string CreatorEnglishName { get; init; } = string.Empty;
+    public string? PendingApproverEmployeeId { get; init; }
+    public string? PendingApproverName { get; init; }
+}
 
 public sealed record LeaveCommentRecipientDto(
     string? EmployeeId,
@@ -67,6 +76,7 @@ public sealed record LeaveCommentContextDto(
     bool CanComment);
 
 public sealed record LeaveCommentLinkDestinationDto(string Url);
+public sealed record LeaveDocumentLinkDestinationDto(string PagePath);
 
 public sealed record CreateLeaveCommentRequest(
     string CommentText,
@@ -238,7 +248,10 @@ public sealed record LeaveQuotaMovementEmployeeSummaryDto(
     decimal QuotaHours,
     decimal UsedHours,
     decimal RemainingHours,
-    DateTimeOffset? LastMovementAt);
+    DateTimeOffset? LastMovementAt)
+{
+    public string EmployeeEnglishName { get; init; } = string.Empty;
+}
 
 public sealed record LeaveQuotaMovementTypeSummaryDto(
     long LeaveTypeId,
@@ -277,7 +290,10 @@ public sealed record LeaveQuotaAnnualReportDto(
     decimal NewlyAddedHours,
     decimal CurrentRemainingHours,
     decimal ExcessHours,
-    DateTimeOffset? ProcessedAt);
+    DateTimeOffset? ProcessedAt)
+{
+    public string EmployeeEnglishName { get; init; } = string.Empty;
+}
 
 public sealed record LeaveQuotaRequestDto(
     long Id,
@@ -295,6 +311,71 @@ public sealed record LeaveQuotaRequestDto(
 {
     public string RequestedBy { get; init; } = string.Empty;
     public int CommentCount { get; init; }
+    public IReadOnlyList<LeaveQuotaRequestDto> Items { get; init; } = [];
+    public IReadOnlyList<LeaveQuotaAttachmentDto> Attachments { get; init; } = [];
+    public string? AttachmentFileName => Attachments.FirstOrDefault()?.FileName;
+    public LeaveQuotaCheckDto? Check { get; init; }
+}
+
+public sealed record LeaveQuotaCheckDto(string CheckedByName, DateTimeOffset CheckedAt);
+
+public sealed record LeaveQuotaAttachmentDto(long Id, string FileName);
+
+public sealed record SetLeaveQuotaCheckRequest(bool IsChecked);
+
+public sealed record LeaveQuotaCalendarDay(
+    DateOnly Date,
+    bool IsWorkDay,
+    string? HolidayName,
+    string? AttendanceStatus,
+    TimeOnly? CheckIn,
+    TimeOnly? CheckOut,
+    int LateMinutes,
+    int MissingMinutes)
+{
+    public IReadOnlyList<LeaveQuotaCalendarItem> Items { get; init; } = [];
+}
+
+public sealed record LeaveQuotaCalendarItem(string Title, string Status, TimeOnly StartTime, TimeOnly EndTime)
+{
+    public string? Kind { get; init; }
+    public string? EventTypeName { get; init; }
+}
+
+public sealed record LeaveQuotaRequestAttachment(string FileName, byte[] Content)
+{
+    public const int MaxBytes = 10 * 1024 * 1024;
+    public const int MaxTotalBytes = 20 * 1024 * 1024;
+    public const int MaxCount = 5;
+    public const string LimitsMessage = "แนบได้สูงสุด 5 ไฟล์ ไฟล์ละไม่เกิน 10 MB และรวมไม่เกิน 20 MB";
+    public const string SupportedTypesDescription = "Excel, Word, PowerPoint, PDF, JPG, PNG, GIF, WebP, CSV, TXT และ ZIP";
+
+    private static readonly IReadOnlyDictionary<string, string> ContentTypes =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [".xls"] = "application/vnd.ms-excel",
+            [".xlsx"] = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            [".doc"] = "application/msword",
+            [".docx"] = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            [".ppt"] = "application/vnd.ms-powerpoint",
+            [".pptx"] = "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            [".pdf"] = "application/pdf",
+            [".jpg"] = "image/jpeg",
+            [".jpeg"] = "image/jpeg",
+            [".png"] = "image/png",
+            [".gif"] = "image/gif",
+            [".webp"] = "image/webp",
+            [".csv"] = "text/csv",
+            [".txt"] = "text/plain",
+            [".zip"] = "application/zip"
+        };
+
+    public static string Accept => string.Join(",", ContentTypes.Keys);
+
+    public static string? GetContentType(string fileName) =>
+        ContentTypes.GetValueOrDefault(Path.GetExtension(fileName));
+
+    public static string ValidationMessage => $"กรุณาเลือกไฟล์ {SupportedTypesDescription} ขนาดไม่เกิน 10 MB";
 }
 
 public sealed record CreateLeaveQuotaRequest(
@@ -302,27 +383,40 @@ public sealed record CreateLeaveQuotaRequest(
     long LeaveTypeId,
     int QuotaYear,
     decimal RequestedHours,
-    string RequestReason,
+    string? RequestReason,
     string RequestedBy,
-    string RequestedByName);
+    string? RequestedByName)
+{
+    public LeaveQuotaRequestAttachment? Attachment { get; init; }
+    public IReadOnlyList<LeaveQuotaRequestAttachment>? Attachments { get; init; }
+}
 
 public sealed record LeaveQuotaRequestEmployeeItem(
     string EmployeeId,
     long LeaveTypeId,
     decimal RequestedHours,
-    string RequestReason);
+    string? RequestReason);
 
 public sealed record CreateMultiEmployeeLeaveQuotaRequest(
     IReadOnlyList<LeaveQuotaRequestEmployeeItem> Employees,
     int QuotaYear,
     string RequestedBy,
-    string RequestedByName);
+    string? RequestedByName)
+{
+    public LeaveQuotaRequestAttachment? Attachment { get; init; }
+    public IReadOnlyList<LeaveQuotaRequestAttachment>? Attachments { get; init; }
+}
 
 public sealed record ReviewLeaveQuotaRequest(
     decimal? ApprovedHours,
     string? Remark,
     string ReviewedBy,
-    string ReviewedByName);
+    string ReviewedByName)
+{
+    public IReadOnlyList<LeaveQuotaApprovalItem>? Items { get; init; }
+}
+
+public sealed record LeaveQuotaApprovalItem(long RequestId, decimal ApprovedHours);
 
 public sealed record LeaveQuotaRequestCommentDto(
     long Id,

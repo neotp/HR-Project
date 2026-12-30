@@ -1,0 +1,104 @@
+@inject HttpClient Http
+@inject IJSRuntime JS
+
+<section class="tax-files">
+    <h3>หลักฐานประกอบการใช้สิทธิ์</h3>
+    @if (CanEdit)
+    {
+        <label>
+            <span>แนบหลักฐาน (PDF, JPG, PNG สูงสุด 5 ไฟล์ ไฟล์ละไม่เกิน 3 MB)</span>
+            <InputFile class="file-picker-input" OnChange="AddFiles" disabled="@isReading" multiple accept=".pdf,.jpg,.jpeg,.png" />
+        </label>
+    }
+    @if (SavedFiles.Any() || Model.NewAttachments is { Count: > 0 })
+    {
+        <ul>
+            @foreach (var file in SavedFiles)
+            {
+                <li>
+                    <button type="button" @onclick="() => Download(file)">@file.FileName</button>
+                    @if (CanEdit)
+                    {
+                        <button type="button" disabled="@isReading" @onclick="() => RemoveSaved(file.Id)">เอาออก</button>
+                    }
+                </li>
+            }
+            @foreach (var file in Model.NewAttachments ?? [])
+            {
+                <li><span>@file.FileName</span><button type="button" disabled="@(!CanEdit || isReading)" @onclick="() => RemoveNew(file)">เอาออก</button></li>
+            }
+        </ul>
+    }
+    else if (!CanEdit)
+    {
+        <p>ไม่มีหลักฐานแนบ</p>
+    }
+    @if (error is not null) { <p role="alert" class="tax-file-error">@error</p> }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public EmployeeTaxDeductionDto Model { get; set; } = default!;
+    [Parameter] public bool CanEdit { get; set; }
+    [Parameter] public EventCallback<bool> ReadingChanged { get; set; }
+
+    private const int MaxFileSize = 3 * 1024 * 1024;
+    private string? error;
+    private bool isReading;
+    private IEnumerable<EmployeeTaxAttachment> SavedFiles => Model.Attachments.Where(file =>
+        Model.RemovedAttachmentIds?.Contains(file.Id) != true);
+
+    private async Task AddFiles(InputFileChangeEventArgs args)
+    {
+        if (!CanEdit || isReading) return;
+        error = null;
+        if (SavedFiles.Count() + (Model.NewAttachments?.Count ?? 0) + args.FileCount > 5)
+        {
+            error = "แนบหลักฐานได้สูงสุด 5 ไฟล์";
+            return;
+        }
+        isReading = true;
+        await ReadingChanged.InvokeAsync(true);
+        try
+        {
+            var pending = Model.NewAttachments?.ToList() ?? [];
+            foreach (var file in args.GetMultipleFiles(5))
+            {
+                if (file.Size is <= 0 or > MaxFileSize ||
+                    Path.GetExtension(file.Name).ToLowerInvariant() is not (".pdf" or ".jpg" or ".jpeg" or ".png"))
+                {
+                    error = "รองรับไฟล์ PDF, JPG และ PNG ขนาดไม่เกิน 3 MB ต่อไฟล์";
+                    return;
+                }
+                await using var stream = file.OpenReadStream(MaxFileSize);
+                using var bytes = new MemoryStream();
+                await stream.CopyToAsync(bytes);
+                pending.Add(new(file.Name, bytes.ToArray()));
+            }
+            Model.NewAttachments = pending;
+        }
+        catch (IOException) { error = "อ่านไฟล์แนบไม่สำเร็จ กรุณาเลือกไฟล์อีกครั้ง"; }
+        finally
+        {
+            isReading = false;
+            await ReadingChanged.InvokeAsync(false);
+        }
+    }
+
+    private void RemoveSaved(long id) => Model.RemovedAttachmentIds = [.. (Model.RemovedAttachmentIds ?? []), id];
+    private void RemoveNew(EmployeeTaxAttachmentUpload file) =>
+        Model.NewAttachments = Model.NewAttachments?.Where(item => !ReferenceEquals(item, file)).ToArray();
+
+    private async Task Download(EmployeeTaxAttachment file)
+    {
+        error = null;
+        try
+        {
+            using var response = await Http.GetAsync($"api/employee-tax-deductions/employee/{Model.EmployeeId}/{Model.TaxYear}/attachments/{file.Id}");
+            response.EnsureSuccessStatusCode();
+            await JS.InvokeVoidAsync("hrDownload.downloadBytes", file.FileName,
+                response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream",
+                await response.Content.ReadAsByteArrayAsync());
+        }
+        catch (HttpRequestException) { error = "ดาวน์โหลดหลักฐานไม่สำเร็จ"; }
+    }
+}

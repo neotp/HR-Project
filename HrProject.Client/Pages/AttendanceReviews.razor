@@ -5,12 +5,12 @@
 @inject IHttpClientFactory HttpClientFactory
 @inject LoadingState LoadingState
 
-<PageTitle>ตรวจสอบข้อโต้แย้งการมาทำงาน | HR Project</PageTitle>
+<PageTitle>ตรวจสอบข้อโต้แย้งการมาทำงาน | HR Management</PageTitle>
 
-<section class="manage-page attendance-review-page">
+<section class="manage-page attendance-review-page" inert="@(calendarItem is not null)">
     <header class="page-header-card"><div class="page-header-content"><div class="page-header-text">
         <h1>ตรวจสอบข้อโต้แย้งการมาทำงาน</h1>
-        <p>ตรวจสอบรายการขาดงาน มาสาย และรายการรอตรวจสอบของพนักงานทุกคน</p>
+        <p>ตรวจสอบสถานะการมาทำงานและข้อโต้แย้งของพนักงาน</p>
     </div></div></header>
 
     <section class="review-summary">
@@ -23,9 +23,9 @@
     <section class="content-card review-criteria search-filter-card">
         <div class="content-card-header">ค้นหารายการ</div>
         <div class="content-card-body">
-            <SearchFilterBar HasActiveFilters="@(selectedStatuses.Count > 0 || selectedYear != DateTime.Today.Year || selectedQuarter != (DateTime.Today.Month - 1) / 3 + 1)">
+            <SearchFilterBar HasActiveFilters="@(HasCustomDates || !selectedStatuses.SetEquals(DefaultStatuses) || selectedYear != Today.Year || selectedQuarter != QuarterOf(Today))">
                 <Primary>
-                    <input type="search" class="filter-keyword" aria-label="คำค้นหา" @bind="searchText" @bind:event="oninput" @bind:after="ApplyFilter" placeholder="รหัส ชื่อพนักงาน หรือแผนก" />
+                    <input type="search" class="filter-keyword" aria-label="คำค้นหา" @bind="searchText" @bind:event="oninput" @bind:after="ApplyFilter" placeholder="รหัส ชื่อไทย–อังกฤษ หรือแผนก" />
                 </Primary>
                 <Filters>
                     <div class="review-criteria-grid">
@@ -52,11 +52,17 @@
                             @for (var quarter = 1; quarter <= 4; quarter++)
                             {
                                 var value = quarter;
-                                <button type="button" class="@(selectedQuarter == value ? "active" : null)" @onclick="() => SelectQuarter(value)">@($"Q{value}")</button>
+                                <button type="button" class="@(!HasCustomDates && selectedQuarter == value ? "active" : null)" @onclick="() => SelectQuarter(value)">@($"Q{value}")</button>
                             }
                         </div>
+                        <label>ตั้งแต่วันที่<DateOnlyPicker @bind-Value="startDate" @bind-Value:after="ReloadFilters" AriaLabel="ตั้งแต่วันที่" /></label>
+                        <label>ถึงวันที่<DateOnlyPicker @bind-Value="endDate" @bind-Value:after="ReloadFilters" AriaLabel="ถึงวันที่" /></label>
                         <button type="button" class="clear-button" @onclick="ClearFilter">ล้างข้อมูล</button>
                     </div>
+                    @if (DateRangeError is { } dateRangeError)
+                    {
+                        <p class="date-range-error" role="alert">@dateRangeError</p>
+                    }
                 </Filters>
             </SearchFilterBar>
         </div>
@@ -66,7 +72,7 @@
     {
         <section class="content-card review-list-card historical-event-review-card">
             <div class="content-card-header list-heading"><span>Event ย้อนหลังรอตรวจสอบ</span><span>@PendingEventReviews.Count.ToString("N0") รายการ</span></div>
-            <div class="review-table-scroll"><table class="review-table mobile-card-table">
+            <div class="review-table-scroll horizontal-data-table" tabindex="0" role="region" aria-label="ตาราง Event ย้อนหลังรอตรวจสอบ"><table class="review-table">
                 <thead><tr><th>วันที่สร้าง</th><th class="person-name-column">พนักงาน</th><th>ประเภท</th><th>วันที่ Event</th><th>ช่วงเวลา</th><th>หัวข้อ / รายละเอียด</th><th>ดำเนินการ</th></tr></thead>
                 <tbody>
                 @foreach (var item in PendingEventReviews)
@@ -75,8 +81,8 @@
                         <td>@item.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm")<small>@(string.IsNullOrWhiteSpace(item.CreatedByName) ? item.CreatedBy : item.CreatedByName)</small></td>
                         <td class="person-name-column"><strong>@item.EmployeeName</strong><small>@EmployeeCodeFormat.Display(item.EmployeeId) · @item.Department</small></td>
                         <td>@item.EventTypeName</td>
-                        <td>@item.EventDate.ToString("dd/MM/yyyy")</td>
-                        <td>@item.StartTime.ToString("HH:mm")–@item.EndTime.ToString("HH:mm")</td>
+                        <td class="review-time">@item.EventDate.ToString("dd/MM/yyyy")</td>
+                        <td class="review-time">@item.StartTime.ToString("HH:mm")–@item.EndTime.ToString("HH:mm")</td>
                         <td><strong>@(string.IsNullOrWhiteSpace(item.Title) ? item.EventTypeName : item.Title)</strong><small>@(string.IsNullOrWhiteSpace(item.Details) ? "-" : item.Details)</small></td>
                         <td><div class="event-review-actions">
                             @if (canReject && !IsOwnEvent(item)) { <button type="button" class="reject-button" @onclick='() => ConfirmEventDecision(item, "REJECT")'>ไม่อนุมัติ</button> }
@@ -91,12 +97,12 @@
 
     <section class="content-card review-list-card">
         <div class="content-card-header list-heading"><span>รายการตรวจสอบ</span><span>@filteredItems.Count.ToString("N0") รายการ</span></div>
-        <div class="review-table-scroll"><table class="review-table mobile-card-table">
+        <div class="review-table-scroll horizontal-data-table" tabindex="0" role="region" aria-label="ตารางรายการตรวจสอบการมาทำงาน"><table class="review-table">
             <thead>
                 <tr>
                     <th>วันที่</th><th class="person-name-column">พนักงาน</th><th>แผนก</th>
-                    <th class="review-time">เวลาเข้า–ออก</th><th>ผลคำนวณ</th>
-                    <th class="review-record-events">Event</th><th>การตรวจสอบ</th><th>ดำเนินการ</th>
+                    <th class="review-time">เวลาเข้า–ออก</th><th>สถานะปัจจุบัน</th>
+                    <th class="review-record-events">ปฏิทิน</th><th>การตรวจสอบ</th><th>ดำเนินการ</th>
                 </tr>
             </thead>
             <tbody>
@@ -120,14 +126,10 @@
                             <span class="review-time">@(item.TimeAdjustmentPending ? DisplayTime(item.FirstScanAt) : item.AdjustedStartTime?.ToString("HH:mm") ?? DisplayTime(item.FirstScanAt)) – @(item.TimeAdjustmentPending ? DisplayTime(item.LastScanAt) : item.AdjustedEndTime?.ToString("HH:mm") ?? DisplayTime(item.LastScanAt))</span>
                         </td>
                         <td class="review-record-result">
-                            <span class="result-tag @ResultClass(item)">@ResultText(item)</span>
+                            <span class="result-tag @FinalResultClass(item)">@ResultText(item.FinalLateMinutes, item.FinalMissingMinutes)</span>
                         </td>
                         <td class="review-record-events">
-                            @if (item.CalendarItems.Count > 0)
-                            {
-                                <AttendanceCalendarItemTags @key="item.AttendanceDailyId" Items="@item.CalendarItems" WorkDate="@item.WorkDate" Compact="true" />
-                            }
-                            else { <span>–</span> }
+                            @CalendarButton(item)
                         </td>
                         <td class="review-record-review"><div class="review-tags">@if (item.RequiresReview) { <span class="review-tag">รอตรวจสอบ</span> }<span class="response-tag @ResponseClass(item.LatestResponse)">@ResponseText(item.LatestResponse)</span></div></td>
                         <td class="review-record-actions"><button type="button" class="detail-button" @onclick="() => OpenDetail(item)">ดูรายละเอียด</button></td>
@@ -150,27 +152,23 @@
 
 @if (selectedItem is not null)
 {
-    <div class="review-overlay" role="dialog" aria-modal="true" @onclick="CloseDetail">
+    <div class="review-overlay" role="dialog" aria-modal="true" inert="@(calendarItem is not null)" @onclick="CloseDetail">
         <section class="review-modal" @onclick:stopPropagation="true">
             <header><div><h2>รายละเอียดการมาทำงาน</h2><p>@selectedItem.EmployeeName (@EmployeeCodeFormat.Display(selectedItem.EmployeeId)) · @selectedItem.WorkDate.ToString("dd/MM/yyyy")</p></div><button type="button" disabled="@isSaving" @onclick="CloseDetail">×</button></header>
             <div class="review-modal-body">
                 <section class="attendance-comparison">
                     <div><span>เวลาเข้า</span><strong>@DisplayTime(selectedItem.FirstScanAt)</strong></div>
                     <div><span>เวลาออก</span><strong>@DisplayTime(selectedItem.LastScanAt)</strong></div>
-                    <div><span>ผลที่ระบบคำนวณ</span><strong>@ResultText(selectedItem)</strong></div>
-                    <div><span>สถานะปัจจุบัน</span><strong>@FinalResultText(selectedItem)</strong></div>
+                    <div><span>ผลที่ระบบคำนวณ</span><strong>@ResultText(selectedItem.CalculatedLateMinutes, selectedItem.CalculatedMissingMinutes)</strong></div>
+                    <div><span>สถานะปัจจุบัน</span><strong>@ResultText(selectedItem.FinalLateMinutes, selectedItem.FinalMissingMinutes)</strong></div>
                     @if (selectedItem.AdjustedStartTime is { } adjustedStart && selectedItem.AdjustedEndTime is { } adjustedEnd)
                     {
                         <div><span>เวลาเข้า–ออกหลังปรับ</span><strong>@adjustedStart.ToString("HH:mm") – @adjustedEnd.ToString("HH:mm")</strong></div>
                     }
                 </section>
-                @if (selectedItem.CalendarItems.Count > 0)
-                {
-                    <section class="response-detail">
-                        <strong>ใบลาและ Event</strong>
-                        <AttendanceCalendarItemTags @key="selectedItem.AttendanceDailyId" Items="@selectedItem.CalendarItems" WorkDate="@selectedItem.WorkDate" />
-                    </section>
-                }
+                <section class="response-detail">
+                    <div class="section-title"><strong>ใบลาและ Event</strong>@CalendarButton(selectedItem)</div>
+                </section>
                 @if (selectedItem.TimeAdjustmentPending)
                 {
                     <div class="review-notice" role="status">บันทึกเวลาแล้ว ผลการมาทำงานและ Q Bonus จะอัปเดตหลังระบบคำนวณซ้ำ</div>
@@ -231,8 +229,15 @@
     <div class="preview-overlay" role="dialog" aria-modal="true" @onclick="ClosePreview"><section class="preview-modal" @onclick:stopPropagation="true"><header><div><h2>ตัวอย่างเอกสารแนบ</h2><p>@previewFile.FileName</p></div><button type="button" @onclick="ClosePreview">×</button></header><div class="preview-body">
         @if (previewLoading) { <div class="preview-state">กำลังโหลดเอกสาร...</div> }
         else if (!string.IsNullOrWhiteSpace(previewError)) { <div class="preview-state error">@previewError</div> }
-        else if (!string.IsNullOrWhiteSpace(previewUrl)) { @if (previewFile.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) { <img src="@previewUrl" alt="@previewFile.FileName" /> } else { <iframe src="@($"{previewUrl}#toolbar=0&navpanes=0")" title="@previewFile.FileName"></iframe> } }
+        else if (!string.IsNullOrWhiteSpace(previewUrl)) { <AttachmentPreviewContent @key="previewUrl" Url="@previewUrl" ContentType="@previewFile.ContentType" FileName="@previewFile.FileName" /> }
     </div></section></div>
+}
+
+@if (calendarItem is { } itemForCalendar)
+{
+    <AttendanceCalendarPreview CalendarPath="@($"api/attendance/reviews/daily/{itemForCalendar.AttendanceDailyId}/calendar")"
+                               EmployeeName="@itemForCalendar.EmployeeName" InitialDate="@itemForCalendar.WorkDate"
+                               ShowEventType="true" OnClose="() => calendarItem = null" />
 }
 
 <ConfirmActionDialog IsOpen="@confirmOpen" Title="@confirmTitle" Message="@confirmMessage" ConfirmText="@confirmText" Tone="@confirmTone" IsBusy="@isSaving" BusyText="กำลังบันทึก..." OnConfirm="ExecuteDecision" OnCancel="CloseConfirmation" />
@@ -252,6 +257,7 @@
                         <option value="@WaiveAdjustmentMode">ยกสถานะมาสายหรือขาดงาน</option>
                     }
                     <option value="@TimeAdjustmentMode">แก้เวลาเข้า–ออกและคำนวณใหม่</option>
+                    <option value="@MinuteAdjustmentMode">ปรับนาทีมาสายและขาดงาน</option>
                 </select>
             </label>
             @if (IsTimeAdjustment)
@@ -279,7 +285,21 @@
                     <small class="action-error">เวลาออกต้องอยู่หลังเวลาเข้าในวันเดียวกัน</small>
                 }
             }
-            @if (!IsTimeAdjustment && adjustmentItem.FinalLateMinutes > 0)
+            else if (adjustmentMode == MinuteAdjustmentMode)
+            {
+                <div class="attendance-comparison adjustment-times">
+                    <label class="review-note">มาสาย (นาที)
+                        <input type="number" min="0" max="@AdjustAttendanceRequest.MaxMinutesPerDay" step="1"
+                               @bind="adjustedLateMinutes" @bind:event="oninput" disabled="@isSaving" />
+                    </label>
+                    <label class="review-note">ขาดงาน (นาที)
+                        <input type="number" min="0" max="@AdjustAttendanceRequest.MaxMinutesPerDay" step="1"
+                               @bind="adjustedMissingMinutes" @bind:event="oninput" disabled="@isSaving" />
+                    </label>
+                </div>
+                <small>กรอกเป็นนาทีทั้งหมดหลังปรับ ใส่ 0 เมื่อต้องการยกยอดของประเภทนั้น</small>
+            }
+            @if (adjustmentMode == WaiveAdjustmentMode && adjustmentItem.FinalLateMinutes > 0)
             {
                 <label class="review-issue">
                     <input type="checkbox" disabled="@isSaving" checked="@adjustmentIssueTypes.Contains("LATE")"
@@ -287,7 +307,7 @@
                     <span>ยกมาสาย (@adjustmentItem.FinalLateMinutes.ToString("N0") นาที)</span>
                 </label>
             }
-            @if (!IsTimeAdjustment && adjustmentItem.FinalMissingMinutes > 0)
+            @if (adjustmentMode == WaiveAdjustmentMode && adjustmentItem.FinalMissingMinutes > 0)
             {
                 <label class="review-issue">
                     <input type="checkbox" disabled="@isSaving" checked="@adjustmentIssueTypes.Contains("ABSENT")"
@@ -316,27 +336,57 @@
     private List<AttendanceReviewItemDto> filteredItems = [];
     private List<AttendanceCalendarEventReviewDto> eventReviews = [];
     private string searchText = "";
-    private readonly HashSet<string> selectedStatuses = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly string[] DefaultStatuses = ["ABSENT", "LATE", "REVIEW"];
+    private readonly HashSet<string> selectedStatuses = new(DefaultStatuses, StringComparer.Ordinal);
     private static readonly (string Code, string Label, string CssClass)[] StatusFilterOptions =
     [
         ("LATE", "มาสาย", "result-tag result-late"),
         ("ABSENT", "ขาดงาน", "result-tag result-absent"),
-        ("REVIEW", "รอตรวจสอบ", "review-tag")
+        ("REVIEW", "รอตรวจสอบ", "review-tag"),
+        ("PRESENT", "มาปกติ", "result-tag result-present")
     ];
     private string StatusFilterSummary => selectedStatuses.Count switch
     {
-        0 => "ขาด สาย และรอตรวจสอบ",
+        0 => "แสดงทั้งหมด",
         1 => StatusFilterOptions.First(x => x.Code == selectedStatuses.First()).Label,
+        _ when selectedStatuses.SetEquals(DefaultStatuses) => "ขาดงาน มาสาย และรอตรวจสอบ",
         _ => $"เลือกแล้ว {selectedStatuses.Count} สถานะ"
     };
-    private int selectedYear = DateTime.Today.Year;
-    private int selectedQuarter = ((DateTime.Today.Month - 1) / 3) + 1;
+    private static DateOnly Today => LeaveDateRules.BangkokToday;
+    private int selectedYear = Today.Year;
+    private int selectedQuarter = QuarterOf(Today);
+    private DateOnly? startDate;
+    private DateOnly? endDate;
+    private bool HasCustomDates => startDate.HasValue || endDate.HasValue;
+    private bool IncludesPresent => selectedStatuses.Count == 0 || selectedStatuses.Contains("PRESENT");
+    private bool loadedPresent;
+    private CancellationTokenSource? reloadRequest;
+    private (DateOnly From, DateOnly To) DateRange
+    {
+        get
+        {
+            var quarter = new DateOnly(selectedYear, (selectedQuarter - 1) * 3 + 1, 1);
+            var anchor = startDate ?? endDate ?? quarter;
+            var from = startDate ?? new DateOnly(anchor.Year, (QuarterOf(anchor) - 1) * 3 + 1, 1);
+            var to = endDate ?? new DateOnly(anchor.Year, QuarterOf(anchor) * 3,
+                DateTime.DaysInMonth(anchor.Year, QuarterOf(anchor) * 3));
+            return (from, to);
+        }
+    }
+    private string? DateRangeError => DateRange switch
+    {
+        var (from, to) when from > to => "วันที่เริ่มต้นต้องไม่เกินวันที่สิ้นสุด",
+        var (from, to) when to.DayNumber - from.DayNumber >= 366 => "ช่วงวันที่ต้องไม่เกิน 366 วัน",
+        _ => null
+    };
+    private static int QuarterOf(DateOnly date) => (date.Month - 1) / 3 + 1;
     private int currentPage = 1;
     private int pageSize = 10;
     private bool isLoading = true;
     private string? loadError;
     private long? expandedCommentDailyId;
     private AttendanceReviewItemDto? selectedItem;
+    private AttendanceReviewItemDto? calendarItem;
     private string reviewNote = "";
     private readonly HashSet<string> selectedReviewIssueTypes = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> adjustmentIssueTypes = new();
@@ -346,17 +396,27 @@
     private string? adjustmentError;
     private const string WaiveAdjustmentMode = "waive";
     private const string TimeAdjustmentMode = "time";
+    private const string MinuteAdjustmentMode = "minutes";
     private string adjustmentMode = WaiveAdjustmentMode;
     private bool IsTimeAdjustment => adjustmentMode == TimeAdjustmentMode;
     private string adjustedStartText = string.Empty;
     private string adjustedEndText = string.Empty;
     private TimeOnly? originalAdjustmentStart;
     private TimeOnly? originalAdjustmentEnd;
+    private int? adjustedLateMinutes;
+    private int? adjustedMissingMinutes;
     private TimeOnly? AdjustedStartTime => ReadAdjustmentTime(adjustedStartText, originalAdjustmentStart);
     private TimeOnly? AdjustedEndTime => ReadAdjustmentTime(adjustedEndText, originalAdjustmentEnd);
     private bool CanSaveAdjustment => !string.IsNullOrWhiteSpace(adjustmentReason) &&
-        (IsTimeAdjustment ? AdjustedStartTime is { } start && AdjustedEndTime is { } end && start < end
-            : adjustmentIssueTypes.Count > 0);
+        (adjustmentMode switch
+        {
+            TimeAdjustmentMode => AdjustedStartTime is { } start && AdjustedEndTime is { } end && start < end,
+            MinuteAdjustmentMode => selectedItem is { } item &&
+                adjustedLateMinutes is >= 0 and <= AdjustAttendanceRequest.MaxMinutesPerDay &&
+                adjustedMissingMinutes is >= 0 and <= AdjustAttendanceRequest.MaxMinutesPerDay &&
+                (adjustedLateMinutes != item.FinalLateMinutes || adjustedMissingMinutes != item.FinalMissingMinutes),
+            _ => adjustmentIssueTypes.Count > 0
+        });
     private bool canApprove;
     private bool canReject;
     private string currentEmployeeId = string.Empty;
@@ -382,58 +442,84 @@
 
     private List<AttendanceReviewItemDto> PagedItems => filteredItems.Skip((currentPage - 1) * pageSize).Take(pageSize).ToList();
     private int PendingResponseCount => items.Count(x => x.LatestResponse?.Status == "SUBMITTED");
-    private int LateCount => items.Count(x => x.CalculatedLateMinutes > 0);
-    private int AbsentCount => items.Count(x => x.CalculatedMissingMinutes > 0);
+    private int LateCount => items.Count(x => x.FinalLateMinutes > 0);
+    private int AbsentCount => items.Count(x => x.FinalMissingMinutes > 0);
     private int ReviewCount => items.Count(x => x.RequiresReview);
     private string SelectedIssueText => string.Join(" และ ", selectedReviewIssueTypes.Select(IssueTypeText));
     private List<AttendanceCalendarEventReviewDto> PendingEventReviews
     {
         get
         {
-            var start = new DateOnly(selectedYear, ((selectedQuarter - 1) * 3) + 1, 1);
-            var end = start.AddMonths(3).AddDays(-1);
-            var term = searchText.Trim();
-            return eventReviews.Where(x => x.EventDate >= start && x.EventDate <= end)
-                .Where(x => string.IsNullOrWhiteSpace(term) || x.EmployeeId.Contains(term, StringComparison.OrdinalIgnoreCase) || x.EmployeeName.Contains(term, StringComparison.OrdinalIgnoreCase) || x.Department.Contains(term, StringComparison.OrdinalIgnoreCase))
+            var term = SearchTerm;
+            return eventReviews
+                .Where(x => MatchesEmployeeSearch(term, x.EmployeeId, x.EmployeeName, x.EmployeeEnglishName, x.Department))
                 .OrderBy(x => x.CreatedAt).ThenBy(x => x.Id).ToList();
         }
     }
-    private IEnumerable<int> AvailableYears => Enumerable.Range(DateTime.Today.Year - 4, 5).Reverse();
+    private IEnumerable<int> AvailableYears => Enumerable.Range(Today.Year - 4, 5).Reverse();
 
     protected override async Task OnInitializedAsync()
     {
-        if (DateOnly.TryParse(TargetWorkDate, out var targetDate))
+        if (DateOnly.TryParseExact(TargetWorkDate, "O", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var targetDate))
         {
             selectedYear = targetDate.Year;
-            selectedQuarter = ((targetDate.Month - 1) / 3) + 1;
+            selectedQuarter = QuarterOf(targetDate);
         }
         await Reload(openTarget: true);
     }
 
-    private async Task Reload(bool openTarget = false)
+    private async Task Reload(bool openTarget = false, bool preservePage = false)
     {
-        isLoading = true; loadError = null;
+        reloadRequest?.Cancel();
+        if (DateRangeError is not null)
+        {
+            reloadRequest = null;
+            items = [];
+            eventReviews = [];
+            filteredItems = [];
+            loadedPresent = false;
+            loadError = null;
+            isLoading = false;
+            return;
+        }
+
+        using var request = new CancellationTokenSource();
+        reloadRequest = request;
+        var token = request.Token;
+        var (from, to) = DateRange;
+        var includePresent = IncludesPresent;
+        isLoading = true;
+        loadedPresent = false;
+        loadError = null;
         using var loading = LoadingState.BeginRequest();
         using var http = HttpClientFactory.CreateClient("HrApiBackground");
         try
         {
-            var user = await http.GetFromJsonAsync<CurrentMicrosoftUserDto>("api/auth/me");
+            var user = await http.GetFromJsonAsync<CurrentMicrosoftUserDto>("api/auth/me", token);
             if (string.IsNullOrWhiteSpace(user?.EmployeeId)) throw new InvalidOperationException("ไม่พบบัญชีพนักงานที่เชื่อมกับ Microsoft");
             currentEmployeeId = user.EmployeeId;
-            var from = new DateOnly(selectedYear, 1, 1); var to = new DateOnly(selectedYear, 12, 31);
-            var permissionsTask = http.GetFromJsonAsync<CurrentPageActionPermissionsDto>($"api/page-permissions/current-actions?employeeId={Uri.EscapeDataString(user.EmployeeId)}&pageKey=ATTENDANCE_REVIEWS");
-            var itemsTask = http.GetFromJsonAsync<List<AttendanceReviewItemDto>>($"api/attendance/reviews?startDate={from:yyyy-MM-dd}&endDate={to:yyyy-MM-dd}&includeCalendarItems=true");
-            var eventsTask = http.GetFromJsonAsync<List<AttendanceCalendarEventReviewDto>>($"api/attendance-calendar-events/reviews?startDate={from:yyyy-MM-dd}&endDate={to:yyyy-MM-dd}");
+            var permissionsTask = http.GetFromJsonAsync<CurrentPageActionPermissionsDto>($"api/page-permissions/current-actions?employeeId={Uri.EscapeDataString(user.EmployeeId)}&pageKey=ATTENDANCE_REVIEWS", token);
+            var itemsTask = http.GetFromJsonAsync<List<AttendanceReviewItemDto>>($"api/attendance/reviews?startDate={from:O}&endDate={to:O}&includePresent={includePresent}", token);
+            var eventsTask = http.GetFromJsonAsync<List<AttendanceCalendarEventReviewDto>>($"api/attendance-calendar-events/reviews?startDate={from:O}&endDate={to:O}", token);
             await Task.WhenAll(permissionsTask, itemsTask, eventsTask);
+            token.ThrowIfCancellationRequested();
             var permissions = await permissionsTask;
             canApprove = permissions?.AllowedActions.Contains("APPROVE") == true;
             canReject = permissions?.AllowedActions.Contains("REJECT") == true;
             items = await itemsTask ?? [];
             eventReviews = await eventsTask ?? [];
-            ApplyFilter();
+            loadedPresent = includePresent;
+            if (!preservePage) currentPage = 1;
+            RefreshResults();
             if (openTarget && TargetDailyId is long targetId)
             {
                 var targetIndex = filteredItems.FindIndex(item => item.AttendanceDailyId == targetId);
+                if (targetIndex < 0 && items.Find(item => item.AttendanceDailyId == targetId) is { } target)
+                {
+                    filteredItems.Insert(0, target);
+                    targetIndex = 0;
+                }
                 if (targetIndex >= 0)
                 {
                     expandedCommentDailyId = targetId;
@@ -441,35 +527,98 @@
                 }
             }
         }
-        catch (Exception exception) { loadError = $"โหลดรายการตรวจสอบไม่สำเร็จ: {exception.Message}"; }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            if (reloadRequest == request)
+            {
+                items = [];
+                eventReviews = [];
+                filteredItems = [];
+                loadedPresent = false;
+                loadError = $"โหลดรายการตรวจสอบไม่สำเร็จ: {exception.Message}";
+            }
+        }
         finally
         {
-            isLoading = false;
-            StateHasChanged();
+            if (reloadRequest == request)
+            {
+                reloadRequest = null;
+                isLoading = false;
+            }
         }
     }
 
     private void ApplyFilter()
     {
-        var term = searchText.Trim();
-        var quarterStartMonth = ((selectedQuarter - 1) * 3) + 1;
-        var quarterStart = new DateOnly(selectedYear, quarterStartMonth, 1);
-        var quarterEnd = quarterStart.AddMonths(3).AddDays(-1);
-        filteredItems = items.Where(x => string.IsNullOrWhiteSpace(term) || x.EmployeeId.Contains(term, StringComparison.OrdinalIgnoreCase) || x.EmployeeName.Contains(term, StringComparison.OrdinalIgnoreCase) || x.Department.Contains(term, StringComparison.OrdinalIgnoreCase))
+        currentPage = 1;
+        RefreshResults();
+    }
+
+    private void RefreshResults()
+    {
+        var term = SearchTerm;
+        filteredItems = items.Where(x => MatchesEmployeeSearch(term, x.EmployeeId, x.EmployeeName, x.EmployeeEnglishName, x.Department))
             .Where(MatchesStatusFilter)
-            .Where(x => x.WorkDate >= quarterStart && x.WorkDate <= quarterEnd)
             .OrderByDescending(x => x.RequiresReview)
             .ThenByDescending(x => x.LatestResponse?.Status == "SUBMITTED")
             .ThenByDescending(x => x.WorkDate)
             .ThenBy(x => x.EmployeeId)
             .ToList();
-        currentPage = 1;
+        currentPage = Pagination.ClampPage(currentPage, filteredItems.Count, pageSize);
     }
-    private void SelectQuarter(int quarter) { selectedQuarter = quarter; ApplyFilter(); }
-    private async Task ChangeYear() => await Reload();
-    private async Task ClearFilter() { searchText = ""; selectedStatuses.Clear(); selectedYear = DateTime.Today.Year; selectedQuarter = ((DateTime.Today.Month - 1) / 3) + 1; await Reload(); }
-    private void SetStatusFilter(string code, bool selected) { if (selected) selectedStatuses.Add(code); else selectedStatuses.Remove(code); ApplyFilter(); }
-    private void ClearStatusSelection() { selectedStatuses.Clear(); ApplyFilter(); }
+
+    private string SearchTerm => string.Join(' ', searchText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    private static bool MatchesEmployeeSearch(string term, string id, string name, string englishName, string department) =>
+        term.Length == 0 ||
+        id.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+        name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+        englishName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+        department.Contains(term, StringComparison.OrdinalIgnoreCase);
+
+    private Task SelectQuarter(int quarter)
+    {
+        selectedQuarter = quarter;
+        return ChangeYear();
+    }
+
+    private Task ChangeYear()
+    {
+        startDate = endDate = null;
+        return Reload();
+    }
+
+    private Task ReloadFilters() => Reload();
+
+    private Task ClearFilter()
+    {
+        searchText = "";
+        selectedStatuses.Clear();
+        selectedStatuses.UnionWith(DefaultStatuses);
+        selectedYear = Today.Year;
+        selectedQuarter = QuarterOf(Today);
+        return ChangeYear();
+    }
+
+    private Task SetStatusFilter(string code, bool selected)
+    {
+        if (selected) selectedStatuses.Add(code); else selectedStatuses.Remove(code);
+        return ApplyStatusSelection();
+    }
+
+    private Task ClearStatusSelection()
+    {
+        selectedStatuses.Clear();
+        return ApplyStatusSelection();
+    }
+
+    private Task ApplyStatusSelection()
+    {
+        if (IncludesPresent && !loadedPresent) return Reload();
+        ApplyFilter();
+        return Task.CompletedTask;
+    }
     private void ToggleComments(long attendanceDailyId) =>
         expandedCommentDailyId = expandedCommentDailyId == attendanceDailyId ? null : attendanceDailyId;
     private void UpdateCommentCount(long id,int count)
@@ -478,9 +627,11 @@
         filteredItems=filteredItems.Select(item=>item.AttendanceDailyId==id?item with{CommentCount=count}:item).ToList();
     }
     private bool MatchesStatusFilter(AttendanceReviewItemDto item) => selectedStatuses.Count == 0 ||
-        (selectedStatuses.Contains("LATE") && item.CalculatedLateMinutes > 0) ||
-        (selectedStatuses.Contains("ABSENT") && item.CalculatedMissingMinutes > 0) ||
-        (selectedStatuses.Contains("REVIEW") && item.RequiresReview);
+        (selectedStatuses.Contains("LATE") && item.FinalLateMinutes > 0) ||
+        (selectedStatuses.Contains("ABSENT") && item.FinalMissingMinutes > 0) ||
+        (selectedStatuses.Contains("REVIEW") && item.RequiresReview) ||
+        (selectedStatuses.Contains("PRESENT") && item.FinalStatus == "PRESENT" &&
+            item.FinalLateMinutes == 0 && item.FinalMissingMinutes == 0);
     private void OpenDetail(AttendanceReviewItemDto item)
     {
         selectedItem = item; reviewNote = ""; actionError = null; selectedReviewIssueTypes.Clear();
@@ -490,6 +641,16 @@
     }
     private void CloseDetail() { if (!isSaving && !confirmOpen && !adjustmentOpen) { selectedItem = null; selectedReviewIssueTypes.Clear(); } }
 
+    private RenderFragment CalendarButton(AttendanceReviewItemDto item) => @<button type="button"
+        class="review-calendar-button" title="เปิดปฏิทินการมาทำงาน"
+        aria-label="@($"เปิดปฏิทินการมาทำงานของ {item.EmployeeName}")"
+        @onclick="() => calendarItem = item">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+            <rect x="3" y="5" width="18" height="16" rx="2" />
+            <path d="M7 3v4m10-4v4M3 10h18" />
+        </svg>
+    </button>;
+
     private void OpenAdjustment()
     {
         if (selectedItem is not { } item) return;
@@ -497,6 +658,8 @@
         originalAdjustmentEnd = item.AdjustedEndTime ?? (item.LastScanAt is { } last ? TimeOnly.FromDateTime(last) : null);
         adjustedStartText = FormatAdjustmentTime(originalAdjustmentStart);
         adjustedEndText = FormatAdjustmentTime(originalAdjustmentEnd);
+        adjustedLateMinutes = item.FinalLateMinutes;
+        adjustedMissingMinutes = item.FinalMissingMinutes;
         adjustmentMode = item.AdjustedStartTime.HasValue || item.FinalLateMinutes + item.FinalMissingMinutes == 0
             ? TimeAdjustmentMode : WaiveAdjustmentMode;
         adjustmentIssueTypes.Clear();
@@ -536,9 +699,15 @@
         adjustmentError = null;
         try
         {
-            var request = IsTimeAdjustment
-                ? new AdjustAttendanceRequest([], adjustmentReason.Trim(), AdjustedStartTime, AdjustedEndTime)
-                : new AdjustAttendanceRequest(adjustmentIssueTypes.ToArray(), adjustmentReason.Trim());
+            var reason = adjustmentReason.Trim();
+            var request = adjustmentMode switch
+            {
+                TimeAdjustmentMode => new AdjustAttendanceRequest([], reason, AdjustedStartTime, AdjustedEndTime),
+                MinuteAdjustmentMode => new AdjustAttendanceRequest([], reason,
+                    LateMinutes: adjustedLateMinutes == item.FinalLateMinutes ? null : adjustedLateMinutes,
+                    MissingMinutes: adjustedMissingMinutes == item.FinalMissingMinutes ? null : adjustedMissingMinutes),
+                _ => new AdjustAttendanceRequest(adjustmentIssueTypes.ToArray(), reason)
+            };
             using var response = await Http.PostAsJsonAsync(
                 $"api/attendance/reviews/daily/{item.AttendanceDailyId}/adjustment", request);
             if (!response.IsSuccessStatusCode)
@@ -548,7 +717,7 @@
                 return;
             }
             adjustmentOpen = false;
-            await Reload();
+            await Reload(preservePage: true);
             selectedItem = loadError is null
                 ? items.Find(record => record.AttendanceDailyId == item.AttendanceDailyId)
                 : null;
@@ -586,7 +755,7 @@
         {
             var response = await Http.PostAsJsonAsync($"api/attendance-calendar-events/reviews/{selectedEventReview.Id}/decision", new ReviewAttendanceCalendarEventRequest(eventPendingDecision, null));
             if (!response.IsSuccessStatusCode) { loadError = (await response.Content.ReadAsStringAsync()).Trim().Trim('"'); return; }
-            eventConfirmOpen = false; selectedEventReview = null; eventPendingDecision = ""; await Reload();
+            eventConfirmOpen = false; selectedEventReview = null; eventPendingDecision = ""; await Reload(preservePage: true);
         }
         catch (Exception exception) { loadError = $"บันทึกผลตรวจสอบ Event ไม่สำเร็จ: {exception.Message}"; }
         finally { isSaving = false; }
@@ -600,7 +769,7 @@
         {
             var response = await Http.PostAsJsonAsync($"api/attendance/reviews/{selectedItem.LatestResponse.Id}/decision", new ReviewAttendanceResponseRequest(pendingDecision, string.IsNullOrWhiteSpace(reviewNote) ? null : reviewNote.Trim(), selectedReviewIssueTypes.ToList()));
             if (!response.IsSuccessStatusCode) { actionError = (await response.Content.ReadAsStringAsync()).Trim().Trim('\"'); return; }
-            confirmOpen = false; selectedItem = null; selectedReviewIssueTypes.Clear(); await Reload();
+            confirmOpen = false; selectedItem = null; selectedReviewIssueTypes.Clear(); await Reload(preservePage: true);
         }
         catch (Exception exception) { actionError = $"บันทึกผลตรวจสอบไม่สำเร็จ: {exception.Message}"; }
         finally { isSaving = false; }
@@ -621,7 +790,12 @@
     }
     private async Task ClosePreview() { await RevokePreview(); previewFile = null; previewError = null; }
     private async Task RevokePreview() { if (!string.IsNullOrWhiteSpace(previewUrl)) await JS.InvokeVoidAsync("hrPreview.revokeObjectUrl", previewUrl); previewUrl = null; }
-    public async ValueTask DisposeAsync() => await RevokePreview();
+    public async ValueTask DisposeAsync()
+    {
+        reloadRequest?.Cancel();
+        reloadRequest = null;
+        await RevokePreview();
+    }
 
     private void SetReviewIssueType(string issueType, bool selected)
     {
@@ -632,20 +806,29 @@
     {
         "APPROVED" => "อนุมัติแล้ว",
         "REJECTED" => "ไม่อนุมัติ",
+        "AUTO_CLOSED" => "ปิดอัตโนมัติ",
         _ => "รอตรวจสอบ"
     };
     private static string IssueStatusClass(string status) => $"issue-{status.ToLowerInvariant()}";
 
-    private static string ResultText(AttendanceReviewItemDto item) { var parts = new List<string>(); if (item.CalculatedLateMinutes > 0) parts.Add($"มาสาย {item.CalculatedLateMinutes:N0} นาที"); if (item.CalculatedMissingMinutes > 0) parts.Add($"ขาดงาน {item.CalculatedMissingMinutes:N0} นาที"); return parts.Count == 0 ? "มาปกติ" : string.Join(", ", parts); }
-    private static string FinalResultText(AttendanceReviewItemDto item)
+    private static string ResultText(int lateMinutes, int missingMinutes)
     {
         var parts = new List<string>();
-        if (item.FinalLateMinutes > 0) parts.Add($"มาสาย {item.FinalLateMinutes:N0} นาที");
-        if (item.FinalMissingMinutes > 0) parts.Add($"ขาดงาน {item.FinalMissingMinutes:N0} นาที");
+        if (lateMinutes > 0) parts.Add($"มาสาย {lateMinutes:N0} นาที");
+        if (missingMinutes > 0) parts.Add($"ขาดงาน {missingMinutes:N0} นาที");
         return parts.Count == 0 ? "มาปกติ" : string.Join(", ", parts);
     }
-    private static string ResultClass(AttendanceReviewItemDto item) => item.CalculatedMissingMinutes > 0 ? "result-absent" : item.CalculatedLateMinutes > 0 ? "result-late" : "result-present";
-    private static string ResponseText(AttendanceResponseDto? response) => response?.Status switch { "SUBMITTED" => "มีข้อโต้แย้ง", "APPROVED" => "อนุมัติแล้ว", "PARTIALLY_APPROVED" => "อนุมัติบางส่วน", "REJECTED" => "ไม่อนุมัติ", _ => "ยังไม่มีข้อโต้แย้ง" };
+    private static string FinalResultClass(AttendanceReviewItemDto item) =>
+        item.FinalMissingMinutes > 0 ? "result-absent" : item.FinalLateMinutes > 0 ? "result-late" : "result-present";
+    private static string ResponseText(AttendanceResponseDto? response) => response?.Status switch
+    {
+        "SUBMITTED" => "มีข้อโต้แย้ง",
+        "APPROVED" => "อนุมัติแล้ว",
+        "PARTIALLY_APPROVED" => "อนุมัติบางส่วน",
+        "REJECTED" => "ไม่อนุมัติ",
+        "AUTO_CLOSED" => "ปิดอัตโนมัติ",
+        _ => "ยังไม่มีข้อโต้แย้ง"
+    };
     private static string ResponseClass(AttendanceResponseDto? response) => $"response-{response?.Status?.ToLowerInvariant() ?? "none"}";
     private static string DisplayTime(DateTime? value) => value?.ToString("HH:mm") ?? "-";
     private static string FormatFileSize(long bytes) => bytes >= 1048576 ? $"{bytes / 1048576d:0.##} MB" : $"{bytes / 1024d:0.##} KB";

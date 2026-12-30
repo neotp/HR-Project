@@ -1,0 +1,215 @@
+@implements IAsyncDisposable
+@inject IHttpClientFactory HttpClientFactory
+@inject IJSRuntime JS
+
+<div class="quota-preview-overlay @(Floating ? "floating-preview-layer" : null)" role="dialog"
+     aria-modal="@(Floating ? "false" : "true")" aria-labelledby="quota-preview-title" @onkeydown="HandleKey">
+    <section class="quota-preview-dialog @(IsExcel ? "excel-preview-dialog" : null) @(Floating ? "floating-preview floating-preview-attachment" : null)"
+             data-floating-preview="@(Floating ? "attachment" : null)">
+        <header data-window-drag="@(Floating ? "true" : null)">
+            <div><h2 id="quota-preview-title">ตัวอย่างไฟล์แนบ</h2><p>@FileName</p></div>
+            <div class="floating-preview-actions">
+                @if (Floating)
+                {
+                    <button type="button" class="floating-preview-expand" data-window-expand
+                            aria-label="ขยายตัวอย่างไฟล์แนบ" aria-pressed="false" title="ขยายตัวอย่างไฟล์แนบ"></button>
+                }
+                <button type="button" @ref="closeButton" aria-label="ปิดตัวอย่างไฟล์แนบ" @onclick="OnClose">×</button>
+            </div>
+        </header>
+        <div class="quota-preview-body">
+            @if (isLoading)
+            {
+                <p role="status">กำลังโหลดไฟล์แนบ…</p>
+            }
+            else if (objectUrl is not null)
+            {
+                <AttachmentPreviewContent Url="@objectUrl" ContentType="@contentType" FileName="@FileName" />
+            }
+            else if (previewText is not null || tables.Count > 0)
+            {
+                <div class="quota-preview-tools" role="group" aria-label="เครื่องมือดูตัวอย่าง">
+                    <button type="button" aria-label="ซูมออก" disabled="@(zoom <= 75)" @onclick="() => zoom -= 25">−</button>
+                    <output aria-live="polite">@zoom%</output>
+                    <button type="button" aria-label="ซูมเข้า" disabled="@(zoom >= 200)" @onclick="() => zoom += 25">+</button>
+                    <button type="button" @onclick="() => zoom = 100">ขนาดจริง</button>
+                    <small>@(tables.Count > 0 ? TablePreviewLimits : "แสดงข้อความบางส่วน")</small>
+                </div>
+                @if (tables.Count > 0)
+                {
+                    var table = tables[selectedTableIndex];
+                    var columnCount = table.ColumnCount;
+                    <div @key="table" class="quota-preview-table-scroll" tabindex="0" aria-label="ข้อมูลในตาราง">
+                        @if (columnCount == 0)
+                        {
+                            <p class="quota-preview-empty-table">ไม่มีข้อมูลในตาราง</p>
+                        }
+                        else
+                        {
+                            <table class="quota-preview-table @(IsExcel ? "excel-preview-table" : null)" aria-label="@table.Name" style="@TableStyle(table)">
+                                @if (table.ColumnWidths is { } widths)
+                                {
+                                    <colgroup>
+                                        <col style="width:3em" />
+                                        @foreach (var width in widths)
+                                        {
+                                            <col style="@($"width:{Em(width)}")" />
+                                        }
+                                    </colgroup>
+                                }
+                                <thead>
+                                    <tr>
+                                        <th scope="col">#</th>
+                                        @for (var column = 0; column < columnCount; column++)
+                                        {
+                                            <th scope="col">@((char)('A' + column))</th>
+                                        }
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var row in table.Rows)
+                                    {
+                                        <tr style="@(row.Height is > 0 and <= 409 ? $"height:{Em(row.Height.Value / 10.5)}" : null)">
+                                            <th scope="row">@row.Number</th>
+                                            @for (var column = 0; column < columnCount; column++)
+                                            {
+                                                var cell = column < row.Cells.Length ? row.Cells[column] : null;
+                                                if (cell?.Covered != true)
+                                                {
+                                                    <td class="@(cell?.Wrap == true ? "excel-wrap" : null)" colspan="@cell?.ColumnSpan" rowspan="@cell?.RowSpan"
+                                                        style="@cell?.Style" title="@(IsExcel ? cell?.Text : null)">@cell?.Text</td>
+                                                }
+                                            }
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <pre style="@ZoomStyle">@previewText</pre>
+                }
+            }
+            else
+            {
+                <p role="status">@message</p>
+            }
+        </div>
+        <footer class="@(IsExcel && tables.Count > 0 ? "excel-preview-footer" : null)">
+            @if (IsExcel && tables.Count > 0)
+            {
+                <div class="excel-sheet-tabs" role="group" aria-label="เลือกชีต Excel">
+                    @for (var index = 0; index < tables.Count; index++)
+                    {
+                        var sheetIndex = index;
+                        var selected = selectedTableIndex == sheetIndex;
+                        <button type="button" class="excel-sheet-tab" aria-pressed="@(selected ? "true" : "false")"
+                                @onclick="() => selectedTableIndex = sheetIndex">@tables[sheetIndex].Name</button>
+                    }
+                </div>
+            }
+            @if (fileBytes is not null)
+            {
+                <button type="button" class="btn btn-outline-primary" @onclick="Download">ดาวน์โหลดไฟล์</button>
+            }
+        </footer>
+        @if (Floating)
+        {
+            <span class="floating-preview-resize" data-window-resize aria-hidden="true"></span>
+        }
+    </section>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string FileName { get; set; } = string.Empty;
+    [Parameter] public byte[]? Content { get; set; }
+    [Parameter] public string? DownloadPath { get; set; }
+    [Parameter] public bool Floating { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private readonly CancellationTokenSource cancellation = new();
+    private ElementReference closeButton;
+    private bool isLoading = true;
+    private string contentType = "application/octet-stream";
+    private byte[]? fileBytes;
+    private string? objectUrl;
+    private string? previewText;
+    private IReadOnlyList<QuotaPreviewTable> tables = [];
+    private int selectedTableIndex;
+    private string message = "เปิดตัวอย่างไฟล์นี้ไม่ได้ กรุณาดาวน์โหลดเพื่อเปิดดู";
+    private int zoom = 100;
+    private bool IsExcel => Path.GetExtension(FileName).Equals(".xlsx", StringComparison.OrdinalIgnoreCase);
+    private string ZoomStyle => $"font-size: {zoom}%";
+    private string TableStyle(QuotaPreviewTable table) => table.ColumnWidths is { } widths
+        ? $"font-size:{(14d * zoom / 100).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}px;width:{Em(3 + widths.Sum())}"
+        : ZoomStyle;
+    private static string Em(double value) => $"{value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}em";
+    private string TablePreviewLimits => contentType == "text/csv"
+        ? $"แสดงสูงสุด {QuotaAttachmentTextPreview.MaxRows} แถว × {QuotaAttachmentTextPreview.MaxColumns} คอลัมน์"
+        : $"แสดงสูงสุด {QuotaAttachmentTextPreview.MaxRows} แถว × {QuotaAttachmentTextPreview.MaxColumns} คอลัมน์ ต่อชีต ({QuotaAttachmentTextPreview.MaxSheets} ชีตแรก)";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var token = cancellation.Token;
+        try
+        {
+            contentType = LeaveQuotaRequestAttachment.GetContentType(FileName) ?? contentType;
+            fileBytes = Content;
+            if (fileBytes is null && DownloadPath is not null)
+            {
+                using var http = HttpClientFactory.CreateClient("HrApiBackground");
+                fileBytes = await http.GetByteArrayAsync(DownloadPath, token);
+            }
+            if (fileBytes is null || token.IsCancellationRequested) return;
+
+            if (contentType.StartsWith("image/", StringComparison.Ordinal) || contentType == "application/pdf")
+            {
+                var url = await JS.InvokeAsync<string>("hrPreview.createObjectUrl", contentType, fileBytes);
+                if (token.IsCancellationRequested)
+                    await JS.InvokeVoidAsync("hrPreview.revokeObjectUrl", url);
+                else
+                    objectUrl = url;
+            }
+            else if (Path.GetExtension(FileName).ToLowerInvariant() is ".csv" or ".xlsx")
+            {
+                tables = QuotaAttachmentTextPreview.ReadTables(FileName, fileBytes);
+            }
+            else
+            {
+                var text = QuotaAttachmentTextPreview.Read(FileName, fileBytes);
+                previewText = string.IsNullOrWhiteSpace(text) ? null : text;
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (fileBytes is null)
+                message = "โหลดไฟล์แนบไม่สำเร็จ กรุณาลองอีกครั้ง";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await closeButton.FocusAsync();
+    }
+
+    private Task HandleKey(KeyboardEventArgs args) =>
+        args.Key == "Escape" ? OnClose.InvokeAsync() : Task.CompletedTask;
+
+    private Task Download() =>
+        JS.InvokeVoidAsync("hrDownload.downloadBytes", FileName, contentType, fileBytes).AsTask();
+
+    public async ValueTask DisposeAsync()
+    {
+        cancellation.Cancel();
+        cancellation.Dispose();
+        if (objectUrl is not null)
+            await JS.InvokeVoidAsync("hrPreview.revokeObjectUrl", objectUrl);
+    }
+}

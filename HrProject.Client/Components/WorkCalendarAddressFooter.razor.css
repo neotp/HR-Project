@@ -1,0 +1,28 @@
+.calendar-address-footer {
+    container-type: inline-size;
+    color: var(--accent, #001b80);
+    text-align: center;
+    font-family: Tahoma, "Leelawadee UI", "Noto Sans Thai", sans-serif;
+}
+
+.address-line {
+    font-size: 5.8pt;
+    font-size: clamp(3.5px, 1.02cqi, 5.8pt);
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+
+.address-line[lang="th"] {
+    font-size: 6.5pt;
+    font-size: clamp(4px, 1.15cqi, 6.5pt);
+}
+
+.address-line + .address-line {
+    margin-top: .85mm;
+    padding-top: .85mm;
+    border-top: .25mm solid var(--accent, #001b80);
+}
+
+.address-line strong + span {
+    margin-inline-start: .6em;
+}

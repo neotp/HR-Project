@@ -6,6 +6,8 @@ public sealed class EmployeeTaxDeductionDto
     public int EmployeeId { get; set; }
     public string EmployeeCode { get; set; } = string.Empty;
     public string EmployeeName { get; set; } = string.Empty;
+    public string EmployeeThaiName { get; set; } = string.Empty;
+    public string EmployeeEnglishName { get; set; } = string.Empty;
     public string Department { get; set; } = string.Empty;
     public int TaxYear { get; set; }
     public string Status { get; set; } = "DRAFT";
@@ -34,7 +36,64 @@ public sealed class EmployeeTaxDeductionDto
     public string Note { get; set; } = string.Empty;
     public DateTimeOffset? ConfirmedAt { get; set; }
     public DateTimeOffset? UpdatedAt { get; set; }
+    public string EmployerName { get; set; } = string.Empty;
+    public string TaxpayerId { get; set; } = string.Empty;
+    public string TaxpayerAddress { get; set; } = string.Empty;
+    public EmployeeTaxFormDetails? FormDetails { get; set; }
+    public IReadOnlyList<EmployeeTaxAttachment> Attachments { get; set; } = [];
+    public IReadOnlyList<EmployeeTaxAttachmentUpload>? NewAttachments { get; set; }
+    public IReadOnlyList<long>? RemovedAttachmentIds { get; set; }
 }
+
+public sealed class EmployeeTaxFormDetails
+{
+    public string TaxPaymentMethod { get; set; } = string.Empty;
+    public string SpecialTaxType { get; set; } = string.Empty;
+    public string MarriagePeriod { get; set; } = string.Empty;
+    public int? StudyingChildCount { get; set; }
+    public int? NonStudyingChildCount { get; set; }
+    public int? StandardChildDeductionCount { get; set; }
+    public EmployeeTaxParentDetails Father { get; set; } = new();
+    public EmployeeTaxParentDetails Mother { get; set; } = new();
+    public EmployeeTaxParentDetails SpouseFather { get; set; } = new();
+    public EmployeeTaxParentDetails SpouseMother { get; set; } = new();
+    public decimal SpouseLifeInsuranceAmount { get; set; }
+    public decimal AnnualLifeInsuranceAmount { get; set; }
+    public decimal AnnuityInsuranceAmount { get; set; }
+    public decimal NationalSavingsFundAmount { get; set; }
+    public decimal GovernmentPensionFundAmount { get; set; }
+    public decimal PrivateSchoolTeacherFundAmount { get; set; }
+    public decimal RmfAmount { get; set; }
+    public string RmfSeller { get; set; } = string.Empty;
+    public decimal LtfAmount { get; set; }
+    public string LtfSeller { get; set; } = string.Empty;
+    public decimal SsfAmount { get; set; }
+    public decimal SsfExtraAmount { get; set; }
+    public decimal ThaiEsgAmount { get; set; }
+    public decimal MortgageInterestAmount { get; set; }
+    public decimal MaternityExpenseAmount { get; set; }
+    public decimal EducationDonationAmount { get; set; }
+    public decimal PoliticalPartyDonationAmount { get; set; }
+    public decimal SocialEnterpriseInvestmentAmount { get; set; }
+    public decimal DisabledDependentDeductionAmount { get; set; }
+    public decimal TravelDeductionAmount { get; set; }
+    public decimal FirstHomeDeductionAmount { get; set; }
+    public decimal GeneralEReceiptAmount { get; set; }
+    public decimal OtopEReceiptAmount { get; set; }
+    public decimal ShopDeeMeeKuenAmount { get; set; }
+    public string OtherDonationDescription { get; set; } = string.Empty;
+}
+
+public sealed class EmployeeTaxParentDetails
+{
+    public string Name { get; set; } = string.Empty;
+    public string NationalId { get; set; } = string.Empty;
+    public bool ClaimsHealthInsurance { get; set; }
+    public decimal HealthInsuranceAmount { get; set; }
+}
+
+public sealed record EmployeeTaxAttachment(long Id, string FileName, long SizeBytes);
+public sealed record EmployeeTaxAttachmentUpload(string FileName, byte[] Content);
 
 public sealed record EmployeeTaxDeductionHistoryDto(
     long Id,

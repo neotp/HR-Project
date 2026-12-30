@@ -1,0 +1,74 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+
+<div @ref="Editor">
+    <div id="calendar-policy-label" class="policy-label">ข้อความข้อกำหนด</div>
+    <div class="policy-format-actions" role="group" aria-label="จัดรูปแบบข้อความข้อกำหนด">
+        <button type="button" data-format="b"><strong>ตัวหนา</strong></button>
+        <button type="button" data-format="i"><em>ตัวเอียง</em></button>
+        <button type="button" data-format="u"><u>ขีดเส้นใต้</u></button>
+        <button type="button" data-format="large">ตัวใหญ่</button>
+    </div>
+    <div class="policy-editor" contenteditable="true" role="textbox" aria-multiline="true"
+         aria-labelledby="calendar-policy-label" aria-describedby="calendar-policy-hint"></div>
+    <p id="calendar-policy-hint" class="policy-hint">เลือกข้อความแล้วกดจัดรูปแบบ กด Tab เพื่อย่อหน้า หรือกด Esc แล้ว Tab เพื่อไปช่องถัดไป</p>
+    <p class="policy-hint" role="status">@Message</p>
+</div>
+
+@code {
+    [Parameter] public string Value { get; set; } = string.Empty;
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+
+    private ElementReference Editor;
+    private IJSObjectReference? Module;
+    private DotNetObjectReference<WorkCalendarPolicyEditor>? Callback;
+    private string? Message;
+    private bool IsDisposed;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        var moduleUrl = Navigation.ToAbsoluteUri("js/work-calendar-policy-editor.js");
+        var module = await JS.InvokeAsync<IJSObjectReference>("import", moduleUrl.ToString());
+        if (IsDisposed)
+        {
+            await module.DisposeAsync();
+            return;
+        }
+        Module = module;
+        Callback = DotNetObjectReference.Create(this);
+        var initialHtml = WorkCalendarPolicyFormatting.Render((Value ?? string.Empty).Replace("|", "\n"));
+        await Module.InvokeVoidAsync("connect", Editor, initialHtml.Value, Callback);
+    }
+
+    [JSInvokable]
+    public async Task UpdatePolicy(string? value, string? error)
+    {
+        if (IsDisposed)
+            return;
+
+        Message = error switch
+        {
+            "selection" => "กรุณาเลือกข้อความที่ต้องการจัดรูปแบบ",
+            "length" => "บันทึกข้อความข้อกำหนดได้สูงสุด 3,000 ตัวอักษร รวมการจัดรูปแบบ",
+            _ => null
+        };
+        if (value is not null && value != Value)
+            await ValueChanged.InvokeAsync(value);
+        StateHasChanged();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        IsDisposed = true;
+        if (Module is not null)
+        {
+            await Module.InvokeVoidAsync("disconnect", Editor);
+            await Module.DisposeAsync();
+        }
+        Callback?.Dispose();
+    }
+}

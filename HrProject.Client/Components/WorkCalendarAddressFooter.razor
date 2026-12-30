@@ -1,0 +1,42 @@
+@{
+    var (thaiName, thaiAddress) = AddressParts(FooterThai, "เลขที่ ");
+    var (englishName, englishAddress) = AddressParts(FooterEnglish, "9 Pakin Building");
+}
+
+<footer class="calendar-address-footer">
+    @if (thaiName.Length > 0 || thaiAddress.Length > 0)
+    {
+        <div class="address-line" lang="th">
+            @if (thaiName.Length > 0) { <strong>@thaiName</strong> }
+            @if (thaiAddress.Length > 0) { <span>@thaiAddress</span> }
+        </div>
+    }
+    @if (englishName.Length > 0 || englishAddress.Length > 0)
+    {
+        <div class="address-line" lang="en">
+            @if (englishName.Length > 0) { <strong>@englishName</strong> }
+            @if (englishAddress.Length > 0) { <span>@englishAddress</span> }
+        </div>
+    }
+</footer>
+
+@code {
+    [Parameter] public string? FooterThai { get; set; }
+    [Parameter] public string? FooterEnglish { get; set; }
+    [Parameter] public int Year { get; set; }
+
+    private (string Name, string Address) AddressParts(string? value, string legacyAddressStart)
+    {
+        var text = (value ?? string.Empty)
+            .Replace("{{year_th}}", (Year + 543).ToString(System.Globalization.CultureInfo.InvariantCulture))
+            .Replace("{{year_en}}", Year.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            .Trim();
+        var lines = text.Split(['|', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (lines.Length > 1) return (lines[0], string.Join(" ", lines.Skip(1)));
+
+        var addressStart = text.IndexOf(legacyAddressStart, StringComparison.OrdinalIgnoreCase);
+        return addressStart > 0
+            ? (text[..addressStart].TrimEnd(), text[addressStart..])
+            : (string.Empty, lines.FirstOrDefault() ?? string.Empty);
+    }
+}

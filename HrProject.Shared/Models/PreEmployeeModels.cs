@@ -1,5 +1,7 @@
 namespace HrProject.Shared.Models;
 
+public sealed record EntraUserOption(string DisplayName, string? Mail, string? UserPrincipalName);
+
 public sealed record PreEmployeeSummaryDto(
     long Id,
     string EmployeeCode,
@@ -12,7 +14,10 @@ public sealed record PreEmployeeSummaryDto(
     string Position,
     string Status,
     DateTimeOffset CreatedAt,
-    bool DidNotStartWork);
+    bool DidNotStartWork)
+{
+    public DateOnly? StartDate { get; init; }
+}
 
 public sealed record PreEmployeeDto(
     long Id,
@@ -83,4 +88,7 @@ public sealed record SavePreEmployeeRequest(
     Employee? EmployeeData = null,
     string? Url = null);
 
-public sealed record ConvertPreEmployeeResult(long PreEmployeeId, long EmployeeId, string EmployeeCode);
+public sealed record ConvertPreEmployeeResult(long PreEmployeeId, long EmployeeId, string EmployeeCode)
+{
+    public LocalInitialCredentialsDto? LocalCredentials { get; init; }
+}

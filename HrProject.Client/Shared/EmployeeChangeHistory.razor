@@ -117,7 +117,7 @@
         builder.CloseElement();
     };
 
-    private static string FormatValue(string fieldKey, string? value, bool oldValue)
+    internal static string FormatValue(string fieldKey, string? value, bool oldValue)
     {
         if (fieldKey.Equals("profileImage", StringComparison.OrdinalIgnoreCase))
             return string.IsNullOrWhiteSpace(value) ? "ไม่มีรูปโปรไฟล์" : oldValue ? "รูปโปรไฟล์เดิม" : "รูปโปรไฟล์ใหม่";
@@ -150,6 +150,7 @@
         "PERSONAL_DOCUMENT_DELETED" => "ลบเอกสารส่วนตัว",
         "RECRUIT_DOCUMENT_LINK_ADDED" => "เพิ่มลิงก์เอกสาร Recruit",
         "RECRUIT_DOCUMENT_LINK_DELETED" => "ลบลิงก์เอกสาร Recruit",
+        "EMPLOYEE_PERSONAL_UPDATED" => "แก้ไขข้อมูลส่วนบุคคล",
         "EMPLOYEE_INTERNAL_UPDATED" => "แก้ไขข้อมูลภายในบริษัท",
         "EMPLOYEE_ACCOUNTING_UPDATED" => "แก้ไขข้อมูลทางบัญชี",
         "EMPLOYEE_WORK_UPDATED" => "แก้ไขประวัติการทำงาน",
@@ -183,9 +184,9 @@
         {
             var rows = System.Text.Json.JsonSerializer.Deserialize<List<EmployeeEducationItem>>(value ?? "[]", options) ?? [];
             if (rows.Count == 0) return "ไม่มีรายการ";
-            return string.Join("\n", rows.Select((row, index) =>
-                $"{index + 1}. {Part("ระดับ", row.Level)}, {Part("สถานศึกษา", row.Institution)}, " +
-                $"{Part("สาขา", row.Major)}, {Part("ปีที่จบ", row.GraduationYear)}"));
+            return string.Join("\n\n", rows.Select((row, index) =>
+                $"{index + 1}. {Part("ระดับ", row.Level)}\n{Part("สถานศึกษา", row.Institution)}\n" +
+                $"{Part("สาขา", row.Major)}\n{Part("ปีที่จบ", row.GraduationYear)}"));
         }
 
         using var json = System.Text.Json.JsonDocument.Parse(value ?? "[]");

@@ -244,14 +244,23 @@ public sealed class HikvisionAttendanceWorker(
         }
 
         const string mergeSql = """
-            INSERT INTO public.attendance_raw_scans
-                (source_system, source_employee_id, captured_at, source_status,
-                 device_name, device_no, source_payload)
-            SELECT source_system, source_employee_id, captured_at, source_status,
-                   device_name, device_no, source_payload
-            FROM attendance_import_stage
-            ON CONFLICT DO NOTHING
-            RETURNING source_employee_id, captured_at
+            WITH inserted AS (
+                INSERT INTO public.attendance_raw_scans
+                    (source_system, source_employee_id, captured_at, source_status,
+                     device_name, device_no, source_payload)
+                SELECT source_system, source_employee_id, captured_at, source_status,
+                       device_name, device_no, source_payload
+                FROM attendance_import_stage
+                ON CONFLICT DO NOTHING
+                RETURNING source_employee_id, captured_at
+            )
+            SELECT COALESCE(exact_match.employee_code, padded_match.employee_code), scan.captured_at
+            FROM inserted scan
+            LEFT JOIN public.employees exact_match ON exact_match.employee_code = scan.source_employee_id
+            LEFT JOIN public.employees padded_match ON exact_match.id IS NULL
+                AND scan.source_employee_id ~ '^[0-9]{1,6}$'
+                AND padded_match.employee_code = lpad(scan.source_employee_id, 6, '0')
+            WHERE exact_match.id IS NOT NULL OR padded_match.id IS NOT NULL
             """;
         await using var merge = new NpgsqlCommand(mergeSql, connection, transaction);
         await using (var reader = await merge.ExecuteReaderAsync(token))

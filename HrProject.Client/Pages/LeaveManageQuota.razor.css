@@ -1,5 +1,6 @@
 .btn-create { color: #fff; background: #ff6b35; border: 0; }
 .quota-page { display: flex; flex-direction: column; gap: 1.2rem; }
+.quota-year-filter small { color: #64748b; font-weight: 400; }
 .btn-create:hover:not(:disabled) { color: #fff; background: #e85a2a; }
 .btn-reset { color: #475569; background: #fff; border: 1px solid #cbd5e1; }
 .result-count { margin-left: auto; color: #64748b; font-size: .8rem; font-weight: 500; }
@@ -24,7 +25,7 @@
 .quota-avatar { display: grid; place-items: center; width: 3.2rem; height: 3.2rem; border-radius: 50%; color: #172554; background: #fff; font-size: 1.3rem; font-weight: 800; }
 .quota-profile-summary span, .quota-profile-summary p { color: #bfdbfe; }
 .quota-profile-summary h2, .quota-profile-summary p { margin: .1rem 0; }
-.quota-detail-search { display: grid; grid-template-columns: minmax(260px, 1fr) 2fr; gap: 1rem; }
+.quota-detail-search { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .quota-detail-search label { display: grid; gap: .4rem; color: #334155; font-size: .85rem; font-weight: 600; }
 .quota-detail-search input { min-height: 2.5rem; padding: .5rem .75rem; border: 1px solid #cbd5e1; border-radius: .45rem; font: inherit; }
 .quota-table th:nth-child(3), .quota-table th:nth-child(4), .quota-table td:nth-child(3), .quota-table td:nth-child(4) { text-align: center; }
@@ -59,7 +60,7 @@
 .delete-quota-actions { display: flex; justify-content: flex-end; gap: .75rem; margin-top: 1.25rem; }
 .btn-danger { color: #fff; background: #dc2626; border: 1px solid #dc2626; }
 .btn-danger:hover:not(:disabled) { background: #b91c1c; }
-@media (max-width: 640px) { .form-grid, .quota-search-grid { grid-template-columns: 1fr; }.full-width { grid-column: auto; } }
+@media (max-width: 640px) { .form-grid, .quota-search-grid, .quota-detail-search { grid-template-columns: 1fr; }.full-width { grid-column: auto; } }
 
 @media (min-width: 768px) {
     .quota-table th, .quota-employee-table th,

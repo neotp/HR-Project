@@ -194,7 +194,7 @@ public sealed class OutlookCalendarSyncService(
     private Dictionary<string, object?> BuildEvent(CalendarDocument document, string? transactionId)
     {
         var isPending = document.Status == "PENDING_APPROVAL";
-        var endTime = AddWorkingHours(document.StartTime, document.LeaveHours);
+        var endTime = AddWorkingHours(document.LeaveDate.ToDateTime(document.StartTime), document.LeaveHours);
         // Microsoft Graph expects a Gregorian calendar date. Formatting with the
         // active Thai culture converts 2026 to the Buddhist year 2569.
         var graphDate = document.LeaveDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
@@ -211,9 +211,9 @@ public sealed class OutlookCalendarSyncService(
             ["subject"] = $"[{(isPending ? "รออนุมัติ" : "อนุมัติแล้ว")}] {document.LeaveTypeName} - {document.DocumentNo}",
             ["body"] = new { contentType = "HTML", content = body },
             ["start"] = new { dateTime = $"{graphDate}T{document.StartTime:HH:mm:ss}", timeZone = TimeZone },
-            ["end"] = new { dateTime = $"{graphDate}T{endTime:HH:mm:ss}", timeZone = TimeZone },
+            ["end"] = new { dateTime = endTime.ToString("yyyy-MM-dd'T'HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture), timeZone = TimeZone },
             ["showAs"] = isPending ? "tentative" : "oof",
-            ["sensitivity"] = "private",
+            ["sensitivity"] = "normal",
             ["isReminderOn"] = false
         };
         if (!string.IsNullOrWhiteSpace(transactionId))
@@ -223,17 +223,17 @@ public sealed class OutlookCalendarSyncService(
 
     private string TimeZone => configuration["OutlookCalendar:TimeZone"] ?? "SE Asia Standard Time";
 
-    private static TimeOnly AddWorkingHours(TimeOnly start, decimal hours)
+    private static DateTime AddWorkingHours(DateTime start, decimal hours)
     {
         var remainingMinutes = (int)Math.Round(hours * 60m, MidpointRounding.AwayFromZero);
         var current = start;
-        var noon = new TimeOnly(12, 0);
-        var afternoon = new TimeOnly(13, 0);
+        var noon = start.Date.AddHours(12);
+        var afternoon = start.Date.AddHours(13);
         if (current >= noon && current < afternoon) current = afternoon;
 
         if (current < noon)
         {
-            var untilNoon = (int)(noon.ToTimeSpan() - current.ToTimeSpan()).TotalMinutes;
+            var untilNoon = (int)(noon - current).TotalMinutes;
             if (remainingMinutes <= untilNoon) return current.AddMinutes(remainingMinutes);
             remainingMinutes -= untilNoon;
             current = afternoon;

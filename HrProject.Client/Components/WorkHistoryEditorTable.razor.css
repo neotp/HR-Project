@@ -1,0 +1,12 @@
+.work-history-editor { width: 100%; min-width: 760px; border-collapse: collapse; }
+.work-history-editor th, .work-history-editor td { padding: .45rem; border-bottom: 1px solid #e2e8f0; font-size: .84rem; }
+.work-history-editor th { color: #475569; background: #f8fafc; font-size: .82rem; text-align: left; }
+.work-history-editor .work-history-period { min-width: 14.5rem; }
+.work-history-editor input, .work-history-editor select { width: 100%; min-height: 36px; padding: .4rem; border: 1px solid #cbd5e1; border-radius: .35rem; background: #fff; color: #1e293b; font: inherit; }
+.work-history-editor select { min-width: 7rem; }
+.work-history-editor input:disabled, .work-history-editor select:disabled { background: #e2e8f0; color: #64748b; }
+.work-history-editor .empty-row { color: #64748b; text-align: center; }
+.work-history-note { margin: 0; padding: .65rem; color: #475569; font-size: .85rem; }
+.work-history-note[role="alert"] { color: #b91c1c; }
+.work-history-retry, .work-history-remove { padding: .25rem .5rem; border: 1px solid #cbd5e1; border-radius: .35rem; background: #fff; color: #334155; }
+.work-history-remove { border-color: #fecaca; color: #dc2626; }

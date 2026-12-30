@@ -1,0 +1,249 @@
+@using System.Globalization
+@inject IHttpClientFactory HttpClientFactory
+@implements IDisposable
+
+<div class="calendar-overlay @(Floating ? "floating-preview-layer" : null)" role="dialog"
+     aria-modal="@(Floating ? "false" : "true")" aria-labelledby="@($"{calendarId}-title")" @onkeydown="HandleKey">
+    <section class="calendar-dialog @(Floating ? "floating-preview floating-preview-calendar" : null)"
+             data-floating-preview="@(Floating ? "calendar" : null)">
+        <header data-window-drag="@(Floating ? "true" : null)">
+            <div>
+                <h2 id="@($"{calendarId}-title")">ปฏิทินการมาทำงาน</h2>
+                <p>@EmployeeName</p>
+            </div>
+            <div class="floating-preview-actions">
+                @if (Floating)
+                {
+                    <button type="button" class="floating-preview-expand" data-window-expand
+                            aria-label="ขยายปฏิทิน" aria-pressed="false" title="ขยายปฏิทิน"></button>
+                }
+                <button type="button" class="close-calendar" aria-label="ปิดปฏิทิน" @ref="closeButton" @onclick="OnClose">×</button>
+            </div>
+        </header>
+        <div class="calendar-body">
+            <nav class="calendar-toolbar" aria-label="เลือกเดือน">
+                <button type="button" aria-label="เดือนก่อนหน้า" disabled="@(isLoading || month == EarliestMonth)" @onclick="() => MoveMonth(-1)">‹</button>
+                <strong aria-live="polite">@MonthNames[month.Month - 1] @month.Year</strong>
+                <button type="button" aria-label="เดือนถัดไป" disabled="@(isLoading || month == LatestMonth)" @onclick="() => MoveMonth(1)">›</button>
+                <button type="button" disabled="@(isLoading || month == CurrentMonth)" @onclick="() => LoadMonth(CurrentMonth)">เดือนปัจจุบัน</button>
+            </nav>
+            @if (isLoading)
+            {
+                <p role="status">กำลังโหลดปฏิทิน…</p>
+            }
+            else if (loadFailed)
+            {
+                <p role="alert">โหลดปฏิทินไม่สำเร็จ <button type="button" @onclick="() => LoadMonth(month)">ลองอีกครั้ง</button></p>
+            }
+            else
+            {
+                <div class="calendar-grid">
+                    @foreach (var label in Weekdays)
+                    {
+                        <span class="weekday">@label</span>
+                    }
+                    @for (var offset = 0; offset < (int)month.DayOfWeek; offset++)
+                    {
+                        <span class="empty-day" aria-hidden="true"></span>
+                    }
+                    @foreach (var day in days)
+                    {
+                        var status = DayStatus(day);
+                        var previewId = $"{calendarId}-{day.Date.DayNumber}";
+                        <div class="calendar-day @DayTone(day) @(selectedDay?.Date == day.Date ? "selected-day" : null)" @key="day.Date">
+                            <button type="button" class="day-heading" aria-current="@(day.Date == Today ? "date" : null)"
+                                    aria-pressed="@(selectedDay?.Date == day.Date ? "true" : "false")"
+                                    @onclick="() => selectedDay = day">
+                                <span class="day-number">@day.Date.Day</span>
+                                <span class="day-status">@status</span>
+                            </button>
+                            @if (day.Items.Count > 0)
+                            {
+                                var first = day.Items[0];
+                                <button type="button" class="day-item @ItemTone(first)" popovertarget="@previewId"
+                                        aria-haspopup="dialog" title="@($"{FormatTime(first.StartTime)} {first.Title}")">
+                                    <span>@FormatTime(first.StartTime)</span>
+                                    <strong>@first.Title</strong>
+                                </button>
+                                @if (day.Items.Count > 1)
+                                {
+                                    <button type="button" class="day-more" popovertarget="@previewId" aria-haspopup="dialog"
+                                            aria-label="@($"ดูใบลาและ Event ทั้งหมด {day.Items.Count} รายการ วันที่ {day.Date.Day}")">
+                                        +@(day.Items.Count - 1)
+                                    </button>
+                                }
+                                <section id="@previewId" class="day-popover" popover="auto" role="dialog"
+                                         aria-labelledby="@(previewId + "-title")" @onkeydown:stopPropagation>
+                                    <header>
+                                        <h3 id="@(previewId + "-title")">@FormatDate(day.Date)</h3>
+                                        <button type="button" popovertarget="@previewId" popovertargetaction="hide"
+                                                aria-label="ปิดรายการใบลาและ Event" autofocus>×</button>
+                                    </header>
+                                    @ItemCards(day.Items)
+                                </section>
+                            }
+                        </div>
+                    }
+                </div>
+                @if (selectedDay is { } detail)
+                {
+                    <section class="calendar-detail" aria-live="polite">
+                        <h3>@FormatDate(detail.Date)</h3>
+                        <p>@DayStatus(detail) @detail.HolidayName</p>
+                        @if (detail.CheckIn.HasValue || detail.CheckOut.HasValue)
+                        {
+                            <p>เข้า @FormatTime(detail.CheckIn) · ออก @FormatTime(detail.CheckOut)</p>
+                        }
+                        @if (detail.LateMinutes > 0 || detail.MissingMinutes > 0)
+                        {
+                            <p>มาสาย @detail.LateMinutes นาที · ขาดงาน @detail.MissingMinutes นาที</p>
+                        }
+                        @if (detail.Items.Count > 0)
+                        {
+                            @ItemCards(detail.Items)
+                        }
+                    </section>
+                }
+            }
+        </div>
+        @if (Floating)
+        {
+            <span class="floating-preview-resize" data-window-resize aria-hidden="true"></span>
+        }
+    </section>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string CalendarPath { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string EmployeeName { get; set; } = string.Empty;
+    [Parameter] public DateOnly? InitialDate { get; set; }
+    [Parameter] public bool ShowEventType { get; set; }
+    [Parameter] public bool Floating { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private static readonly string[] Weekdays = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
+    private static readonly string[] MonthNames = CultureInfo.GetCultureInfo("th-TH").DateTimeFormat.MonthNames;
+    private static readonly DateOnly EarliestMonth = new(2, 1, 1);
+    private static readonly DateOnly LatestMonth = new(9998, 12, 1);
+    private readonly DateOnly Today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7));
+    private readonly string calendarId = $"attendance-calendar-{Guid.NewGuid():N}";
+    private readonly CancellationTokenSource loadCancellation = new();
+    private DateOnly CurrentMonth => new(Today.Year, Today.Month, 1);
+    private DateOnly month;
+    private List<LeaveQuotaCalendarDay> days = [];
+    private LeaveQuotaCalendarDay? selectedDay;
+    private bool isLoading;
+    private bool loadFailed;
+    private ElementReference closeButton;
+
+    protected override Task OnInitializedAsync() =>
+        LoadMonth(InitialDate is { } date ? new DateOnly(date.Year, date.Month, 1) : CurrentMonth);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await closeButton.FocusAsync();
+    }
+
+    private Task HandleKey(KeyboardEventArgs key) =>
+        key.Key == "Escape" ? OnClose.InvokeAsync() : Task.CompletedTask;
+
+    private Task MoveMonth(int offset) => LoadMonth(month.AddMonths(offset));
+
+    private async Task LoadMonth(DateOnly target)
+    {
+        if (isLoading) return;
+        month = target;
+        selectedDay = null;
+        isLoading = true;
+        loadFailed = false;
+        try
+        {
+            using var http = HttpClientFactory.CreateClient("HrApiBackground");
+            days = await http.GetFromJsonAsync<List<LeaveQuotaCalendarDay>>(
+                $"{CalendarPath}?month={target:O}", loadCancellation.Token) ?? [];
+            selectedDay = days.FirstOrDefault(day => day.Date == InitialDate) ??
+                          days.FirstOrDefault(day => day.Date == Today) ?? days.FirstOrDefault();
+        }
+        catch (OperationCanceledException) when (loadCancellation.IsCancellationRequested)
+        {
+            // Closing the preview cancels its pending request.
+        }
+        catch (Exception)
+        {
+            loadFailed = true;
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        loadCancellation.Cancel();
+        loadCancellation.Dispose();
+    }
+
+    private static string DayStatus(LeaveQuotaCalendarDay day) =>
+        day.HolidayName is not null ? "วันหยุดนักขัตฤกษ์" :
+        !day.IsWorkDay ? "วันหยุด" :
+        day.AttendanceStatus switch
+        {
+            "PRESENT" => "มาปกติ",
+            "LATE" => "มาสาย",
+            "ABSENT" => "ขาดงาน",
+            "INCOMPLETE" => "ทำงานไม่ครบ",
+            "ON_LEAVE" or "LEAVE" => "ลา",
+            "IN_PROGRESS" => "ระหว่างวัน",
+            null => "ไม่มีข้อมูล",
+            _ => "รอตรวจสอบ"
+        };
+
+    private static string DayTone(LeaveQuotaCalendarDay day) =>
+        day.HolidayName is not null || !day.IsWorkDay ? "off-day" :
+        day.AttendanceStatus switch
+        {
+            "PRESENT" => "present-day",
+            "LATE" => "late-day",
+            "ABSENT" or "INCOMPLETE" => "absent-day",
+            _ => string.Empty
+        };
+
+    private static string ItemStatus(string status) => status switch
+    {
+        "APPROVED" => "อนุมัติแล้ว",
+        "PENDING" or "PENDING_APPROVAL" => "รออนุมัติ",
+        "PENDING_REVIEW" => "รอตรวจสอบ",
+        "EDIT_REQUESTED" => "ขอแก้ไข",
+        "CANCEL_REQUESTED" => "ขอยกเลิก",
+        _ => status
+    };
+
+    private static string ItemTone(LeaveQuotaCalendarItem item) => item switch
+    {
+        { Status: "PENDING" or "PENDING_APPROVAL" or "PENDING_REVIEW" or "EDIT_REQUESTED" } => "pending-item",
+        { Kind: "LEAVE" or "WORK_FROM_HOME" } => "teal-item",
+        _ => "blue-item"
+    };
+
+    private RenderFragment ItemCards(IReadOnlyList<LeaveQuotaCalendarItem> items) => @<ul class="day-cards">
+        @foreach (var item in items)
+        {
+            <li class="day-card @ItemTone(item)">
+                <span>
+                    @($"{FormatTime(item.StartTime)}–{FormatTime(item.EndTime)}")
+                    @if (ShowEventType && !string.IsNullOrWhiteSpace(item.EventTypeName))
+                    {
+                        <text> · @item.EventTypeName</text>
+                    }
+                </span>
+                <strong>@item.Title</strong>
+                <span>@ItemStatus(item.Status)</span>
+            </li>
+        }
+    </ul>;
+
+    private static string FormatDate(DateOnly date) => $"{date.Day} {MonthNames[date.Month - 1]} {date.Year}";
+
+    private static string FormatTime(TimeOnly? time) => time?.ToString("HH:mm", CultureInfo.InvariantCulture) ?? "–";
+}

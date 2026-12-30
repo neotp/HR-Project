@@ -31,6 +31,7 @@ public sealed class PageAvailabilityState : IDisposable
     public event Action? Changed;
 
     public bool IsLoaded { get; private set; }
+    public bool IsLocalPgsSalesPromoter { get; private set; }
     public IReadOnlyList<ApplicationPageAvailabilityDto> Pages => pages;
 
     public async Task EnsureLoadedAsync(CancellationToken cancellationToken = default)
@@ -81,6 +82,7 @@ public sealed class PageAvailabilityState : IDisposable
         pages = await httpClient.GetFromJsonAsync<List<ApplicationPageAvailabilityDto>>(
             "api/page-permissions/availability", cancellationToken) ?? [];
         currentAccess.Clear();
+        IsLocalPgsSalesPromoter = false;
         try
         {
             IReadOnlyList<CurrentPageAccessDto> accessResults;
@@ -104,6 +106,7 @@ public sealed class PageAvailabilityState : IDisposable
             }
             foreach (var pageAccess in accessResults)
                 currentAccess[pageAccess.PageKey] = pageAccess;
+            IsLocalPgsSalesPromoter = accessResults.Any(page => page.IsLocalPgsSalesPromoter);
         }
         catch
         {
@@ -156,11 +159,12 @@ public sealed class PageAvailabilityState : IDisposable
         var state = await authenticationStateProvider.GetAuthenticationStateAsync();
         var user = state.User;
         if (user.Identity?.IsAuthenticated != true) return "anonymous";
-        return user.FindFirst("employee_id")?.Value
+        var identity = user.FindFirst("employee_id")?.Value
             ?? user.FindFirst("oid")?.Value
             ?? user.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
             ?? user.Identity.Name
             ?? "authenticated";
+        return user.HasClaim("auth_source", "LOCAL") ? $"local:{identity}" : identity;
     }
 
     public ApplicationPageAvailabilityDto? FindClosedPage(string absoluteUri)

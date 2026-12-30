@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Net.Mail;
+using System.Text;
 using System.Text.Json;
 
 namespace HrProject.Api.Services;
@@ -9,6 +11,8 @@ public sealed class MicrosoftGraphMailService(
     IHttpClientFactory httpClientFactory,
     IConfiguration configuration)
 {
+    private const string SubjectPrefix = "[HRM]";
+
     public Task SendAsync(
         string senderEmail,
         string recipientEmail,
@@ -17,8 +21,28 @@ public sealed class MicrosoftGraphMailService(
         CancellationToken cancellationToken) =>
         SendAsync(senderEmail, [recipientEmail], subject, htmlBody, cancellationToken);
 
-    public async Task SendAsync(
+    public Task SendAsync(
         string senderEmail,
+        IReadOnlyCollection<string> recipientEmails,
+        string subject,
+        string htmlBody,
+        CancellationToken cancellationToken) =>
+        SendCoreAsync(senderEmail, null, recipientEmails, subject, htmlBody, cancellationToken);
+
+    internal Task SendFromAsync(
+        string mailboxEmail,
+        string senderEmail,
+        string recipientEmail,
+        string subject,
+        string htmlBody,
+        CancellationToken cancellationToken) =>
+        string.Equals(mailboxEmail, senderEmail, StringComparison.OrdinalIgnoreCase)
+            ? SendAsync(senderEmail, recipientEmail, subject, htmlBody, cancellationToken)
+            : SendCoreAsync(mailboxEmail, senderEmail, [recipientEmail], subject, htmlBody, cancellationToken);
+
+    private async Task SendCoreAsync(
+        string mailboxEmail,
+        string? fromEmail,
         IReadOnlyCollection<string> recipientEmails,
         string subject,
         string htmlBody,
@@ -57,19 +81,24 @@ public sealed class MicrosoftGraphMailService(
 
         using var request = new HttpRequestMessage(
             HttpMethod.Post,
-            $"https://graph.microsoft.com/v1.0/users/{Uri.EscapeDataString(senderEmail)}/sendMail");
+            $"https://graph.microsoft.com/v1.0/users/{Uri.EscapeDataString(mailboxEmail)}/sendMail");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-        request.Content = JsonContent.Create(new
-        {
-            message = new
+        var prefixedSubject = subject.StartsWith(SubjectPrefix, StringComparison.OrdinalIgnoreCase)
+            ? subject
+            : $"{SubjectPrefix} {subject}";
+        request.Content = fromEmail is null
+            ? JsonContent.Create(new
             {
-                subject,
-                body = new { contentType = "HTML", content = htmlBody },
-                toRecipients = recipients.Select(address =>
-                    new { emailAddress = new { address } }).ToArray()
-            },
-            saveToSentItems = true
-        });
+                message = new
+                {
+                    subject = prefixedSubject,
+                    body = new { contentType = "HTML", content = htmlBody },
+                    toRecipients = recipients.Select(address =>
+                        new { emailAddress = new { address } }).ToArray()
+                },
+                saveToSentItems = true
+            })
+            : CreateMimeContent(fromEmail, recipients, prefixedSubject, htmlBody);
 
         using var sendResponse = await client.SendAsync(request, cancellationToken);
         if (!sendResponse.IsSuccessStatusCode)
@@ -79,6 +108,39 @@ public sealed class MicrosoftGraphMailService(
             throw new InvalidOperationException(
                 $"Microsoft Graph ส่งอีเมลไม่สำเร็จ ({(int)sendResponse.StatusCode}): {safeDetail}");
         }
+    }
+
+    private static StringContent CreateMimeContent(
+        string fromEmail, string[] recipients, string subject, string htmlBody)
+    {
+        var from = new MailAddress(fromEmail).Address;
+        var to = string.Join(",\r\n ", recipients.Select(address => $"<{new MailAddress(address).Address}>"));
+        var body = Convert.ToBase64String(Encoding.UTF8.GetBytes(htmlBody), Base64FormattingOptions.InsertLineBreaks);
+        var mime = string.Join("\r\n", $"From: <{from}>", $"To: {to}", $"Subject: {EncodeMimeSubject(subject)}",
+            "MIME-Version: 1.0", "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", body, "");
+        return new StringContent(Convert.ToBase64String(Encoding.UTF8.GetBytes(mime)), Encoding.ASCII, "text/plain");
+    }
+
+    private static string EncodeMimeSubject(string subject)
+    {
+        // Keep each RFC 2047 encoded word below 75 characters without splitting Unicode characters.
+        const int maxBytesPerWord = 42;
+        var words = new List<string>();
+        var word = new StringBuilder();
+        var byteCount = 0;
+        foreach (var rune in subject.EnumerateRunes())
+        {
+            if (byteCount + rune.Utf8SequenceLength > maxBytesPerWord)
+            {
+                words.Add($"=?UTF-8?B?{Convert.ToBase64String(Encoding.UTF8.GetBytes(word.ToString()))}?=");
+                word.Clear();
+                byteCount = 0;
+            }
+            word.Append(rune.ToString());
+            byteCount += rune.Utf8SequenceLength;
+        }
+        words.Add($"=?UTF-8?B?{Convert.ToBase64String(Encoding.UTF8.GetBytes(word.ToString()))}?=");
+        return string.Join("\r\n ", words);
     }
 
     public static string BuildBody(

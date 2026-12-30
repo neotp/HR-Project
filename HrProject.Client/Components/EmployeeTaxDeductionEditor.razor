@@ -11,7 +11,7 @@
         </div>
         <div class="tax-heading-actions">
             <label>ปีภาษี
-                <SearchableSelect><select value="@selectedYear" @onchange="ChangeYear">
+                <SearchableSelect><select value="@selectedYear" disabled="@(isLoading || isSaving || isCopyingPrevious || isReadingFiles || isEditingConfirmed)" @onchange="ChangeYear">
                     @foreach (var year in years)
                     {
                         <option value="@year">@year</option>
@@ -24,6 +24,14 @@
                     @(model.Status == "CONFIRMED" ? "ยืนยันแล้ว" : model.Id is null ? "ยังไม่บันทึก" : "แบบร่าง")
                 </span>
             }
+            @if (!IsCurrentYear && model is not null && !isLoading && error is null)
+            {
+                <span class="tax-status read-only">ดูได้อย่างเดียว</span>
+            }
+            @if (CanManage && IsCurrentYear && IsConfirmed && !isEditingConfirmed && !isLoading && error is null)
+            {
+                <button type="button" class="tax-primary" disabled="@isSaving" @onclick="BeginConfirmedEdit">แก้ไขข้อมูล</button>
+            }
         </div>
     </div>
 
@@ -35,68 +43,52 @@
     {
         <div class="tax-message error">@error</div>
     }
-    else if (model is not null)
+    else if (model is not null && editContext is not null)
     {
         @if (!string.IsNullOrWhiteSpace(message))
         {
             <div class="tax-message success">@message</div>
         }
 
-        <fieldset disabled="@(!IsOwner || isSaving)">
-            <div class="tax-section">
-                <h3>ข้อมูลครอบครัวและผู้มีอุปการะ</h3>
-                <div class="tax-grid">
-                    <label>สถานภาพการสมรส
-                        <SearchableSelect><select @bind="model.MaritalStatus"><option value="">-- เลือก --</option><option>โสด</option><option>สมรส</option><option>หย่า</option><option>หม้าย</option></select></SearchableSelect>
-                    </label>
-                    <label>การจดทะเบียนสมรส
-                        <SearchableSelect><select @bind="marriageRegistered"><option value="">-- ไม่ระบุ --</option><option value="true">จดทะเบียน</option><option value="false">ไม่ได้จดทะเบียน</option></select></SearchableSelect>
-                    </label>
-                    <label>ชื่อ-นามสกุลคู่สมรส<input @bind="model.SpouseName" /></label>
-                    <label>คู่สมรสมีเงินได้
-                        <SearchableSelect><select @bind="spouseHasIncome"><option value="">-- ไม่ระบุ --</option><option value="true">มีเงินได้</option><option value="false">ไม่มีเงินได้</option></select></SearchableSelect>
-                    </label>
-                    <label>เลขบัตรประชาชนคู่สมรส<input @bind="model.SpouseNationalId" maxlength="13" /></label>
-                    <label>จำนวนบุตรทั้งหมด (คน)<input type="number" min="0" @bind="model.ChildCount" /></label>
-                    <label>บุตรคนที่ 2 เป็นต้นไปที่เกิดตั้งแต่ปี 2561 (คน)<input type="number" min="0" @bind="model.ChildBornFrom2018Count" /></label>
-                    <label>ผู้พิการหรือทุพพลภาพในอุปการะ (คน)<input type="number" min="0" @bind="model.DisabledDependentCount" /></label>
-                </div>
-                <div class="tax-check-grid">
-                    <label><input type="checkbox" @bind="model.SupportsFather" /> อุปการะบิดา</label>
-                    <label><input type="checkbox" @bind="model.SupportsMother" /> อุปการะมารดา</label>
-                    <label><input type="checkbox" @bind="model.SupportsSpouseFather" /> อุปการะบิดาคู่สมรส</label>
-                    <label><input type="checkbox" @bind="model.SupportsSpouseMother" /> อุปการะมารดาคู่สมรส</label>
-                </div>
-            </div>
+        @if (!string.IsNullOrWhiteSpace(saveError))
+        {
+            <div class="tax-message error" role="alert">@saveError</div>
+        }
 
-            <div class="tax-section">
-                <h3>จำนวนเงินที่แจ้ง (บาท)</h3>
-                <div class="tax-grid">
-                    <label>เบี้ยประกันชีวิต<input type="number" min="0" step="0.01" @bind="model.LifeInsuranceAmount" /></label>
-                    <label>เบี้ยประกันสุขภาพตนเอง<input type="number" min="0" step="0.01" @bind="model.HealthInsuranceAmount" /></label>
-                    <label>เบี้ยประกันสุขภาพบิดามารดา<input type="number" min="0" step="0.01" @bind="model.ParentHealthInsuranceAmount" /></label>
-                    <label>กองทุนสำรองเลี้ยงชีพ<input type="number" min="0" step="0.01" @bind="model.ProvidentFundAmount" /></label>
-                    <label>กองทุนเพื่อการเกษียณ<input type="number" min="0" step="0.01" @bind="model.RetirementFundAmount" /></label>
-                    <label>ประกันสังคม<input type="number" min="0" step="0.01" @bind="model.SocialSecurityAmount" /></label>
-                    <label>เงินลงทุนที่ใช้สิทธิลดหย่อน<input type="number" min="0" step="0.01" @bind="model.InvestmentDeductionAmount" /></label>
-                    <label>เงินบริจาค<input type="number" min="0" step="0.01" @bind="model.DonationAmount" /></label>
-                    <label>รายการลดหย่อนอื่น<input @bind="model.OtherDeductionDescription" /></label>
-                    <label>จำนวนเงินรายการอื่น<input type="number" min="0" step="0.01" @bind="model.OtherDeductionAmount" /></label>
-                </div>
-                <label class="tax-note">หมายเหตุ<textarea rows="3" @bind="model.Note"></textarea></label>
+        @if (CanEdit && years.Contains(CurrentYear - 1))
+        {
+            <div class="tax-copy-actions">
+                <button class="tax-secondary" type="button" disabled="@(isSaving || isCopyingPrevious || isReadingFiles)" @onclick="CopyPreviousYear">
+                    @(isCopyingPrevious ? "กำลังคัดลอก..." : "คัดลอกข้อมูลจากปีก่อน")
+                </button>
             </div>
-        </fieldset>
+        }
+
+        <CascadingValue Value="@editContext" @key="editContext">
+            <EmployeeTaxDeductionFields Model="@model" Disabled="@(!CanEdit || isSaving || isCopyingPrevious)"
+                                        ReadOnly="@(!IsCurrentYear)"
+                                        ReadingAttachmentsChanged="@((bool reading) => isReadingFiles = reading)" />
+        </CascadingValue>
 
         <div class="tax-footer">
             <div class="tax-timestamp">
                 @if (model.UpdatedAt is not null) { <span>แก้ไขล่าสุด @FormatDateTime(model.UpdatedAt)</span> }
                 @if (model.ConfirmedAt is not null) { <span>ยืนยันล่าสุด @FormatDateTime(model.ConfirmedAt)</span> }
             </div>
-            @if (IsOwner)
+            @if (CanEdit)
             {
                 <div class="tax-buttons">
-                    <button class="tax-secondary" disabled="@isSaving" @onclick="() => Save(false)">บันทึกแบบร่าง</button>
-                    <button class="tax-primary" disabled="@isSaving" @onclick="() => Save(true)">@(isSaving ? "กำลังบันทึก..." : "ยืนยันข้อมูล")</button>
+                    @if (isEditingConfirmed)
+                    {
+                        <button class="tax-secondary" type="button" disabled="@(isSaving || isCopyingPrevious || isReadingFiles)" @onclick="LoadData">ยกเลิกการแก้ไข</button>
+                    }
+                    else
+                    {
+                        <button class="tax-secondary" type="button" disabled="@(isSaving || isCopyingPrevious || isReadingFiles)" @onclick="() => Save(false)">บันทึกแบบร่าง</button>
+                    }
+                    <button class="tax-primary" type="button" disabled="@(isSaving || isCopyingPrevious || isReadingFiles)" @onclick="() => Save(true)">
+                        @(isSaving ? "กำลังบันทึก..." : isEditingConfirmed ? "บันทึกและยืนยันใหม่" : "ยืนยันข้อมูล")
+                    </button>
                 </div>
             }
         </div>
@@ -116,33 +108,31 @@
 
 @code {
     [Parameter, EditorRequired] public int EmployeeId { get; set; }
-    [Parameter] public bool IsOwner { get; set; }
+    [Parameter] public bool CanManage { get; set; }
 
     private EmployeeTaxDeductionDto? model;
+    private EditContext? editContext;
     private List<EmployeeTaxDeductionHistoryDto> history = [];
     private List<int> years = [];
-    private int selectedYear = DateTime.Today.Year;
+    private int selectedYear = CurrentYear;
     private int loadedEmployeeId;
     private bool isLoading = true;
     private bool isSaving;
+    private bool isCopyingPrevious;
+    private bool isReadingFiles;
+    private bool isEditingConfirmed;
+    private bool IsConfirmed => model?.Status == "CONFIRMED";
+    private static int CurrentYear => LeaveDateRules.BangkokToday.Year;
+    private bool IsCurrentYear => selectedYear == CurrentYear;
+    private bool CanEdit => CanManage && IsCurrentYear && (!IsConfirmed || isEditingConfirmed);
     private string? error;
+    private string? saveError;
     private string? message;
-    private string marriageRegistered
-    {
-        get => model?.IsMarriageRegistered?.ToString().ToLowerInvariant() ?? string.Empty;
-        set { if (model is not null) model.IsMarriageRegistered = ParseNullableBool(value); }
-    }
-    private string spouseHasIncome
-    {
-        get => model?.SpouseHasIncome?.ToString().ToLowerInvariant() ?? string.Empty;
-        set { if (model is not null) model.SpouseHasIncome = ParseNullableBool(value); }
-    }
-
     protected override async Task OnParametersSetAsync()
     {
         if (EmployeeId == loadedEmployeeId) return;
         loadedEmployeeId = EmployeeId;
-        selectedYear = DateTime.Today.Year;
+        selectedYear = CurrentYear;
         await LoadYearsAndData();
     }
 
@@ -160,13 +150,15 @@
 
     private async Task LoadData()
     {
-        isLoading = true; error = null; message = null;
+        isLoading = true; error = null; saveError = null; message = null;
+        isEditingConfirmed = false;
         try
         {
             var dataTask = Http.GetFromJsonAsync<EmployeeTaxDeductionDto>($"api/employee-tax-deductions/employee/{EmployeeId}?year={selectedYear}");
             var historyTask = Http.GetFromJsonAsync<List<EmployeeTaxDeductionHistoryDto>>($"api/employee-tax-deductions/employee/{EmployeeId}/{selectedYear}/history");
             await Task.WhenAll(dataTask, historyTask);
             model = await dataTask;
+            editContext = model is null ? null : new EditContext(model);
             history = await historyTask ?? [];
         }
         catch (HttpRequestException ex) { error = $"โหลดข้อมูลค่าลดหย่อนไม่สำเร็จ (HTTP {(int?)ex.StatusCode})"; }
@@ -175,28 +167,123 @@
 
     private async Task ChangeYear(ChangeEventArgs args)
     {
+        if (isLoading || isSaving || isCopyingPrevious || isReadingFiles || isEditingConfirmed) return;
         if (int.TryParse(args.Value?.ToString(), out var year)) { selectedYear = year; await LoadData(); }
+    }
+
+    private void BeginConfirmedEdit()
+    {
+        if (!CanManage || !IsCurrentYear || !IsConfirmed || isSaving) return;
+        isEditingConfirmed = true;
+        message = null;
+        saveError = null;
+    }
+
+    private async Task CopyPreviousYear()
+    {
+        var target = model;
+        var employeeId = EmployeeId;
+        var previousYear = CurrentYear - 1;
+        if (target is null || !CanEdit || isLoading || isSaving || isCopyingPrevious || isReadingFiles ||
+            !years.Contains(previousYear)) return;
+
+        isCopyingPrevious = true;
+        message = null;
+        saveError = null;
+        try
+        {
+            if (!await JS.InvokeAsync<bool>("confirm",
+                $"นำข้อมูลปี {previousYear} มาแทนค่าที่กรอกในฟอร์มปี {selectedYear} ตอนนี้หรือไม่? ระบบจะยังไม่บันทึก")) return;
+
+            var previous = await Http.GetFromJsonAsync<EmployeeTaxDeductionDto>(
+                $"api/employee-tax-deductions/employee/{employeeId}?year={previousYear}");
+            if (EmployeeId != employeeId || !ReferenceEquals(model, target) || !CanEdit) return;
+            if (previous?.Id is null)
+            {
+                years.Remove(previousYear);
+                saveError = $"ไม่พบข้อมูลค่าลดหย่อนปี {previousYear}";
+                return;
+            }
+
+            CopyFormValues(previous, target);
+            editContext = new EditContext(target);
+            message = $"เติมข้อมูลจากปี {previousYear} แล้ว กรุณาตรวจสอบก่อนบันทึก";
+        }
+        catch (HttpRequestException ex)
+        {
+            if (EmployeeId == employeeId && ReferenceEquals(model, target))
+                saveError = $"คัดลอกข้อมูลไม่สำเร็จ (HTTP {(int?)ex.StatusCode})";
+        }
+        finally { isCopyingPrevious = false; }
+    }
+
+    private static void CopyFormValues(EmployeeTaxDeductionDto source, EmployeeTaxDeductionDto target)
+    {
+        target.MaritalStatus = source.MaritalStatus;
+        target.IsMarriageRegistered = source.IsMarriageRegistered;
+        target.SpouseName = source.SpouseName;
+        target.SpouseHasIncome = source.SpouseHasIncome;
+        target.SpouseNationalId = source.SpouseNationalId;
+        target.ChildCount = source.ChildCount;
+        target.ChildBornFrom2018Count = source.ChildBornFrom2018Count;
+        target.DisabledDependentCount = source.DisabledDependentCount;
+        target.SupportsFather = source.SupportsFather;
+        target.SupportsMother = source.SupportsMother;
+        target.SupportsSpouseFather = source.SupportsSpouseFather;
+        target.SupportsSpouseMother = source.SupportsSpouseMother;
+        target.LifeInsuranceAmount = source.LifeInsuranceAmount;
+        target.HealthInsuranceAmount = source.HealthInsuranceAmount;
+        target.ParentHealthInsuranceAmount = source.ParentHealthInsuranceAmount;
+        target.ProvidentFundAmount = source.ProvidentFundAmount;
+        target.RetirementFundAmount = source.RetirementFundAmount;
+        target.SocialSecurityAmount = source.SocialSecurityAmount;
+        target.InvestmentDeductionAmount = source.InvestmentDeductionAmount;
+        target.DonationAmount = source.DonationAmount;
+        target.OtherDeductionDescription = source.OtherDeductionDescription;
+        target.OtherDeductionAmount = source.OtherDeductionAmount;
+        target.Note = source.Note;
+        var paymentMethod = target.FormDetails?.TaxPaymentMethod ?? string.Empty;
+        target.FormDetails = source.FormDetails ?? new();
+        target.FormDetails.TaxPaymentMethod = paymentMethod;
     }
 
     private async Task Save(bool confirm)
     {
-        if (model is null || !IsOwner || isSaving) return;
-        if (confirm && !await JS.InvokeAsync<bool>("confirm", $"ยืนยันข้อมูลค่าลดหย่อนภาษีปี {selectedYear} ใช่หรือไม่?")) return;
-        isSaving = true; error = null; message = null;
+        if (model is null || !CanEdit || isSaving || isCopyingPrevious || isReadingFiles || editContext is null || (!confirm && IsConfirmed)) return;
+        saveError = null;
+        message = null;
+        if (!editContext.Validate())
+        {
+            saveError = "กรุณาตรวจสอบช่องตัวเลขที่กรอกก่อนบันทึก";
+            return;
+        }
+
+        isSaving = true;
         try
         {
-            var response = confirm
+            if (confirm && !await JS.InvokeAsync<bool>("confirm",
+                $"ขอรับรองว่าข้อมูลค่าลดหย่อนภาษีปี {selectedYear} ที่แจ้งเป็นความจริง ยืนยันการส่งข้อมูลให้ HR หรือไม่?")) return;
+            using var response = confirm
                 ? await Http.PostAsJsonAsync($"api/employee-tax-deductions/employee/{EmployeeId}/{selectedYear}/confirm", model)
                 : await Http.PutAsJsonAsync($"api/employee-tax-deductions/employee/{EmployeeId}/{selectedYear}", model);
-            if (!response.IsSuccessStatusCode) { error = await response.Content.ReadAsStringAsync(); return; }
+            if (!response.IsSuccessStatusCode) { saveError = (await response.Content.ReadAsStringAsync()).Trim('"'); return; }
             model = await response.Content.ReadFromJsonAsync<EmployeeTaxDeductionDto>() ?? model;
-            history = await Http.GetFromJsonAsync<List<EmployeeTaxDeductionHistoryDto>>($"api/employee-tax-deductions/employee/{EmployeeId}/{selectedYear}/history") ?? [];
-            message = confirm ? "ยืนยันข้อมูลเรียบร้อยแล้ว" : "บันทึกแบบร่างเรียบร้อยแล้ว";
+            editContext = new EditContext(model);
+            message = isEditingConfirmed ? "บันทึกและยืนยันข้อมูลที่แก้ไขเรียบร้อยแล้ว" :
+                confirm ? "ยืนยันข้อมูลเรียบร้อยแล้ว" : "บันทึกแบบร่างเรียบร้อยแล้ว";
+            isEditingConfirmed = false;
+            try
+            {
+                history = await Http.GetFromJsonAsync<List<EmployeeTaxDeductionHistoryDto>>($"api/employee-tax-deductions/employee/{EmployeeId}/{selectedYear}/history") ?? [];
+            }
+            catch (HttpRequestException)
+            {
+                saveError = "บันทึกข้อมูลแล้ว แต่โหลดประวัติการบันทึกล่าสุดไม่สำเร็จ";
+            }
         }
-        catch (HttpRequestException ex) { error = $"บันทึกข้อมูลไม่สำเร็จ (HTTP {(int?)ex.StatusCode})"; }
+        catch (HttpRequestException ex) { saveError = $"บันทึกข้อมูลไม่สำเร็จ (HTTP {(int?)ex.StatusCode})"; }
         finally { isSaving = false; }
     }
 
-    private static bool? ParseNullableBool(string value) => value == "true" ? true : value == "false" ? false : null;
     private static string FormatDateTime(DateTimeOffset? value) => value?.ToLocalTime().ToString("dd/MM/yyyy HH:mm") ?? "-";
 }

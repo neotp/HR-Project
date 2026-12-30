@@ -1,0 +1,23 @@
+.bonus-deduction-card { margin-top: 1.25rem; padding: 1rem; border: 1px solid #fdba74; border-radius: .65rem; background: #fff7ed; }
+.bonus-deduction-heading { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; margin-bottom: 1rem; }
+.bonus-deduction-heading h3 { margin: 0; color: #9a3412; font-size: 1rem; }
+.bonus-deduction-heading p { margin: .2rem 0 0; color: #9a3412; font-size: .78rem; }
+.bonus-override-badge { padding: .3rem .55rem; border-radius: 999px; color: #7c2d12; background: #fed7aa; font-size: .72rem; font-weight: 700; }
+.bonus-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .85rem 1rem; }
+.bonus-form-grid :is(label, .bonus-field) { display: flex; flex-direction: column; gap: .35rem; color: #7c2d12; font-size: .82rem; font-weight: 700; }
+.bonus-form-grid :is(input[type="number"], textarea) { box-sizing: border-box; width: 100%; min-width: 0; padding: .55rem .65rem; border: 1px solid #fdba74; border-radius: .4rem; background: #fff; font: inherit; }
+.bonus-form-grid input[type="number"] { min-height: 2.5rem; }
+.bonus-form-grid :is(input, textarea):disabled { color: #64748b; background: #f1f5f9; }
+.bonus-form-grid .bonus-check { flex-direction: row; align-items: center; padding: .65rem; border: 1px solid #fed7aa; border-radius: .4rem; background: #fff; }
+.bonus-waive-toggle, .bonus-waive-fields, .bonus-reason { grid-column: 1 / -1; }
+.bonus-waive-fields { display: grid; grid-template-columns: minmax(0, 1fr) 9rem; gap: .85rem 1rem; }
+.bonus-waive-fields label { min-width: 0; }
+.bonus-waive-reason { display: grid; align-content: start; gap: .35rem; min-width: 0; }
+.bonus-waive-reason ::deep .searchable-select-control input { min-height: 2.5rem; }
+.bonus-waive-reason ::deep .searchable-select-control input:not(:focus) { border-color: #fdba74; }
+.bonus-waive-reason ::deep .searchable-select-control input:disabled { background: #f1f5f9; }
+.bonus-actions { display: flex; justify-content: flex-end; margin-top: .85rem; }
+.state-message { padding: .65rem; color: #64748b; }
+.state-message.error { color: #b91c1c; }
+.bonus-save-message { color: #166534; }
+@media (max-width: 720px) { .bonus-form-grid, .bonus-waive-fields { grid-template-columns: minmax(0, 1fr); } }

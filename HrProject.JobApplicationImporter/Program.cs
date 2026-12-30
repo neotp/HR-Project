@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Configuration;
+using Npgsql;
 
 const string userSecretsId = "HrProject.Api-LocalDevelopment";
 
@@ -31,6 +32,13 @@ try
         if (string.IsNullOrWhiteSpace(connectionString))
             throw new InvalidOperationException(
                 "ไม่พบ ConnectionStrings:HrDatabase กรุณาตั้ง User Secret หรือ Environment Variable ConnectionStrings__HrDatabase");
+
+        var database = new NpgsqlConnectionStringBuilder(connectionString);
+        var databaseHost = GetArgument(args, "--database-host");
+        if (!string.IsNullOrWhiteSpace(databaseHost))
+            database.Host = databaseHost.Trim();
+        connectionString = database.ConnectionString;
+        Console.WriteLine($"IMPORT_TARGET host={database.Host} port={database.Port} database={database.Database}");
     }
 
     var result = await JobApplicationImporter.ImportAsync(connectionString, filePath, dryRun);

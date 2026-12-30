@@ -5,14 +5,15 @@
 @inject HttpClient Http
 @inject IJSRuntime JS
 
-<PageTitle>รายงานค่าลดหย่อนภาษีพนักงาน | HR Project</PageTitle>
+<PageTitle>รายงานค่าลดหย่อนภาษีพนักงาน | HR Management</PageTitle>
 
 <section class="manage-page tax-report-page">
     <header class="tax-report-header">
         <div><h1>รายงานค่าลดหย่อนภาษีพนักงาน</h1><p>ติดตามการกรอกข้อมูลรายปีและ Export ข้อมูลสำหรับ HR</p></div>
         @if (canExport)
         {
-            <button class="export-button" disabled="@(isLoading || filtered.Count == 0)" @onclick="ExportCsv">Export CSV</button>
+            <button class="report-export-button" type="button" disabled="@(isLoading || filtered.Count == 0)"
+                    @onclick="ExportExcel">Export ข้อมูล</button>
         }
     </header>
 
@@ -25,7 +26,7 @@
     <section class="content-card report-filter search-filter-card">
         <div class="content-card-header">ค้นหารายงานค่าลดหย่อนภาษี</div>
         <div class="content-card-body">
-            <SearchFilterBar HasActiveFilters="@(status != "ALL" || selectedYear != DateTime.Today.Year)">
+            <SearchFilterBar HasActiveFilters="@(selectedStatuses.Count > 0 || selectedYear != DateTime.Today.Year)">
                 <Primary>
                     <RemoteEmployeeSearchSelect Value="@selectedEmployeeCode"
                                                 ValueChanged="SetEmployeeFilter"
@@ -33,7 +34,7 @@
                 </Primary>
                 <Filters>
                     <div class="report-filter-fields">
-                        <label>สถานะ<SearchableSelect><select @bind="status"><option value="ALL">ทั้งหมด</option><option value="CONFIRMED">ยืนยันแล้ว</option><option value="DRAFT">แบบร่าง</option></select></SearchableSelect></label>
+                        <div class="multi-search-field"><span>สถานะ</span><CriteriaMultiSelect Options="@StatusOptions" @bind-Values="selectedStatuses" /></div>
                         <label>ปีภาษี<SearchableSelect><select @bind="selectedYear" @bind:after="Load"><option>@(DateTime.Today.Year + 1)</option><option>@DateTime.Today.Year</option>@for (var y=DateTime.Today.Year-1;y>=DateTime.Today.Year-5;y--){<option>@y</option>}</select></SearchableSelect></label>
                     </div>
                 </Filters>
@@ -53,11 +54,11 @@
         else
         {
             <div class="report-count">@filtered.Count รายการ</div>
-            <div class="report-table-scroll">
-                <table class="mobile-card-table">
-                    <thead><tr><th>รหัสพนักงาน</th><th class="person-name-column">พนักงาน</th><th>แผนก</th><th>ปีภาษี</th><th>สถานะ</th><th>แก้ไขล่าสุด</th><th></th></tr></thead>
+            <div class="report-table-scroll horizontal-data-table" tabindex="0" role="region" aria-label="ตารางรายงานค่าลดหย่อนภาษีพนักงาน">
+                <table>
+                    <thead><tr><th>รหัสพนักงาน</th><th class="person-name-column">พนักงาน</th><th>แผนก</th><th>ปีภาษี</th><th>สถานะ</th><th>บุตรที่กำลังศึกษา</th><th>บุตรที่ไม่ได้ศึกษา</th><th>แก้ไขล่าสุด</th><th></th></tr></thead>
                     <tbody>
-                    @if (filtered.Count == 0) { <tr><td colspan="7" class="empty">ไม่พบข้อมูลตามเงื่อนไข</td></tr> }
+                    @if (filtered.Count == 0) { <tr><td colspan="9" class="empty">ไม่พบข้อมูลตามเงื่อนไข</td></tr> }
                     @foreach (var row in filtered)
                     {
                         <tr>
@@ -65,6 +66,8 @@
                             <td class="person-name-column"><button class="employee-link" @onclick="() => OpenDetail(row)">@row.EmployeeName</button></td>
                             <td>@Display(row.Department)</td><td>@row.TaxYear</td>
                             <td><span class="row-status @StatusClass(row)">@StatusText(row)</span></td>
+                            <td class="tax-child-count">@(row.FormDetails?.StudyingChildCount?.ToString() ?? "-")</td>
+                            <td class="tax-child-count">@(row.FormDetails?.NonStudyingChildCount?.ToString() ?? "-")</td>
                             <td>@FormatDate(row.UpdatedAt)</td>
                             <td><button class="detail-button" @onclick="() => OpenDetail(row)">ดูรายละเอียด</button></td>
                         </tr>
@@ -79,24 +82,38 @@
 @if (selected is not null)
 {
     <div class="report-overlay" @onclick="CloseDetail">
-        <section class="report-dialog" role="dialog" aria-modal="true" @onclick:stopPropagation="true">
-            <header><div><h2>@selected.EmployeeName</h2><p>@EmployeeCodeFormat.Display(selected.EmployeeCode) · ปีภาษี @selected.TaxYear</p></div><button @onclick="CloseDetail">×</button></header>
-            <div class="dialog-status"><span class="row-status @StatusClass(selected)">@StatusText(selected)</span><span>แก้ไขล่าสุด @FormatDate(selected.UpdatedAt)</span></div>
-            <div class="dialog-grid">
-                <DetailField Label="สถานภาพการสมรส" Value="@Display(selected.MaritalStatus)" />
-                <DetailField Label="ชื่อคู่สมรส" Value="@Display(selected.SpouseName)" />
-                <DetailField Label="จำนวนบุตร" Value="@($"{selected.ChildCount} คน")" />
-                <DetailField Label="ผู้พิการในอุปการะ" Value="@($"{selected.DisabledDependentCount} คน")" />
-                <DetailField Label="เบี้ยประกันชีวิต" Value="@Money(selected.LifeInsuranceAmount)" />
-                <DetailField Label="เบี้ยประกันสุขภาพ" Value="@Money(selected.HealthInsuranceAmount)" />
-                <DetailField Label="กองทุนสำรองเลี้ยงชีพ" Value="@Money(selected.ProvidentFundAmount)" />
-                <DetailField Label="กองทุนเพื่อการเกษียณ" Value="@Money(selected.RetirementFundAmount)" />
-                <DetailField Label="ประกันสังคม" Value="@Money(selected.SocialSecurityAmount)" />
-                <DetailField Label="เงินลงทุนที่ใช้สิทธิ" Value="@Money(selected.InvestmentDeductionAmount)" />
-                <DetailField Label="เงินบริจาค" Value="@Money(selected.DonationAmount)" />
-                <DetailField Label="รายการอื่น" Value="@($"{Display(selected.OtherDeductionDescription)} · {Money(selected.OtherDeductionAmount)}")" />
+        <section class="report-dialog" role="dialog" aria-modal="true" aria-labelledby="tax-report-detail-title" @onclick:stopPropagation="true">
+            <header>
+                <div>
+                    <h2 id="tax-report-detail-title">@selected.EmployeeName</h2>
+                    <p>@EmployeeCodeFormat.Display(selected.EmployeeCode) · ปีภาษี @selected.TaxYear</p>
+                </div>
+                <button type="button" aria-label="ปิดรายละเอียด" @onclick="CloseDetail">×</button>
+            </header>
+            <div class="dialog-status">
+                <span class="row-status @StatusClass(selected)">@StatusText(selected)</span>
+                <span>แก้ไขล่าสุด @FormatDate(selected.UpdatedAt)</span>
+                @if (selected.ConfirmedAt is not null)
+                {
+                    <span>ยืนยันล่าสุด @FormatDate(selected.ConfirmedAt)</span>
+                }
             </div>
-            @if (!string.IsNullOrWhiteSpace(selected.Note)) { <div class="dialog-note"><strong>หมายเหตุ</strong><p>@selected.Note</p></div> }
+            <div class="dialog-fields" role="region" aria-label="รายละเอียดค่าลดหย่อนภาษี" tabindex="0">
+                @if (detailEditContext is not null)
+                {
+                    <CascadingValue Value="@detailEditContext" @key="detailEditContext">
+                        <EmployeeTaxDeductionFields Model="@selected" ReadOnly="true" />
+                    </CascadingValue>
+                }
+                else if (detailError is not null)
+                {
+                    <p role="alert">@detailError</p>
+                }
+                else
+                {
+                    <p role="status">กำลังโหลดรายละเอียดค่าลดหย่อน...</p>
+                }
+            </div>
         </section>
     </div>
 }
@@ -106,14 +123,18 @@
     private List<EmployeeTaxDeductionDto> filtered => rows.Where(x =>
         (string.IsNullOrWhiteSpace(selectedEmployeeCode) ||
          string.Equals(EmployeeCodeFormat.NormalizeNew(x.EmployeeCode), EmployeeCodeFormat.NormalizeNew(selectedEmployeeCode), StringComparison.OrdinalIgnoreCase)) &&
-        (status=="ALL" || x.Status==status)).ToList();
+        (selectedStatuses.Count == 0 || selectedStatuses.Contains(x.Status))).ToList();
     private int selectedYear=DateTime.Today.Year;
     private string selectedEmployeeCode=string.Empty;
-    private string status="ALL";
+    private IReadOnlyCollection<string> selectedStatuses = ["CONFIRMED"];
+    private static readonly CriteriaFilterOption[] StatusOptions =
+    [new("CONFIRMED", "ยืนยันแล้ว"), new("DRAFT", "แบบร่าง")];
     private bool isLoading=true;
     private bool canExport;
     private string? error;
     private EmployeeTaxDeductionDto? selected;
+    private EditContext? detailEditContext;
+    private string? detailError;
 
     protected override async Task OnInitializedAsync()
     {
@@ -137,35 +158,70 @@
         catch(HttpRequestException ex){ error=ex.StatusCode==System.Net.HttpStatusCode.Forbidden?"คุณไม่มีสิทธิ์ดูรายงานนี้":"โหลดรายงานไม่สำเร็จ กรุณาลองใหม่"; }
         finally { isLoading=false; }
     }
-    private void OpenDetail(EmployeeTaxDeductionDto row)=>selected=row;
-    private void CloseDetail()=>selected=null;
+    private async Task OpenDetail(EmployeeTaxDeductionDto row)
+    {
+        selected = row;
+        detailEditContext = null;
+        detailError = null;
+        try
+        {
+            var detail = await Http.GetFromJsonAsync<EmployeeTaxDeductionDto>(
+                $"api/employee-tax-deductions/employee/{row.EmployeeId}?year={row.TaxYear}");
+            if (!ReferenceEquals(selected, row)) return;
+            if (detail is null)
+            {
+                detailError = "ไม่พบรายละเอียดค่าลดหย่อน";
+                return;
+            }
+            selected = detail;
+            detailEditContext = new EditContext(detail);
+        }
+        catch (HttpRequestException)
+        {
+            if (ReferenceEquals(selected, row)) detailError = "โหลดรายละเอียดค่าลดหย่อนไม่สำเร็จ";
+        }
+    }
+
+    private void CloseDetail()
+    {
+        selected = null;
+        detailEditContext = null;
+    }
     private void SetEmployeeFilter(string employeeCode)=>selectedEmployeeCode=employeeCode ?? string.Empty;
     private static string StatusText(EmployeeTaxDeductionDto x)=>x.Id is null?"ยังไม่บันทึก":x.Status=="CONFIRMED"?"ยืนยันแล้ว":"แบบร่าง";
     private static string StatusClass(EmployeeTaxDeductionDto x)=>x.Id is null?"missing":x.Status=="CONFIRMED"?"confirmed":"draft";
     private static string Display(string? value)=>string.IsNullOrWhiteSpace(value)?"-":value;
-    private static string Money(decimal value)=>$"{value:N2} บาท";
     private static string FormatDate(DateTimeOffset? value)=>value?.ToLocalTime().ToString("dd/MM/yyyy HH:mm")??"-";
-    private static string Csv(string? value) => "\"" + (value ?? string.Empty).Replace("\"", "\"\"") + "\"";
-    private async Task ExportCsv()
+    private async Task ExportExcel()
     {
-        if(!canExport)return;
-        var lines = new List<string>
+        if (!canExport) return;
+        string[] headers = [
+            "รหัสพนักงาน", "ชื่อพนักงาน (ไทย)", "ชื่อพนักงาน (อังกฤษ)", "แผนก", "ปีภาษี", "สถานะ", "สถานภาพสมรส", "ชื่อคู่สมรส",
+            "จำนวนบุตร", "บุตรที่กำลังศึกษา", "บุตรที่ไม่ได้ศึกษา", "บุตรเกิดตั้งแต่ปี 2561", "ผู้พิการในอุปการะ", "อุปการะบิดา", "อุปการะมารดา",
+            "อุปการะบิดาคู่สมรส", "อุปการะมารดาคู่สมรส", "ประกันชีวิต", "ประกันสุขภาพ",
+            "ประกันสุขภาพบิดามารดา", "กองทุนสำรองเลี้ยงชีพ", "กองทุนเกษียณ", "ประกันสังคม",
+            "เงินลงทุน", "เงินบริจาค", "รายการอื่น", "จำนวนเงินอื่น", "หมายเหตุ", "แก้ไขล่าสุด", "ยืนยันล่าสุด"
+        ];
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        var rows = filtered.Select(x => new[]
         {
-            "รหัสพนักงาน,ชื่อพนักงาน,แผนก,ปีภาษี,สถานะ,สถานภาพสมรส,ชื่อคู่สมรส,จำนวนบุตร,บุตรเกิดตั้งแต่ปี 2561,ผู้พิการในอุปการะ,อุปการะบิดา,อุปการะมารดา,อุปการะบิดาคู่สมรส,อุปการะมารดาคู่สมรส,ประกันชีวิต,ประกันสุขภาพ,ประกันสุขภาพบิดามารดา,กองทุนสำรองเลี้ยงชีพ,กองทุนเกษียณ,ประกันสังคม,เงินลงทุน,เงินบริจาค,รายการอื่น,จำนวนเงินอื่น,หมายเหตุ,แก้ไขล่าสุด,ยืนยันล่าสุด"
-        };
-        lines.AddRange(filtered.Select(x => string.Join(",", new[]
-        {
-            Csv(x.EmployeeCode), Csv(x.EmployeeName), Csv(x.Department), x.TaxYear.ToString(), Csv(StatusText(x)),
-            Csv(x.MaritalStatus), Csv(x.SpouseName), x.ChildCount.ToString(), x.ChildBornFrom2018Count.ToString(),
-            x.DisabledDependentCount.ToString(), x.SupportsFather ? "1" : "0", x.SupportsMother ? "1" : "0",
+            x.EmployeeCode, x.EmployeeThaiName, x.EmployeeEnglishName, x.Department, x.TaxYear.ToString(culture), StatusText(x),
+            x.MaritalStatus, x.SpouseName, x.ChildCount.ToString(culture),
+            x.FormDetails?.StudyingChildCount?.ToString(culture) ?? string.Empty,
+            x.FormDetails?.NonStudyingChildCount?.ToString(culture) ?? string.Empty,
+            x.ChildBornFrom2018Count.ToString(culture),
+            x.DisabledDependentCount.ToString(culture), x.SupportsFather ? "1" : "0", x.SupportsMother ? "1" : "0",
             x.SupportsSpouseFather ? "1" : "0", x.SupportsSpouseMother ? "1" : "0",
-            x.LifeInsuranceAmount.ToString("0.00"), x.HealthInsuranceAmount.ToString("0.00"),
-            x.ParentHealthInsuranceAmount.ToString("0.00"), x.ProvidentFundAmount.ToString("0.00"),
-            x.RetirementFundAmount.ToString("0.00"), x.SocialSecurityAmount.ToString("0.00"),
-            x.InvestmentDeductionAmount.ToString("0.00"), x.DonationAmount.ToString("0.00"),
-            Csv(x.OtherDeductionDescription), x.OtherDeductionAmount.ToString("0.00"), Csv(x.Note),
-            Csv(FormatDate(x.UpdatedAt)), Csv(FormatDate(x.ConfirmedAt))
-        })));
-        await JS.InvokeVoidAsync("hrDownload.downloadText",$"employee-tax-deductions-{selectedYear}.csv","\uFEFF"+string.Join("\r\n",lines),"text/csv;charset=utf-8");
+            x.LifeInsuranceAmount.ToString("0.00", culture), x.HealthInsuranceAmount.ToString("0.00", culture),
+            x.ParentHealthInsuranceAmount.ToString("0.00", culture), x.ProvidentFundAmount.ToString("0.00", culture),
+            x.RetirementFundAmount.ToString("0.00", culture), x.SocialSecurityAmount.ToString("0.00", culture),
+            x.InvestmentDeductionAmount.ToString("0.00", culture), x.DonationAmount.ToString("0.00", culture),
+            x.OtherDeductionDescription, x.OtherDeductionAmount.ToString("0.00", culture), x.Note,
+            FormatDate(x.UpdatedAt), FormatDate(x.ConfirmedAt)
+        }).ToArray();
+        var workbook = EmployeeExportWorkbook.Write(headers, rows, "ค่าลดหย่อนภาษี",
+            numericColumns: [4, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26]);
+        await JS.InvokeVoidAsync("hrDownload.downloadBytes", $"employee-tax-deductions-{selectedYear}.xlsx",
+            EmployeeExportWorkbook.ContentType, workbook);
     }
 }

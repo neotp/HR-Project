@@ -1,0 +1,69 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<div class="attachment-content">
+    @if (ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+    {
+        @if (!loadFailed)
+        {
+            <div class="attachment-tools" role="group" aria-label="เครื่องมือซูมรูป">
+                <button type="button" disabled="@(!imageReady)" aria-label="ซูมออก" @onclick="() => Zoom(0.8)">−</button>
+                <output id="@ScaleId" aria-live="polite">100%</output>
+                <button type="button" disabled="@(!imageReady)" aria-label="ซูมเข้า" @onclick="() => Zoom(1.25)">+</button>
+                <button type="button" disabled="@(!imageReady)" @onclick="Fit">พอดีจอ</button>
+                <button type="button" disabled="@(!imageReady)" @onclick="ActualSize">ขนาดจริง</button>
+            </div>
+            <div class="attachment-image-viewport" id="@ViewportId">
+                <img id="@ImageId" src="@Url" alt="@FileName" draggable="false" @onload="Initialize" @onerror="OnImageError" />
+            </div>
+        }
+        else
+        {
+            <p class="attachment-load-error" role="alert">เปิดตัวอย่างรูปไม่สำเร็จ</p>
+        }
+    }
+    else
+    {
+        <div class="attachment-tools">
+            <a href="@Url" target="_blank" rel="noopener noreferrer">เปิดเอกสารในแท็บใหม่</a>
+        </div>
+        <iframe src="@DocumentSource" title="@FileName"></iframe>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Url { get; set; } = "";
+    [Parameter, EditorRequired] public string FileName { get; set; } = "";
+    [Parameter, EditorRequired] public string ContentType { get; set; } = "";
+
+    private readonly string id = $"attachment-viewer-{Guid.NewGuid():N}";
+    private bool imageReady;
+    private bool loadFailed;
+    private bool disposed;
+    private string ViewportId => $"{id}-viewport";
+    private string ImageId => $"{id}-image";
+    private string ScaleId => $"{id}-scale";
+    private string DocumentSource => ContentType.Equals("application/pdf", StringComparison.OrdinalIgnoreCase)
+        ? $"{Url}#toolbar=1&navpanes=0"
+        : Url;
+
+    private async Task Initialize()
+    {
+        if (disposed || loadFailed)
+            return;
+
+        await JS.InvokeVoidAsync("hrImageViewer.initialize", ViewportId, ImageId, ScaleId);
+        imageReady = !disposed;
+    }
+
+    private void OnImageError() => loadFailed = true;
+    private Task Zoom(double factor) => JS.InvokeVoidAsync("hrImageViewer.zoom", ViewportId, factor).AsTask();
+    private Task Fit() => JS.InvokeVoidAsync("hrImageViewer.fit", ViewportId).AsTask();
+    private Task ActualSize() => JS.InvokeVoidAsync("hrImageViewer.actualSize", ViewportId).AsTask();
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        await JS.InvokeVoidAsync("hrImageViewer.destroy", ViewportId);
+    }
+}

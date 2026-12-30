@@ -14,7 +14,14 @@ public sealed record LeaveVerificationEntryDto(
     string DocumentStatus,
     bool? HasMedicalCertificate,
     LeaveVerificationReceiptDto? Verification,
-    int CommentCount = 0);
+    int CommentCount = 0)
+{
+    public string LeaveTypeCode { get; init; } = string.Empty;
+    public string? ApproverName { get; init; }
+    public DateTimeOffset? CreatedAt { get; init; }
+    public string? LeaveKind { get; init; }
+    public long LeaveTypeId { get; init; }
+}
 
 public sealed record LeaveVerificationReceiptDto(
     string EmployeeId,
@@ -26,3 +33,11 @@ public sealed record LeaveVerificationPageDto(
     int TotalItems);
 
 public sealed record LeaveVerificationSelectionDto(long DocumentId, string DocumentNo);
+
+public sealed record LeaveVerificationEditFields(
+    string LeaveKind, DateOnly LeaveDate, TimeOnly StartTime, decimal LeaveHours, string LeaveReason,
+    long LeaveTypeId, bool? HasMedicalCertificate);
+
+public sealed record UpdateLeaveVerificationDocumentRequest(
+    LeaveVerificationEditFields Original, LeaveVerificationEditFields Changes,
+    IReadOnlyList<LeaveAttachmentUploadDto>? Attachments = null);

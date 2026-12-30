@@ -6,13 +6,6 @@
 {
     @ChildContent
 }
-else if (loadFailed)
-{
-    <main class="loading-dialog" role="alert">
-        <p>ตรวจสอบข้อมูลพนักงานไม่สำเร็จ กรุณาลองอีกครั้ง</p>
-        <button type="button" class="btn btn-primary" @onclick="CheckEmployee">ลองอีกครั้ง</button>
-    </main>
-}
 else
 {
     <div class="loading-overlay" role="status">
@@ -27,47 +20,41 @@ else
 
     private readonly CancellationTokenSource cancellation = new();
     private bool isLinked;
-    private bool loadFailed;
 
     protected override Task OnInitializedAsync() => CheckEmployee();
 
     private async Task CheckEmployee()
     {
-        loadFailed = false;
         var token = cancellation.Token;
         try
         {
             using var response = await Http.GetAsync("api/auth/me", token);
             if (token.IsCancellationRequested) return;
-            if (response.StatusCode == System.Net.HttpStatusCode.Forbidden)
+            if (!response.IsSuccessStatusCode)
             {
-                ReturnToLogin();
+                ReturnToLogin(response.StatusCode == System.Net.HttpStatusCode.Forbidden
+                    ? "employee-unlinked" : "employee-check");
                 return;
             }
 
-            response.EnsureSuccessStatusCode();
             var user = await response.Content.ReadFromJsonAsync<CurrentMicrosoftUserDto>(token);
             if (token.IsCancellationRequested) return;
             isLinked = user is { IsEmployeeLinked: true } && !string.IsNullOrWhiteSpace(user.EmployeeId);
-            if (!isLinked) ReturnToLogin();
-        }
-        catch (AccessTokenNotAvailableException exception) when (!token.IsCancellationRequested)
-        {
-            exception.Redirect();
+            if (!isLinked) ReturnToLogin("employee-unlinked");
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
         }
         catch (Exception) when (!token.IsCancellationRequested)
         {
-            loadFailed = true;
+            ReturnToLogin("employee-check");
         }
     }
 
-    private void ReturnToLogin()
+    private void ReturnToLogin(string signInError)
     {
         var path = "/" + Navigation.ToBaseRelativePath(Navigation.Uri);
-        Navigation.NavigateToApp($"login?returnUrl={Uri.EscapeDataString(path)}", replace: true);
+        Navigation.NavigateToApp($"login?signInError={signInError}&returnUrl={Uri.EscapeDataString(path)}", replace: true);
     }
 
     public void Dispose()

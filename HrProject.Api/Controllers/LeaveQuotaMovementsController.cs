@@ -43,7 +43,9 @@ public sealed class LeaveQuotaMovementsController(
                    COALESCE(quota.total_hours, 0),
                    COALESCE(usage.used_hours, 0),
                    GREATEST(COALESCE(quota.total_hours, 0) - COALESCE(usage.used_hours, 0), 0),
-                   last_movement.last_movement_at
+                   last_movement.last_movement_at,
+                   COALESCE(NULLIF(BTRIM(b.full_name_en), ''),
+                            CONCAT_WS(' ', NULLIF(BTRIM(b.first_name_en), ''), NULLIF(BTRIM(b.last_name_en), '')))
             FROM employee_years key
             LEFT JOIN public.employees e ON e.employee_code = key.employee_id
             LEFT JOIN public.employee_basic_info b ON b.employee_id = e.id
@@ -95,7 +97,8 @@ public sealed class LeaveQuotaMovementsController(
                 reader.GetString(0), reader.GetString(1), reader.GetString(2),
                 reader.GetInt16(3), reader.GetInt32(4), reader.GetDecimal(5),
                 reader.GetDecimal(6), reader.GetDecimal(7),
-                reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8)));
+                reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8))
+            { EmployeeEnglishName = reader.GetString(9) });
         }
         return Ok(result);
     }

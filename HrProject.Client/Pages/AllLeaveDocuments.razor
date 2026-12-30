@@ -1,7 +1,9 @@
 @page "/leave/all-documents"
 @inject HttpClient Http
+@inject LoadingState LoadingState
+@implements IDisposable
 
-<PageTitle>เอกสารทั้งหมด | HR Project</PageTitle>
+<PageTitle>เอกสารทั้งหมด | HR Management</PageTitle>
 
 <section class="manage-page all-leave-documents-page">
     <header class="page-header-card">
@@ -17,10 +19,10 @@
     <section class="content-card criteria-card search-filter-card">
         <div class="content-card-header">ค้นหาเอกสาร</div>
         <div class="content-card-body">
-            <SearchFilterBar HasActiveFilters="@(selectedLeaveTypes.Count > 0 || selectedStatuses.Count > 0 || startDate.HasValue || endDate.HasValue)">
+            <SearchFilterBar HasActiveFilters="@(selectedLeaveTypes.Count > 0 || selectedStatuses.Count > 0 || selectedYear.HasValue || startDate.HasValue || endDate.HasValue)">
                 <Primary>
                     <input type="search" class="filter-keyword" aria-label="คำค้นหา" @bind="searchText" @bind:event="oninput" @bind:after="Filter"
-                                               placeholder="เลขที่เอกสาร พนักงาน แผนก หรือเหตุผล" />
+                                               placeholder="เลขที่เอกสาร รหัสพนักงาน ชื่อไทย–อังกฤษ แผนก หรือเหตุผล" />
                 </Primary>
                 <Filters>
                     <div class="criteria-grid">
@@ -47,6 +49,18 @@
                                 </div>
                             </details>
                         </div>
+                        <label>
+                            ปี
+                            <SearchableSelect>
+                                <select @bind="selectedYear" @bind:after="Filter">
+                                    <option value="">ทุกปี</option>
+                                    @foreach (var year in AvailableYears)
+                                    {
+                                        <option value="@year">@year</option>
+                                    }
+                                </select>
+                            </SearchableSelect>
+                        </label>
                         <label>วันที่ลาเริ่มต้น
                             <DateTimePicker @bind-Value="startDate" @bind-Value:after="Filter" AriaLabel="วันที่ลาเริ่มต้น" />
                         </label>
@@ -65,18 +79,17 @@
     <section class="content-card result-card">
         <div class="content-card-header">
             รายการเอกสารการลาทั้งหมด
-            <span class="result-count">@filteredDocuments.Count รายการ</span>
+            @if (hasLoadedDocuments && !IsLoadingDocuments && loadError is null)
+            {
+                <span class="result-count">@filteredDocuments.Count รายการ</span>
+            }
         </div>
-        <div class="content-card-body">
-            @if (isLoading)
+        <div class="content-card-body" aria-busy="@(IsLoadingDocuments ? "true" : "false")">
+            @if (loadError is not null)
             {
-                <div class="state-message">กำลังโหลดเอกสาร...</div>
+                <div class="state-message error" role="alert">@loadError</div>
             }
-            else if (!string.IsNullOrWhiteSpace(loadError))
-            {
-                <div class="state-message error">@loadError</div>
-            }
-            else
+            @if (hasLoadedDocuments)
             {
                 <div class="table-responsive">
                     <table class="table employee-table all-documents-table mobile-card-table">
@@ -94,7 +107,7 @@
                             </tr>
                         </thead>
                         <tbody>
-                            @if (filteredDocuments.Count == 0)
+                            @if (filteredDocuments.Count == 0 && !IsLoadingDocuments && loadError is null)
                             {
                                 <tr><td colspan="9" class="no-results">ไม่พบเอกสารตามเงื่อนไขที่ค้นหา</td></tr>
                             }
@@ -152,91 +165,19 @@
             </header>
             <div class="document-modal-body">
                 <div class="readonly-notice">เอกสารนี้เปิดดูได้อย่างเดียว และไม่แสดงเอกสารแนบ</div>
-                <div class="form-grid">
-                    <label>ผู้สร้างเอกสาร<input value="@selectedDocument.CreatorName" disabled /></label>
-                    <label>แผนก<input value="@selectedDocument.CreatorDepartment" disabled /></label>
-                    <label>ผู้อนุมัติ<input value="@selectedDocument.ApproverName" disabled /></label>
-                    <label>วันที่สร้าง<input value="@selectedDocument.CreatedAt.LocalDateTime.ToString("dd/MM/yyyy HH:mm")" disabled /></label>
-                    <label>ชนิดการลา<input value="@KindText(selectedDocument.LeaveKind)" disabled /></label>
-                    <label>ประเภทการลา<input value="@selectedDocument.LeaveTypeName" disabled /></label>
-                    <label>วันที่ลา<input value="@selectedDocument.LeaveDate.ToString("dd/MM/yyyy")" disabled /></label>
-                    <label>เวลาเริ่มต้น<input value="@selectedDocument.StartTime.ToString("HH:mm")" disabled /></label>
-                    <label>จำนวนชั่วโมง<input value="@selectedDocument.LeaveHours.ToString("0.##")" disabled /></label>
-                    <label>สถานะ<input value="@StatusText(selectedDocument.Status)" disabled /></label>
-                    <label class="full-width">เหตุผลการลา<textarea rows="3" disabled>@selectedDocument.LeaveReason</textarea></label>
-                </div>
-                @if (CanViewBonusDeduction)
+                <LeaveDocumentDetailFields CreatorName="@selectedDocument.CreatorName" Department="@selectedDocument.CreatorDepartment"
+                                           ApproverName="@selectedDocument.ApproverName" CreatedAt="selectedDocument.CreatedAt"
+                                           LeaveKind="@selectedDocument.LeaveKind" LeaveTypeName="@selectedDocument.LeaveTypeName"
+                                           LeaveTypeCode="@selectedDocument.LeaveTypeCode" HasMedicalCertificate="selectedDocument.HasMedicalCertificate"
+                                           LeaveDate="selectedDocument.LeaveDate" StartTime="selectedDocument.StartTime"
+                                           LeaveHours="selectedDocument.LeaveHours" StatusText="@StatusText(selectedDocument.Status)"
+                                           LeaveReason="@selectedDocument.LeaveReason" />
+                @if (CanViewBonusDeduction && currentUser is { } actor)
                 {
-                    <section class="bonus-deduction-card">
-                        <div class="bonus-deduction-heading">
-                            <div>
-                                <h3>ข้อมูลการหักโบนัส</h3>
-                                <p>ข้อมูลภายในสำหรับผู้ได้รับสิทธิ์เท่านั้น</p>
-                            </div>
-                            @if (bonusDeduction?.IsOverridden == true)
-                            {
-                                <span class="bonus-override-badge">ปรับเป็นรายเอกสารแล้ว</span>
-                            }
-                        </div>
-                        @if (isBonusLoading)
-                        {
-                            <div class="state-message">กำลังโหลดข้อมูลการหักโบนัส...</div>
-                        }
-                        else
-                        {
-                            @if (!string.IsNullOrWhiteSpace(bonusError))
-                            {
-                                <div class="state-message error">@bonusError</div>
-                            }
-                            @if (bonusDeduction is not null)
-                            {
-                            <div class="bonus-form-grid">
-                                <label class="bonus-check">
-                                    <input type="checkbox" checked="@editBonusIsDeducted" disabled />
-                                    หักโบนัส
-                                </label>
-                                <label>เปอร์เซ็นต์ที่หัก
-                                    <input type="number" min="0" max="100" step="0.01"
-                                           value="@editBonusPercent" disabled />
-                                </label>
-                                <label class="bonus-check">
-                                    <input type="checkbox" checked="@editBonusIsWaived"
-                                           @onchange="SetBonusWaived"
-                                           disabled="@(!CanEditBonusDeduction || (selectedDocument?.LeaveTypeCode != "PERSONAL" && !editBonusIsWaived) || isBonusSaving)" />
-                                    Waive / ยกเว้นการหัก
-                                </label>
-                                @if (editBonusIsWaived)
-                                {
-                                    <label>เหตุผล Waive
-                                        <select @bind="editBonusWaiveReasonId" disabled="@(!CanEditBonusDeduction || isBonusSaving)">
-                                            <option value="">-- เลือกเหตุผล --</option>
-                                            @foreach (var reason in bonusWaiveReasons.Where(item => item.ApplicableLeaveTypeCode == "PERSONAL"))
-                                            {
-                                                <option value="@reason.Id">@reason.NameTh</option>
-                                            }
-                                        </select>
-                                    </label>
-                                    <label>% Waive ต่อ 8 ชั่วโมง
-                                        <input type="number" value="@SelectedWaivePercent" disabled />
-                                    </label>
-                                }
-                                <label class="bonus-reason">เหตุผลในการปรับหรือยกเว้น
-                                    <textarea rows="2" @bind="editBonusReason"
-                                              disabled="@(!CanEditBonusDeduction || isBonusSaving)"
-                                              placeholder="หมายเหตุเพิ่มเติม (ถ้ามี)"></textarea>
-                                </label>
-                            </div>
-                            @if (CanEditBonusDeduction)
-                            {
-                                <div class="bonus-actions">
-                                    <button class="btn btn-primary" type="button" disabled="@isBonusSaving" @onclick="SaveBonusDeduction">
-                                        @(isBonusSaving ? "กำลังบันทึก..." : "บันทึกข้อมูลการหักโบนัส")
-                                    </button>
-                                </div>
-                            }
-                        }
-                        }
-                    </section>
+                    <LeaveBonusDeductionPanel @key="selectedDocument.Id" DocumentId="selectedDocument.Id"
+                                              LeaveTypeCode="@selectedDocument.LeaveTypeCode"
+                                              ActorEmployeeId="@actor.EmployeeId" ActorName="@actor.EmployeeName"
+                                              CanEdit="CanEditBonusDeduction" />
                 }
             </div>
             <footer class="document-modal-footer">
@@ -263,21 +204,23 @@
     [Parameter, SupplyParameterFromQuery(Name = "openComments")]
     public bool OpenRequestedComments { get; set; }
 
+    [SupplyParameterFromQuery(Name = "openDocument")]
+    public bool OpenRequestedDocument { get; set; }
+
     private bool isLoading = true;
     private string? loadError;
     private string searchText = string.Empty;
     private readonly HashSet<string> selectedLeaveTypes = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<CriteriaFilterOption> LeaveTypeFilterOptions => leaveTypes.Select(x => new CriteriaFilterOption(x.NameTh, x.NameTh)).ToList();
-    private readonly HashSet<string> selectedStatuses = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "PENDING_APPROVAL", "EDIT_REQUESTED", "APPROVED"
-    };
+    private static readonly string[] DefaultStatuses = ["PENDING_APPROVAL", "EDIT_REQUESTED", "CANCEL_REQUESTED", "APPROVED"];
+    private readonly HashSet<string> selectedStatuses = new(DefaultStatuses, StringComparer.OrdinalIgnoreCase);
     private static readonly (string Code, string Label)[] StatusFilterOptions =
     [
         ("PENDING_APPROVAL", "รออนุมัติ"),
         ("APPROVED", "อนุมัติแล้ว"),
         ("REJECTED", "ไม่อนุมัติ"),
         ("EDIT_REQUESTED", "ขอแก้ไข"),
+        ("CANCEL_REQUESTED", "ขอยกเลิก"),
         ("CANCELLED", "ยกเลิก")
     ];
     private string StatusFilterSummary => selectedStatuses.Count switch
@@ -286,12 +229,19 @@
         1 => StatusText(selectedStatuses.First()),
         _ => $"เลือกแล้ว {selectedStatuses.Count} สถานะ"
     };
+    private int? selectedYear;
+    private IReadOnlyList<int> AvailableYears = [];
     private DateTime? startDate;
     private DateTime? endDate;
     private CurrentMicrosoftUserDto? currentUser;
     private List<LeaveTypeDto> leaveTypes = [];
-    private List<LeaveDocumentDto> documents = [];
-    private List<LeaveDocumentDto> filteredDocuments = [];
+    private IReadOnlyList<LeaveDocumentDto> documents = [];
+    private IReadOnlyList<LeaveDocumentDto> filteredDocuments = [];
+    private CancellationTokenSource? listLoad;
+    private bool hasLoadedDocuments;
+    private bool IsLoadingDocuments => isLoading || listLoad is not null;
+    private HashSet<string>? loadedStatuses = new(StringComparer.OrdinalIgnoreCase);
+    private bool disposed;
     private long? expandedCommentDocumentId;
     private LeaveDocumentDto? selectedDocument;
     private bool isShowingHistory;
@@ -299,24 +249,12 @@
     private string? historyError;
     private List<LeaveDocumentHistoryDto> documentHistory = [];
     private readonly HashSet<string> allowedActions = new(StringComparer.OrdinalIgnoreCase);
-    private LeaveBonusDeductionDto? bonusDeduction;
-    private bool isBonusLoading;
-    private bool isBonusSaving;
-    private string? bonusError;
-    private bool editBonusIsDeducted;
-    private decimal editBonusPercent;
-    private bool editBonusIsWaived;
-    private string editBonusWaiveReasonId = string.Empty;
-    private List<QBonusWaiveReasonDto> bonusWaiveReasons = [];
-    private decimal SelectedWaivePercent => long.TryParse(editBonusWaiveReasonId, out var id)
-        ? bonusWaiveReasons.FirstOrDefault(item => item.Id == id)?.WaivePercentPerDay ?? 0 : 0;
-    private string editBonusReason = string.Empty;
     private bool CanViewBonusDeduction => allowedActions.Contains("VIEW_BONUS_DEDUCTION") || CanEditBonusDeduction;
     private bool CanEditBonusDeduction => allowedActions.Contains("EDIT_BONUS_DEDUCTION");
     private int currentPage = 1;
     private int pageSize = 10;
     private IEnumerable<LeaveDocumentDto> PagedDocuments => filteredDocuments
-        .Skip((Math.Clamp(currentPage, 1, Math.Max(1, (int)Math.Ceiling(filteredDocuments.Count / (double)pageSize))) - 1) * pageSize)
+        .Skip((Pagination.ClampPage(currentPage, filteredDocuments.Count, pageSize) - 1) * pageSize)
         .Take(pageSize);
 
     private void ToggleComments(long documentId) =>
@@ -330,33 +268,39 @@
 
     protected override async Task OnInitializedAsync()
     {
+        using var loading = LoadingState.BeginRequest();
         try
         {
             currentUser = await Http.GetFromJsonAsync<CurrentMicrosoftUserDto>("api/auth/me");
             if (currentUser is null || string.IsNullOrWhiteSpace(currentUser.EmployeeId))
                 throw new InvalidOperationException("บัญชี Microsoft ยังไม่ได้เชื่อมกับข้อมูลพนักงาน");
 
-            var actionPermissions = await Http.GetFromJsonAsync<CurrentPageActionPermissionsDto>(
+            var permissionsTask = Http.GetFromJsonAsync<CurrentPageActionPermissionsDto>(
                 $"api/page-permissions/current-actions?employeeId={Uri.EscapeDataString(currentUser.EmployeeId)}&pageKey=LEAVE_ALL_DOCUMENTS");
+            var leaveTypesTask = Http.GetFromJsonAsync<List<LeaveTypeDto>>("api/leave-types");
+            await Task.WhenAll(permissionsTask, leaveTypesTask);
+            var actionPermissions = await permissionsTask;
             allowedActions.UnionWith(actionPermissions?.AllowedActions ?? []);
-
-            leaveTypes = await Http.GetFromJsonAsync<List<LeaveTypeDto>>("api/leave-types") ?? [];
-            documents = await Http.GetFromJsonAsync<List<LeaveDocumentDto>>(
-                $"api/leave-documents?viewAll=true&actingEmployeeId={Uri.EscapeDataString(currentUser.EmployeeId)}") ?? [];
-            Filter();
-            if (RequestedDocumentId is long requestedId)
+            leaveTypes = await leaveTypesTask ?? [];
+            await LoadDocuments(RequestedDocumentId.HasValue ? [] : selectedStatuses.ToArray());
+            if (RequestedDocumentId is long requestedId &&
+                documents.FirstOrDefault(document => document.Id == requestedId) is { } target)
             {
-                var target = documents.FirstOrDefault(document => document.Id == requestedId);
-                if (target is not null)
-                {
-                    searchText = target.DocumentNo;
-                    selectedLeaveTypes.Clear();
-                    selectedStatuses.Clear();
-                    startDate = endDate = null;
-                    Filter();
-                    if (OpenRequestedComments)
-                        expandedCommentDocumentId = requestedId;
-                }
+                searchText = target.DocumentNo;
+                selectedLeaveTypes.Clear();
+                selectedStatuses.Clear();
+                selectedYear = null;
+                startDate = endDate = null;
+                Filter();
+                if (OpenRequestedComments)
+                    expandedCommentDocumentId = requestedId;
+                else if (OpenRequestedDocument)
+                    OpenDocument(target);
+            }
+            else if (loadError is null)
+            {
+                isLoading = false;
+                await ApplyStatusFilter();
             }
         }
         catch (Exception exception)
@@ -369,62 +313,130 @@
         }
     }
 
+    private async Task LoadDocuments(string[] statuses)
+    {
+        if (disposed)
+            return;
+
+        using var loading = LoadingState.BeginRequest();
+        listLoad?.Cancel();
+        using var request = new CancellationTokenSource();
+        listLoad = request;
+        var token = request.Token;
+        try
+        {
+            var query = string.Join("&", statuses.Select(status => $"statuses={Uri.EscapeDataString(status)}"));
+            var url = query.Length == 0 ? "api/leave-documents/all-list" : $"api/leave-documents/all-list?{query}";
+            var result = await Http.GetFromJsonAsync<AllLeaveDocumentsListDto>(url, token)
+                ?? throw new InvalidOperationException("ไม่พบข้อมูลเอกสาร");
+            token.ThrowIfCancellationRequested();
+
+            documents = result.Items;
+            AvailableYears = result.AvailableYears;
+            loadedStatuses = statuses.Length == 0 ? null : new HashSet<string>(statuses, StringComparer.OrdinalIgnoreCase);
+            loadError = null;
+            Filter();
+            hasLoadedDocuments = true;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            if (!token.IsCancellationRequested)
+                loadError = $"โหลดเอกสารทั้งหมดไม่สำเร็จ: {exception.Message}";
+        }
+        finally
+        {
+            if (listLoad == request)
+                listLoad = null;
+        }
+    }
+
     private void Filter()
     {
         currentPage = 1;
+        var term = searchText.Trim();
+        var englishNameTerm = string.Join(' ', term.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         filteredDocuments = documents.Where(document =>
-            (string.IsNullOrWhiteSpace(searchText) ||
-             document.DocumentNo.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
-             document.CreatorEmployeeId.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
-             document.CreatorName.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
-             document.CreatorDepartment.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
-             document.LeaveTypeName.Contains(searchText, StringComparison.OrdinalIgnoreCase) ||
-             document.LeaveReason.Contains(searchText, StringComparison.OrdinalIgnoreCase)) &&
+            (term.Length == 0 ||
+             document.DocumentNo.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+             document.CreatorEmployeeId.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+             document.CreatorName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+             document.CreatorEnglishName.Contains(englishNameTerm, StringComparison.OrdinalIgnoreCase) ||
+             document.CreatorDepartment.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+             document.LeaveTypeName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+             document.LeaveReason.Contains(term, StringComparison.OrdinalIgnoreCase)) &&
             (selectedLeaveTypes.Count == 0 || selectedLeaveTypes.Contains(document.LeaveTypeName)) &&
             (selectedStatuses.Count == 0 || selectedStatuses.Contains(document.Status)) &&
+            (!selectedYear.HasValue || document.LeaveDate.Year == selectedYear.Value) &&
             (!startDate.HasValue || document.LeaveDate >= DateOnly.FromDateTime(startDate.Value)) &&
             (!endDate.HasValue || document.LeaveDate <= DateOnly.FromDateTime(endDate.Value)))
             .ToList();
     }
 
-    private void Reset()
+    private Task ApplyStatusFilter()
+    {
+        if (isLoading)
+            return Task.CompletedTask;
+
+        if (loadedStatuses is not null &&
+            (selectedStatuses.Count == 0 || !loadedStatuses.IsSupersetOf(selectedStatuses)))
+        {
+            return LoadDocuments(selectedStatuses.Count == 0 ? [] :
+                loadedStatuses.Union(selectedStatuses, StringComparer.OrdinalIgnoreCase).ToArray());
+        }
+
+        listLoad?.Cancel();
+        listLoad = null;
+        loadError = null;
+        Filter();
+        return Task.CompletedTask;
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        listLoad?.Cancel();
+    }
+
+    private Task Reset()
     {
         searchText = string.Empty;
         selectedLeaveTypes.Clear();
         selectedStatuses.Clear();
-        selectedStatuses.UnionWith(["PENDING_APPROVAL", "EDIT_REQUESTED", "APPROVED"]);
+        selectedStatuses.UnionWith(DefaultStatuses);
+        selectedYear = null;
         startDate = endDate = null;
-        Filter();
+        return ApplyStatusFilter();
     }
 
-    private void SetStatusFilter(string statusCode, bool isSelected)
+    private Task SetStatusFilter(string statusCode, bool isSelected)
     {
         if (isSelected) selectedStatuses.Add(statusCode); else selectedStatuses.Remove(statusCode);
-        Filter();
+        return ApplyStatusFilter();
     }
 
-    private void ClearStatusFilter()
+    private Task ClearStatusFilter()
     {
         selectedStatuses.Clear();
-        Filter();
+        return ApplyStatusFilter();
     }
 
     private Task SetLeaveTypeFilters(IReadOnlyCollection<string> values)
     {
-        selectedLeaveTypes.Clear(); selectedLeaveTypes.UnionWith(values); Filter();
+        selectedLeaveTypes.Clear();
+        selectedLeaveTypes.UnionWith(values);
+        Filter();
         return Task.CompletedTask;
     }
 
-    private async Task OpenDocument(LeaveDocumentDto document)
+    private void OpenDocument(LeaveDocumentDto document)
     {
         selectedDocument = document;
         isShowingHistory = false;
         documentHistory = [];
         historyError = null;
-        bonusDeduction = null;
-        bonusError = null;
-        if (CanViewBonusDeduction)
-            await LoadBonusDeduction();
     }
 
     private void CloseDocument()
@@ -433,8 +445,6 @@
         isShowingHistory = false;
         documentHistory = [];
         historyError = null;
-        bonusDeduction = null;
-        bonusError = null;
     }
 
     private async Task ToggleHistory()
@@ -465,86 +475,13 @@
 
     private void CloseHistory() => isShowingHistory = false;
 
-    private async Task LoadBonusDeduction()
-    {
-        if (selectedDocument is null || currentUser is null) return;
-        isBonusLoading = true;
-        bonusError = null;
-        try
-        {
-            bonusDeduction = await Http.GetFromJsonAsync<LeaveBonusDeductionDto>(
-                $"api/leave-documents/{selectedDocument.Id}/bonus-deduction?actingEmployeeId={Uri.EscapeDataString(currentUser.EmployeeId)}");
-            bonusWaiveReasons = await Http.GetFromJsonAsync<List<QBonusWaiveReasonDto>>(
-                "api/q-bonus/waive-reasons") ?? [];
-            if (bonusDeduction is not null)
-            {
-                editBonusIsDeducted = bonusDeduction.IsDeducted;
-                editBonusPercent = bonusDeduction.DeductionPercent;
-                editBonusIsWaived = bonusDeduction.IsWaived;
-                editBonusWaiveReasonId = bonusDeduction.WaiveReasonId?.ToString() ?? string.Empty;
-                editBonusReason = bonusDeduction.AdjustmentReason ?? string.Empty;
-            }
-        }
-        catch (Exception exception)
-        {
-            bonusError = $"โหลดข้อมูลการหักโบนัสไม่สำเร็จ: {exception.Message}";
-        }
-        finally
-        {
-            isBonusLoading = false;
-        }
-    }
-
-    private async Task SaveBonusDeduction()
-    {
-        if (selectedDocument is null || currentUser is null || !CanEditBonusDeduction) return;
-        if (editBonusIsWaived && !long.TryParse(editBonusWaiveReasonId, out _))
-        {
-            bonusError = "กรุณาเลือกเหตุผล Waive";
-            return;
-        }
-        isBonusSaving = true;
-        bonusError = null;
-        try
-        {
-            var request = new UpdateLeaveBonusDeductionRequest(
-                editBonusIsDeducted, editBonusPercent, editBonusIsWaived,
-                editBonusReason, currentUser.EmployeeId, currentUser.EmployeeName)
-            {
-                WaiveReasonId = editBonusIsWaived && long.TryParse(editBonusWaiveReasonId, out var reasonId)
-                    ? reasonId : null
-            };
-            var response = await Http.PutAsJsonAsync(
-                $"api/leave-documents/{selectedDocument.Id}/bonus-deduction", request);
-            if (!response.IsSuccessStatusCode)
-            {
-                bonusError = (await response.Content.ReadAsStringAsync()).Trim('"');
-                return;
-            }
-            bonusDeduction = await response.Content.ReadFromJsonAsync<LeaveBonusDeductionDto>();
-        }
-        catch (Exception exception)
-        {
-            bonusError = $"บันทึกข้อมูลการหักโบนัสไม่สำเร็จ: {exception.Message}";
-        }
-        finally
-        {
-            isBonusSaving = false;
-        }
-    }
-
-    private void SetBonusWaived(ChangeEventArgs args)
-    {
-        editBonusIsWaived = args.Value is true;
-        if (!editBonusIsWaived) editBonusWaiveReasonId = string.Empty;
-    }
-    private static string KindText(string kind) => kind == "ADVANCE" ? "ลาล่วงหน้า" : "ลาย้อนหลัง";
     private static string StatusText(string status) => status switch
     {
         "PENDING_APPROVAL" => "รออนุมัติ",
         "APPROVED" => "อนุมัติแล้ว",
         "REJECTED" => "ไม่อนุมัติ",
         "EDIT_REQUESTED" => "ขอแก้ไข",
+        "CANCEL_REQUESTED" => "ขอยกเลิก",
         "CANCELLED" => "ยกเลิก",
         _ => status
     };
@@ -553,7 +490,7 @@
         "APPROVED" => "approved",
         "PENDING_APPROVAL" => "pending",
         "EDIT_REQUESTED" => "editing",
-        "CANCELLED" => "cancelled",
+        "CANCELLED" or "CANCEL_REQUESTED" => "cancelled",
         _ => "rejected"
     };
 }

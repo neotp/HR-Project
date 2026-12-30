@@ -106,6 +106,16 @@
     private void EvaluateCurrentPage()
     {
         if (RedirectToPasswordChange()) return;
+        var uri = Navigation.ToAbsoluteUri(Navigation.Uri);
+        var path = Navigation.ToBaseRelativePath(uri.GetLeftPart(UriPartial.Path)).Trim('/');
+        var isPendingDocumentLink = string.Equals(path, "leave/pending", StringComparison.OrdinalIgnoreCase) &&
+            long.TryParse(System.Web.HttpUtility.ParseQueryString(uri.Query)["documentId"], out _);
+        if (isPendingDocumentLink)
+        {
+            // The document link resolves access before opening a leave page.
+            closedPage = deniedPage = null;
+            return;
+        }
         closedPage = PageAvailability.FindClosedPage(Navigation.Uri);
         deniedPage = closedPage is null
             ? PageAvailability.FindDeniedPage(Navigation.Uri)

@@ -176,43 +176,121 @@ public sealed class QBonusController(
     public async Task<ActionResult<IReadOnlyList<QBonusResultDto>>> GetManaged(
         [FromQuery] int year, [FromQuery] int quarter, CancellationToken token)
     {
-        if (!await CanManageBonus(token)) return Forbid();
+        var scope = await GetManagementScope(token);
+        if (!scope.CanAccess) return Forbid();
         if (!ValidPeriod(year, quarter)) return BadRequest("ปีหรือไตรมาสไม่ถูกต้อง");
-        return Ok(await ReadResults(null, year, quarter, token));
+        return Ok(await ReadResults(null, year, quarter, token, scope.SupervisorId));
     }
 
     [HttpGet("export")]
     public async Task<IActionResult> Export(
         [FromQuery] int year, [FromQuery] int quarter, CancellationToken token)
     {
-        if (!await CanManageBonus(token)) return Forbid();
+        var scope = await GetManagementScope(token);
+        if (!scope.CanAccess) return Forbid();
         if (!ValidPeriod(year, quarter)) return BadRequest("ปีหรือไตรมาสไม่ถูกต้อง");
-        var rows = await ReadResults(null, year, quarter, token);
+        var rows = await ReadResults(null, year, quarter, token, scope.SupervisorId);
         var content = QBonusWorkbookWriter.Write(rows, year, quarter);
         return File(content,
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             $"Q_Bonus_Q{quarter}_{year}.xlsx");
     }
 
-    private async Task<List<QBonusResultDto>> ReadResults(
-        string? employeeId, int? year, int? quarter, CancellationToken token)
+    [HttpGet("payroll-deduction-summary")]
+    public async Task<ActionResult<IReadOnlyList<PayrollDeductionSummaryRow>>> GetPayrollDeductionSummary(
+        [FromQuery] int year, [FromQuery] DateOnly? startDate, [FromQuery] DateOnly? endDate,
+        CancellationToken token)
     {
+        var actor = await ResolveActor(token);
+        if (actor is null || !await pageAccessService.HasAccess(actor, "PAYROLL_DEDUCTION_SUMMARY", token))
+            return Forbid();
+        if (!ValidPeriod(year, 1) || startDate > endDate)
+            return BadRequest("ปีหรือช่วงวันที่ไม่ถูกต้อง");
+
+        var firstDay = new DateOnly(year, 1, 1);
+        var lastDay = new DateOnly(year, 12, 31);
+        var from = startDate > firstDay ? startDate.Value : firstDay;
+        var to = endDate < lastDay ? endDate.Value : lastDay;
+        if (from > to) return Ok(Array.Empty<PayrollDeductionSummaryRow>());
+
         const string sql = """
-            SELECT id, employee_id, employee_name, department, bonus_year, bonus_quarter,
-                   period_start, period_end, late_occurrences, late_minutes,
-                   late_occurrence_percent, late_minutes_percent, late_percent,
-                   absent_minutes, gross_percent, waived_percent, net_percent,
-                   status, calculated_at, missing_source_days
-            FROM public.q_bonus_results
-            WHERE (@employee_id::text IS NULL OR employee_id=@employee_id)
-              AND (@year::int IS NULL OR bonus_year=@year)
-              AND (@quarter::int IS NULL OR bonus_quarter=@quarter)
-            ORDER BY bonus_year DESC, bonus_quarter DESC, employee_id
+            WITH activity AS (
+                SELECT a.employee_id, COUNT(*)::int AS absent_days, SUM(a.missing_minutes) AS absent_minutes,
+                       0 AS unpaid_days, 0::numeric AS unpaid_hours
+                FROM public.attendance_daily_records a
+                WHERE a.work_date BETWEEN @from_date AND @to_date
+                  AND a.final_status IN ('PRESENT', 'LATE', 'ABSENT') AND a.missing_minutes > 0
+                GROUP BY a.employee_id
+                UNION ALL
+                SELECT d.creator_employee_id, 0, 0::bigint,
+                       COUNT(DISTINCT d.leave_date)::int, SUM(d.leave_hours)
+                FROM public.leave_documents d
+                JOIN public.leave_types t ON t.id = d.leave_type_id AND t.code = 'PERSONAL'
+                WHERE d.leave_date BETWEEN @from_date AND @to_date AND d.status IN ('APPROVED', 'CANCEL_REQUESTED')
+                  AND d.leave_hours > 0
+                GROUP BY d.creator_employee_id
+            ), totals AS (
+                SELECT employee_id, SUM(absent_days)::int AS absent_days, SUM(absent_minutes)::bigint AS absent_minutes,
+                       SUM(unpaid_days)::int AS unpaid_days, SUM(unpaid_hours) AS unpaid_hours
+                FROM activity
+                GROUP BY employee_id
+            )
+            SELECT t.employee_id,
+                   COALESCE(NULLIF(BTRIM(b.full_name_th), ''), NULLIF(BTRIM(b.full_name_en), ''), t.employee_id),
+                   COALESCE(NULLIF(BTRIM(b.full_name_en), ''),
+                            CONCAT_WS(' ', NULLIF(BTRIM(b.first_name_en), ''), NULLIF(BTRIM(b.last_name_en), ''))),
+                   COALESCE(c.department, ''), t.absent_days, t.absent_minutes, t.unpaid_days, t.unpaid_hours,
+                   COALESCE(NULLIF(BTRIM(supervisor.full_name_en), ''),
+                            NULLIF(CONCAT_WS(' ', NULLIF(BTRIM(supervisor.first_name_en), ''),
+                                                 NULLIF(BTRIM(supervisor.last_name_en), '')), ''),
+                            CASE WHEN c.supervisor_name ~ '[A-Za-z]' AND c.supervisor_name !~ '[ก-๙]'
+                                 THEN BTRIM(c.supervisor_name) END)
+            FROM totals t
+            LEFT JOIN public.employees e ON e.employee_code = t.employee_id
+            LEFT JOIN public.employee_basic_info b ON b.employee_id = e.id
+            LEFT JOIN public.employee_company_info c ON c.employee_id = e.id
+            LEFT JOIN public.employees manager ON manager.employee_code = NULLIF(BTRIM(c.supervisor_employee_id), '')
+            LEFT JOIN public.employee_basic_info supervisor ON supervisor.employee_id = manager.id
+            ORDER BY t.employee_id
+            """;
+        var rows = new List<PayrollDeductionSummaryRow>();
+        await using var command = dataSource.CreateCommand(sql);
+        command.Parameters.AddWithValue("from_date", from);
+        command.Parameters.AddWithValue("to_date", to);
+        await using var reader = await command.ExecuteReaderAsync(token);
+        while (await reader.ReadAsync(token))
+            rows.Add(new PayrollDeductionSummaryRow(
+                reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
+                reader.GetInt32(4), reader.GetInt64(5), reader.GetInt32(6), reader.GetDecimal(7),
+                reader.IsDBNull(8) ? null : reader.GetString(8)));
+        return Ok(rows);
+    }
+
+    private async Task<List<QBonusResultDto>> ReadResults(
+        string? employeeId, int? year, int? quarter, CancellationToken token, string? supervisorId = null)
+    {
+        const string sql = $"""
+            SELECT result.id, result.employee_id, result.employee_name, result.department, result.bonus_year, result.bonus_quarter,
+                   result.period_start, result.period_end, result.late_occurrences, result.late_minutes,
+                   result.late_occurrence_percent, result.late_minutes_percent, result.late_percent,
+                   result.absent_minutes, result.gross_percent, result.waived_percent, result.net_percent,
+                   result.status, result.calculated_at, result.missing_source_days,
+                   COALESCE(NULLIF(BTRIM(basic.full_name_en), ''),
+                            CONCAT_WS(' ', NULLIF(BTRIM(basic.first_name_en), ''), NULLIF(BTRIM(basic.last_name_en), '')))
+            FROM public.q_bonus_results result
+            LEFT JOIN public.employees employee ON employee.employee_code=result.employee_id
+            LEFT JOIN public.employee_basic_info basic ON basic.employee_id=employee.id
+            WHERE (@employee_id::text IS NULL OR result.employee_id=@employee_id)
+              AND (@supervisor_id::text IS NULL OR result.employee_id IN ({PageAccessService.QBonusTeamMembersSql}))
+              AND (@year::int IS NULL OR result.bonus_year=@year)
+              AND (@quarter::int IS NULL OR result.bonus_quarter=@quarter)
+            ORDER BY result.bonus_year DESC, result.bonus_quarter DESC, result.employee_id
             """;
         var heads = new List<QBonusResultDto>();
         await using (var command = dataSource.CreateCommand(sql))
         {
             command.Parameters.AddWithValue("employee_id", (object?)employeeId ?? DBNull.Value);
+            command.Parameters.AddWithValue("supervisor_id", (object?)supervisorId ?? DBNull.Value);
             command.Parameters.AddWithValue("year", (object?)year ?? DBNull.Value);
             command.Parameters.AddWithValue("quarter", (object?)quarter ?? DBNull.Value);
             await using var reader = await command.ExecuteReaderAsync(token);
@@ -223,7 +301,7 @@ public sealed class QBonusController(
                 reader.GetDecimal(10), reader.GetDecimal(11), reader.GetDecimal(12),
                 reader.GetInt32(13), reader.GetDecimal(14), reader.GetDecimal(15),
                 reader.GetDecimal(16), reader.GetInt32(19), reader.GetString(17),
-                reader.GetFieldValue<DateTimeOffset>(18), []));
+                reader.GetFieldValue<DateTimeOffset>(18), []) { EmployeeEnglishName = reader.GetString(20) });
         }
         if (heads.Count == 0) return heads;
         const string detailSql = """
@@ -250,10 +328,13 @@ public sealed class QBonusController(
 
     private static bool ValidPeriod(int year, int quarter) => year is >= 2020 and <= 2100 && quarter is >= 1 and <= 4;
 
-    private async Task<bool> CanManageBonus(CancellationToken token)
+    private async Task<(bool CanAccess, string? SupervisorId)> GetManagementScope(CancellationToken token)
     {
         var actor = await ResolveActor(token);
-        return actor is not null && await pageAccessService.HasAccess(actor, "Q_BONUS_MANAGE", token);
+        if (actor is null) return (false, null);
+
+        var access = await pageAccessService.GetAccess(actor, "Q_BONUS_MANAGE", token);
+        return (access.CanAccess, access.GrantedByExplicitPermission ? null : actor);
     }
 
     private async Task<bool> CanManageMaster(CancellationToken token)

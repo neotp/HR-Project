@@ -7,7 +7,7 @@
     .pre-address-section { grid-column: 1/-1; padding: 1rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: .65rem; }
     .pre-address-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .85rem; }
     .pre-address-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .8rem; }
-    .pre-address-heading h3 { margin: 0; color: #14213d; font-size: .9rem; }
+    .pre-address-heading h3 { margin: 0; color: #14213d; font-size: .92rem; }
     .pre-same-address { display: flex; align-items: center; gap: .4rem; padding: .35rem .55rem; color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: .4rem; font-size: .75rem; font-weight: 700; white-space: nowrap; }
     .pre-same-address input { width: 1rem !important; min-height: 1rem !important; margin: 0; padding: 0; accent-color: #059669; }
     .pre-message.no-show { color: #991b1b; background: #fff1f2; border-color: #fecdd3; }
@@ -17,7 +17,7 @@
 @inject HrProject.Client.Services.LoadingState LoadingState
 @inject HrProject.Client.Services.MasterDataLookupService MasterDataLookup
 
-<PageTitle>ตรวจสอบ Pre-Employee | HR Project</PageTitle>
+<PageTitle>ตรวจสอบ Pre-Employee | HR Management</PageTitle>
 
 <section class="manage-page pre-detail-page">
     @if (isLoading)
@@ -98,18 +98,19 @@
                             @if (!IsReadOnly) { <InputFile class="file-picker-input compact-file-picker" aria-label="เลือกรูปโปรไฟล์" OnChange="UploadProfileImage" accept="image/jpeg,image/png,image/webp" /><span class="selected-file-name">@DisplayProfileFileName</span>@if(!string.IsNullOrWhiteSpace(employee.ProfileImageDataUrl)){<button type="button" class="remove-photo" @onclick="RemoveProfileImage">ลบรูป</button>} }
                         </div>
                         <div class="pre-form-grid">
-                            <Field Label="คำนำหน้าชื่อ"><MasterDataSearchSelect Items="@(MasterOptions("TITLE").ToList())" Value="@employee.Title" ValueChanged="value => employee.Title = value" Disabled="@IsReadOnly" Placeholder="-- เลือกหรือพิมพ์ค้นหาคำนำหน้าชื่อ --" /></Field>
-                            <Field Label="ชื่อ–นามสกุล (อังกฤษ)"><input @bind="employee.EnglishFullName" disabled="@IsReadOnly" /></Field>
+                            <Field Label="คำนำหน้าชื่อ"><MasterDataSearchSelect Items="@(MasterOptions("TITLE").ToList())" Value="@employee.Title" ValueChanged="title => PreEmployeeTitleSelection.SetTitle(employee, title)" Disabled="@IsReadOnly" Placeholder="-- เลือกหรือพิมพ์ค้นหาคำนำหน้าชื่อ --" /></Field>
+                            <Field Label="เพศ"><input value="@employee.Gender" readonly /></Field>
+                            <Field Label="ชื่อ–นามสกุล (อังกฤษ)"><input @bind:get="employee.EnglishFullName" @bind:set="name => PreEmployeeLotusNotesEmail.SetEnglishFullName(employee, name)" disabled="@IsReadOnly" /></Field>
                             <Field Label="ชื่อเล่น"><input @bind="employee.Nickname" disabled="@IsReadOnly" /></Field>
-                            <Field Label="เบอร์มือถือส่วนตัว"><input @bind="employee.PersonalMobile" disabled="@IsReadOnly" /></Field>
+                            <Field Label="เบอร์มือถือส่วนตัว"><input type="tel" inputmode="numeric" data-hr-phone @bind="employee.PersonalMobile" disabled="@IsReadOnly" /></Field>
                             <Field Label="วันเกิด"><DateOnlyPicker @bind-Value="employee.BirthDate" Disabled="@IsReadOnly" /></Field>
                             <Field Label="ศาสนา"><MasterDataSearchSelect Items="@(MasterOptions("RELIGION").ToList())" Value="@employee.Religion" ValueChanged="value => employee.Religion = value" Disabled="@IsReadOnly" Placeholder="-- เลือกหรือพิมพ์ค้นหาศาสนา --" /></Field>
                             <Field Label="หมู่เลือด"><MasterDataSearchSelect Items="@(MasterOptions("BLOOD_TYPE").ToList())" Value="@employee.BloodType" ValueChanged="value => employee.BloodType = value" Disabled="@IsReadOnly" Placeholder="-- เลือกหรือพิมพ์ค้นหาหมู่เลือด --" /></Field>
-                            <Field Label="โทรศัพท์บ้าน"><input @bind="employee.HomePhone" disabled="@IsReadOnly" /></Field>
+                            <Field Label="โทรศัพท์บ้าน"><input type="tel" inputmode="numeric" data-hr-phone @bind="employee.HomePhone" disabled="@IsReadOnly" /></Field>
                             <Field Label="MAC Address"><input @bind="employee.MacAddress" disabled="@IsReadOnly" /></Field>
                             <div class="pre-address-section"><div class="pre-address-heading"><h3>ที่อยู่ปัจจุบัน</h3></div><div class="pre-address-grid">
                                 <Field Label="ที่อยู่" Full="true"><textarea @bind="employee.CurrentAddress" @bind:event="oninput" @bind:after="SyncAddresses" disabled="@IsReadOnly" placeholder="บ้านเลขที่ หมู่ ถนน ซอย"></textarea></Field>
-                                <Field Label="จังหวัด"><MasterDataSearchSelect Items="@(MasterOptions("PROVINCE").ToList())" Value="@employee.ResidenceProvince" ValueChanged="ResidenceProvinceSelected" Disabled="@IsReadOnly" Placeholder="-- เลือกหรือพิมพ์ค้นหาจังหวัด --" /></Field>
+                                <Field Label="จังหวัด"><MasterDataSearchSelect Items="@(MasterOptions("PROVINCE").ToList())" Value="@employee.ResidenceProvince" ValueChanged="ResidenceProvinceSelected" Disabled="@IsReadOnly" Placeholder="-- เลือกหรือพิมพ์ค้นหาจังหวัด --" ShowDetails="false" KeepSelectionWhileSearching="true" UseThaiProvinceNames="true" /></Field>
                                 <Field Label="อำเภอ / เขต"><MasterDataSearchSelect Items="@(ResidenceDistrictOptions.ToList())" Value="@employee.ResidenceDistrict" ValueChanged="ResidenceDistrictSelected" OnOpen="LoadResidenceDistrictOptions" Disabled="@(IsReadOnly || string.IsNullOrWhiteSpace(employee.ResidenceProvince))" Placeholder="-- เลือกหรือพิมพ์ค้นหาอำเภอ / เขต --" /></Field>
                                 <Field Label="ตำบล / แขวง"><MasterDataSearchSelect Items="@(ResidenceSubdistrictOptions.ToList())" Value="@employee.ResidenceSubdistrict" ValueChanged="ResidenceSubdistrictSelected" OnOpen="LoadResidenceSubdistrictOptions" Disabled="@(IsReadOnly || string.IsNullOrWhiteSpace(employee.ResidenceDistrict))" Placeholder="-- เลือกหรือพิมพ์ค้นหาตำบล / แขวง --" /></Field>
                                 <Field Label="รหัสไปรษณีย์"><MasterDataSearchSelect Items="@(ResidencePostalCodeOptions.ToList())" Value="@employee.ResidencePostalCode" ValueChanged="ResidencePostalCodeSelected" OnOpen="LoadResidencePostalCodeOptions" Disabled="@(IsReadOnly || string.IsNullOrWhiteSpace(employee.ResidenceSubdistrict))" ShowDetails="false" Placeholder="-- เลือกหรือพิมพ์ค้นหารหัสไปรษณีย์ --" /></Field>
@@ -129,7 +130,7 @@
                                 <Field Label="รหัสไปรษณีย์"><MasterDataSearchSelect Items="@(HousePostalCodeOptions.ToList())" Value="@employee.HouseRegistrationPostalCode" ValueChanged="value => employee.HouseRegistrationPostalCode = value" OnOpen="LoadHousePostalCodeOptions" Disabled="@(IsReadOnly || IsHouseAddressLinked || string.IsNullOrWhiteSpace(employee.HouseRegistrationSubdistrict))" ShowDetails="false" Placeholder="-- เลือกรหัสไปรษณีย์ --" /></Field>
                             </div></div>
                             <Field Label="บุคคลติดต่อฉุกเฉิน"><input @bind="employee.EmergencyContactName" disabled="@IsReadOnly" /></Field>
-                            <Field Label="เบอร์ติดต่อฉุกเฉิน"><input @bind="employee.EmergencyContactPhone" disabled="@IsReadOnly" /></Field>
+                            <Field Label="เบอร์ติดต่อฉุกเฉิน"><input type="tel" inputmode="numeric" data-hr-phone @bind="employee.EmergencyContactPhone" disabled="@IsReadOnly" /></Field>
                             <div class="pre-address-section"><div class="pre-address-heading"><h3>ที่อยู่ผู้ติดต่อฉุกเฉิน</h3></div><div class="pre-address-grid">
                                 <Field Label="ที่อยู่" Full="true"><textarea @bind="employee.EmergencyContactAddress" disabled="@IsReadOnly" placeholder="บ้านเลขที่ หมู่ ถนน ซอย"></textarea></Field>
                                 <Field Label="จังหวัด"><MasterDataSearchSelect Items="@(MasterOptions("PROVINCE").ToList())" Value="@employee.EmergencyContactProvince" ValueChanged="EmergencyProvinceSelected" Disabled="@IsReadOnly" Placeholder="-- เลือกหรือพิมพ์ค้นหาจังหวัด --" /></Field>
@@ -148,43 +149,59 @@
                             <Field Label="แผนก" Required="true"><MasterDataSearchSelect Items="@(DepartmentOptions.ToList())" Value="@employee.Department" ValueChanged="DepartmentSelected" OnOpen="LoadDepartmentOptions" Disabled="@(IsReadOnly || string.IsNullOrWhiteSpace(employee.BusinessUnit))" Placeholder="-- เลือกหรือพิมพ์ค้นหาแผนก --" /></Field>
                             <Field Label="ตำแหน่ง" Required="true"><MasterDataSearchSelect Items="@(PositionOptions.ToList())" Value="@employee.Position" ValueChanged="value => employee.Position = value" OnOpen="LoadPositionOptions" Disabled="@(IsReadOnly || string.IsNullOrWhiteSpace(employee.Department))" Placeholder="-- เลือกหรือพิมพ์ค้นหาตำแหน่ง --" /></Field>
                         </div></section>
-                        <section class="pre-data-section"><div class="pre-section-heading"><h3>ข้อมูลเพิ่มเติม</h3><span>ไม่บังคับ</span></div><p class="pre-section-note">อีเมลสามารถกรอกภายหลังได้ สำหรับผู้ที่จะใช้บัญชี Local Login</p><div class="pre-form-grid">
+                        <section class="pre-data-section"><div class="pre-section-heading"><h3>ข้อมูลเพิ่มเติม</h3></div><div class="pre-form-grid">
                             <Field Label="บริษัท"><MasterDataSearchSelect Items="@(MasterOptions("COMPANY").ToList())" Value="@employee.Company" ValueChanged="value => employee.Company = value" Disabled="@IsReadOnly" Placeholder="-- เลือกหรือพิมพ์ค้นหาบริษัท --" /></Field>
-                            <Field Label="Email"><input type="email" @bind="employee.Email2" disabled="@IsReadOnly" /></Field>
+                            <Field Label="Email" Required="@PreEmployeeEmailRules.IsRequired(employee.Company)">
+                                <EntraEmailSelect Value="@employee.Email2" ValueChanged="email => PreEmployeeLotusNotesEmail.SetEmail(employee, email)" Disabled="@IsReadOnly" />
+                            </Field>
                             <Field Label="Email for Lotus Notes"><input @bind="employee.LotusNotesEmail" disabled="@IsReadOnly" /></Field>
-                            <Field Label="Email 1 (ใช้ Microsoft Login — ไม่บังคับ)"><input type="email" @bind="employee.Email" disabled="@IsReadOnly" /></Field>
+                            <Field Label="Email 1 (ใช้ Microsoft Login)" Required="@PreEmployeeEmailRules.IsRequired(employee.Company)">
+                                <EntraEmailSelect @bind-Value="employee.Email" UsePrincipalName="true" Disabled="@IsReadOnly" AriaLabel="Email 1 (ใช้ Microsoft Login)" />
+                            </Field>
                             <Field Label="หัวหน้างาน"><EmployeeSearchSelect Items="employeeOptions" Value="@employee.SupervisorEmployeeId" ValueChanged="SelectSupervisor" ExcludeEmployeeCode="@employee.EmployeeCode" Disabled="@IsReadOnly" Placeholder="-- เลือกหรือพิมพ์ค้นหาหัวหน้างาน --" /></Field>
                             <Field Label="Reporting To (Leave Approve)"><EmployeeSearchSelect Items="employeeOptions" Value="@employee.LeaveApproverEmployeeId" ValueChanged="SelectLeaveApprover" ExcludeEmployeeCode="@employee.EmployeeCode" Disabled="@IsReadOnly" Placeholder="-- เลือกหรือพิมพ์ค้นหาผู้อนุมัติลา --" /></Field>
                             @foreach (var reportingTo in ActiveReportingToAssignments)
                             {
                                 <Field Label="@reportingTo.ReportingTypeName"><EmployeeSearchSelect Items="employeeOptions" Value="@reportingTo.ApproverEmployeeCode" ValueChanged="value => SelectReportingTo(reportingTo, value)" ExcludeEmployeeCode="@employee.EmployeeCode" Disabled="@IsReadOnly" Placeholder="-- เลือกหรือพิมพ์ค้นหาพนักงาน --" /></Field>
                             }
-                            <Field Label="Branch"><input @bind="employee.BranchName" disabled="@IsReadOnly" /></Field>
-                            <Field Label="เบอร์โทรสายตรง"><input @bind="employee.DirectPhone" disabled="@IsReadOnly" /></Field>
-                            <Field Label="เบอร์มือถือบริษัท"><input @bind="employee.CompanyMobile" disabled="@IsReadOnly" /></Field>
+                            <Field Label="Branch"><MasterDataSearchSelect Items="@(MasterOptions("BRANCH").ToList())" @bind-Value="employee.BranchName" Disabled="@IsReadOnly" KeepSelectionWhileSearching="true" ShowDetails="false" Placeholder="-- เลือกหรือพิมพ์ค้นหา Branch --" /></Field>
+                            <Field Label="เบอร์โทรสายตรง"><input type="tel" inputmode="numeric" data-hr-phone @bind="employee.DirectPhone" disabled="@IsReadOnly" /></Field>
+                            <Field Label="เบอร์มือถือบริษัท"><input type="tel" inputmode="numeric" data-hr-phone @bind="employee.CompanyMobile" disabled="@IsReadOnly" /></Field>
                             <Field Label="Ext. ภายใน"><input @bind="employee.InternalExtension" disabled="@IsReadOnly" /></Field>
-                            <Field Label="Buddy"><input @bind="employee.BuddyName" disabled="@IsReadOnly" /></Field>
-                            <Field Label="Province of Residence (จังหวัดที่อาศัยอยู่)"><MasterDataSearchSelect Items="@(MasterOptions("PROVINCE").ToList())" Value="@employee.ResidenceProvince" ValueChanged="ResidenceProvinceSelected" Disabled="@IsReadOnly" Placeholder="-- เลือกหรือพิมพ์ค้นหาจังหวัด --" /></Field>
-                            <Field Label="Province of Responsibility (จังหวัดที่ให้ดูแล)"><MasterDataMultiSelect Items="@(MasterOptions("PROVINCE").ToList())" Values="@employee.ResponsibilityProvinces" ValuesChanged="SetResponsibilityProvinces" Disabled="@IsReadOnly" Placeholder="-- เลือกหรือพิมพ์ค้นหาจังหวัด --" /></Field>
-                            <Field Label="ประเภท Checklist"><input @bind="employee.ChecklistType" disabled="@IsReadOnly" /></Field>
-                            <Field Label="ประเภทพนักงาน"><MasterDataSearchSelect Items="@(MasterOptions("EMPLOYMENT_TYPE").ToList())" Value="@employee.EmploymentType" ValueChanged="value => employee.EmploymentType = value" Disabled="@IsReadOnly" Placeholder="-- เลือกหรือพิมพ์ค้นหาประเภทพนักงาน --" /></Field>
+                            <Field Label="Buddy">
+                                <EmployeeSearchSelect Items="employeeOptions" Value="@(employee.BuddyEmployeeId ?? string.Empty)" ValueChanged="SelectBuddy" ExcludeEmployeeCode="@employee.EmployeeCode" Disabled="@IsReadOnly" Placeholder="-- เลือกหรือพิมพ์ค้นหา Buddy --" />
+                                @if (string.IsNullOrWhiteSpace(employee.BuddyEmployeeId) && !string.IsNullOrWhiteSpace(employee.BuddyName))
+                                {
+                                    <small>Buddy เดิม @employee.BuddyName</small>
+                                }
+                            </Field>
+                            <Field Label="Province of Residence (จังหวัดที่อาศัยอยู่)"><MasterDataSearchSelect Items="@(MasterOptions("PROVINCE").ToList())" Value="@employee.ResidenceProvince" ValueChanged="ResidenceProvinceSelected" Disabled="@IsReadOnly" Placeholder="-- เลือกหรือพิมพ์ค้นหาจังหวัด --" ShowDetails="false" KeepSelectionWhileSearching="true" UseThaiProvinceNames="true" /></Field>
+                            <Field Label="Province of Responsibility (จังหวัดที่ให้ดูแล)"><MasterDataMultiSelect Items="@(MasterOptions("PROVINCE").ToList())" Values="@employee.ResponsibilityProvinces" ValuesChanged="SetResponsibilityProvinces" Disabled="@IsReadOnly" Placeholder="-- เลือกหรือพิมพ์ค้นหาจังหวัด --" UseThaiProvinceNames="true" /></Field>
+                            <Field Label="ประเภท Checklist"><MasterDataSearchSelect Items="@(MasterOptions("CHECKLIST_TYPE").ToList())" @bind-Value="employee.ChecklistType" Disabled="@IsReadOnly" KeepSelectionWhileSearching="true" ShowDetails="false" Placeholder="-- เลือกหรือพิมพ์ค้นหาประเภท Checklist --" /></Field>
                             <Field Label="เวลาทำงานในโปรแกรมดึงเวลาทำงาน"><MasterDataSearchSelect Items="@(MasterOptions("WORK_SCHEDULE").ToList())" Value="@employee.WorkSchedule" ValueChanged="value => employee.WorkSchedule = value" Disabled="@IsReadOnly" Placeholder="-- เลือกหรือพิมพ์ค้นหาเวลาทำงาน --" /></Field>
-                            <Field Label="สินค้าที่ให้ขาย" Full="true"><input @bind="employee.ProductsResponsible" disabled="@IsReadOnly" /></Field>
                             <Field Label="วันที่เริ่มงาน"><DateOnlyPicker Value="@employee.StartDate" ValueChanged="SetStartDate" Disabled="@IsReadOnly" /></Field>
-                            <Field Label="ประสบการณ์การทำงาน"><input @bind="employee.WorkExperienceType" disabled="@IsReadOnly" /></Field>
+                            <Field Label="ประสบการณ์การทำงาน"><WorkExperienceSelect @bind-Value="employee.WorkExperienceType" Disabled="@IsReadOnly" /></Field>
                             <label class="check-field"><input type="checkbox" @bind="employee.HasCompanyParking" disabled="@IsReadOnly" /> บริษัทมีที่จอดรถให้</label>
                             <label class="check-field"><input type="checkbox" @bind="employee.CanTravelUpcountry" disabled="@IsReadOnly" /> สามารถเดินทางไปต่างจังหวัดได้</label>
                             <Field Label="สถานะพนักงาน"><SearchableSelect><select @bind="employee.EmployeeStatus" disabled="@IsReadOnly"><option value="พนักงาน">พนักงาน</option><option value="ลาออก">ลาออก</option></select></SearchableSelect></Field>
                             <label class="check-field"><input type="checkbox" @bind="employee.ExcludeAttendanceCalculation" disabled="@IsReadOnly" /> ไม่ต้องคำนวณการมาทำงาน</label>
                         </div></section></section>
                         break;
+                    case "accounting":
+                        <section>
+                            <h2>ข้อมูลทางบัญชี</h2>
+                            <div class="pre-form-grid">
+                                <Field Label="เลขที่บัตรประกันสังคม"><input @bind="employee.SocialSecurityNumber" maxlength="50" inputmode="numeric" disabled="@(IsReadOnly || !canEdit)" /></Field>
+                                <Field Label="เลขที่บัตรประจำตัวผู้เสียภาษี"><input @bind="employee.TaxpayerIdentificationNumber" maxlength="50" inputmode="numeric" disabled="@(IsReadOnly || !canEdit)" /></Field>
+                                <Field Label="เลขที่บัญชีรับเงินเดือน"><input @bind="employee.SalaryAccountNumber" maxlength="50" inputmode="numeric" disabled="@(IsReadOnly || !canEdit)" /></Field>
+                                <Field Label="เลขสลากออมสิน"><input @bind="employee.SavingsLotteryNumber" maxlength="50" disabled="@(IsReadOnly || !canEdit)" /></Field>
+                            </div>
+                        </section>
+                        break;
                     case "work":
                         <p class="pre-section-note">ข้อมูลเพิ่มเติม ไม่บังคับสำหรับการสร้างพนักงาน</p>
-                        <HistorySection Title="ประวัติการทำงาน" IsReadOnly="@IsReadOnly" OnAdd="AddWorkHistory">
-                            <table class="mobile-form-table"><thead><tr><th>ระยะเวลา</th><th>BU</th><th>แผนก</th><th>ตำแหน่ง</th><th>Brand</th><th>Comm.Group</th><th></th></tr></thead><tbody>
-                            @if(employee.WorkHistory.Count==0){<tr><td colspan="7" class="empty-row">ยังไม่มีประวัติการทำงาน</td></tr>}
-                            @foreach(var row in employee.WorkHistory){<tr><td><input @bind="row.Period" disabled="@IsReadOnly" /></td><td><input @bind="row.BusinessUnit" disabled="@IsReadOnly" /></td><td><input @bind="row.Department" disabled="@IsReadOnly" /></td><td><input @bind="row.Position" disabled="@IsReadOnly" /></td><td><input @bind="row.Brand" disabled="@IsReadOnly" /></td><td><input @bind="row.CommGroup" disabled="@IsReadOnly" /></td><td>@if(!IsReadOnly){<button type="button" @onclick="() => employee.WorkHistory.Remove(row)">×</button>}</td></tr>}
-                            </tbody></table>
+                        <HistorySection Title="ประวัติการทำงาน" IsReadOnly="@(!CanEditWorkHistory)" OnAdd="AddWorkHistory">
+                            <WorkHistoryEditorTable Rows="@employee.WorkHistory" ReadOnly="@(!CanEditWorkHistory)" />
                         </HistorySection>
                         break;
                     case "education":
@@ -238,27 +255,80 @@
                                 <div class="pre-form-grid">
                                     <Field Label="สมาชิกครอบครัว"><input @bind="employee.FamilyMemberName" disabled="@IsReadOnly" /></Field>
                                     <Field Label="ความสัมพันธ์"><input @bind="employee.FamilyRelationship" disabled="@IsReadOnly" /></Field>
-                                    <Field Label="โทรศัพท์ครอบครัว"><input @bind="employee.FamilyPhone" disabled="@IsReadOnly" /></Field>
+                                    <Field Label="โทรศัพท์ครอบครัว"><input type="tel" inputmode="numeric" data-hr-phone @bind="employee.FamilyPhone" disabled="@IsReadOnly" /></Field>
                                     <Field Label="อาชีพ"><input @bind="employee.FamilyOccupation" disabled="@IsReadOnly" /></Field>
                                     <Field Label="URL แผนที่อยู่ปัจจุบัน" Full="true"><input type="url" @bind="employee.CurrentAddressMapUrl" disabled="@IsReadOnly" /></Field>
                                 </div>
                             </div>
                         </section>
                         break;
-                    case "source":
-                        <p class="pre-section-note">ข้อมูลเพิ่มเติม ไม่บังคับสำหรับการสร้างพนักงาน</p>
-                        <section><h2>ข้อมูลอ้างอิงจากต้นทาง</h2><div class="pre-form-grid">
-                            <Field Label="Source System"><input @bind="sourceSystem" disabled="@IsReadOnly" /></Field>
-                            <Field Label="Source Reference ID"><input @bind="sourceReferenceId" disabled="@IsReadOnly" /></Field>
-                            <Field Label="URL เอกสาร Recruit" Full="true"><input type="url" @bind="recruitUrl" disabled="@IsReadOnly" placeholder="https://..." /></Field>
-                        </div></section>
+                    case "documents":
+                        <section>
+                            <h2>เอกสารส่วนตัว</h2>
+                            @if (item.CreatedEmployeeId is not long employeeId)
+                            {
+                                <p class="pre-section-note">เอกสารส่วนตัวจะเปิดดูได้เมื่อสร้างเป็นพนักงานแล้ว</p>
+                            }
+                            else if (CanViewPersonalDocuments)
+                            {
+                                <EmployeePersonalDocuments EmployeeId="@((int)employeeId)" CanManage="false" />
+                            }
+                            else
+                            {
+                                <p class="pre-section-note">คุณไม่มีสิทธิ์ดูเอกสารส่วนตัวของพนักงานคนนี้</p>
+                            }
+                        </section>
+                        break;
+                    case "recruit-documents":
+                        <section>
+                            <h2>Link ใบสมัครงาน</h2>
+                            <div class="pre-form-grid">
+                                <Field Label="Link ใบสมัครงาน" Full="true">
+                                    <input type="url" @bind="recruitUrl" @bind:event="oninput" disabled="@(IsReadOnly || !canEdit)" placeholder="https:// หรือ notes://" />
+                                    @if (RecruitDocumentUrl.IsValid(recruitUrl.Trim()))
+                                    {
+                                        <a class="pre-recruit-link" href="@recruitUrl.Trim()" target="_blank" rel="noopener noreferrer">เปิดใบสมัครงาน</a>
+                                    }
+                                </Field>
+                                <Field Label="Source System"><input @bind="sourceSystem" disabled="@(IsReadOnly || !canEdit)" /></Field>
+                                <Field Label="Source Reference ID"><input @bind="sourceReferenceId" disabled="@(IsReadOnly || !canEdit)" /></Field>
+                            </div>
+                        </section>
+                        break;
+                    case "change-history":
+                        <section>
+                            <h2>ประวัติการเปลี่ยนแปลง</h2>
+                            <div class="pre-form-grid pre-detail-grid">
+                                <DetailField Label="สร้างรายการ" Value="@AuditText(item.CreatedAt, item.CreatedByName)" />
+                                @if (item.ImportedAt.HasValue)
+                                {
+                                    <DetailField Label="นำเข้าข้อมูล" Value="@AuditText(item.ImportedAt.Value, item.ImportedByName)" />
+                                }
+                                @if (item.ReviewedAt.HasValue)
+                                {
+                                    <DetailField Label="ตรวจสอบล่าสุด" Value="@AuditText(item.ReviewedAt.Value, item.ReviewedByName)" />
+                                }
+                                @if (item.UpdatedAt != item.CreatedAt)
+                                {
+                                    <DetailField Label="อัปเดตล่าสุด" Value="@AuditText(item.UpdatedAt)" />
+                                }
+                                @if (item.ConvertedAt.HasValue)
+                                {
+                                    <DetailField Label="สร้างเป็นพนักงาน" Value="@AuditText(item.ConvertedAt.Value, item.ConvertedByName)" />
+                                }
+                            </div>
+                            @if (item.CreatedEmployeeId is long createdId && employeeActions.Contains("VIEW_CHANGE_HISTORY"))
+                            {
+                                <h3 class="pre-linked-history-title">ประวัติหลังสร้างเป็นพนักงาน</h3>
+                                <EmployeeChangeHistory EmployeeId="@((int)createdId)" />
+                            }
+                        </section>
                         break;
                 }
             </div>
 
             <footer class="pre-actions">
                 <button class="secondary-button" type="button" @onclick="BackToList">กลับ</button>
-                <span></span>
                 @if (!IsReadOnly && canEdit) { <button class="save-button" type="button" disabled="@isSaving" @onclick="Save">@(isSaving ? "กำลังบันทึก..." : "บันทึกข้อมูล")</button> }
                 @if (item.Status == "READY" && canConvert) { <button class="convert-button" type="button" disabled="@isSaving" @onclick="OpenConvertConfirmation">สร้างพนักงาน</button> }
                 @if (item.Status == "CONVERTED" && item.CreatedEmployeeId.HasValue) { <button class="convert-button" type="button" @onclick="OpenCreatedEmployee">ดูข้อมูลพนักงาน</button> }
@@ -274,7 +344,10 @@
     }
 </ConfirmActionDialog>
 
+<LocalInitialCredentialsDialog Credentials="@convertedEmployee?.LocalCredentials" OnClose="FinishConversion" />
+
 @code {
+    private ConvertPreEmployeeResult? convertedEmployee;
     [Parameter] public long Id { get; set; }
     private PreEmployeeDto? item;
     private Employee employee = new();
@@ -290,22 +363,30 @@
         : "ระบบจะนำข้อมูล Pre-Employee ไปสร้างเป็นพนักงานจริง และรายการนี้จะไม่สามารถแก้ไขได้อีก";
     private List<Employee> employeeOptions = [];
     private List<MasterDataItemDto> masterItems = [];
+    private bool CanEditWorkHistory => canEdit && !IsReadOnly;
+    private HashSet<string> employeeActions = new(StringComparer.OrdinalIgnoreCase);
+    private bool isOwnEmployee;
+    private bool CanViewPersonalDocuments => isOwnEmployee || employeeActions.Contains("VIEW_PERSONAL_DOCUMENTS");
     private static readonly string[] InitialMasterCategories =
     [
         "TITLE", "RELIGION", "BLOOD_TYPE", "COMPANY", "BUSINESS_UNIT", "POSITION",
-        "EMPLOYMENT_TYPE", "WORK_SCHEDULE", "WORK_LOCATION", "PROVINCE", "REPORTING_TO_TYPE"
+        "WORK_SCHEDULE", "WORK_LOCATION", "BRANCH", "CHECKLIST_TYPE", "PROVINCE", "REPORTING_TO_TYPE"
     ];
     private bool IsReadOnly => item?.DidNotStartWork == true || item?.Status is "CONVERTED" or "CANCELLED";
     private static readonly TabInfo[] Tabs = [
         new("personal","ข้อมูลส่วนบุคคล"), new("internal","ข้อมูลภายในบริษัท"),
+        new("accounting","ข้อมูลทางบัญชี"),
         new("work","ประวัติการทำงาน"), new("education","ประวัติการศึกษา"), new("training","ประวัติการอบรม & สัมมนา"),
-        new("family","บันทึกค่าลดหย่อนภาษี"), new("source","ข้อมูลต้นทาง")];
+        new("family","บันทึกค่าลดหย่อนภาษี"), new("documents","เอกสารส่วนตัว"),
+        new("recruit-documents","Link ใบสมัครงาน"), new("change-history","ประวัติการเปลี่ยนแปลง")];
 
     protected override async Task OnParametersSetAsync() => await Reload();
     private async Task Reload()
     {
         using var pageLoading = LoadingState.BeginRequest();
         isLoading = true; loadError = null; formError = null;
+        employeeActions.Clear();
+        isOwnEmployee = false;
         try
         {
             var user = await Http.GetFromJsonAsync<CurrentMicrosoftUserDto>("api/auth/me");
@@ -327,13 +408,27 @@
             employee = item.EmployeeData ?? new Employee();
             loadedThaiFullName = ThaiNameInput.Display(employee.ThaiFullName, employee.FirstName, employee.LastName);
             EnsureReportingToAssignments();
-            ResolveLegacyManagerIds();
+            ResolveLegacyEmployeeIds();
             employee.WorkHistory ??= [];
             employee.EducationHistory ??= [];
             employee.TrainingHistory ??= [];
             sourceSystem = item.SourceSystem ?? "MANUAL";
             sourceReferenceId = item.SourceReferenceId ?? "";
             recruitUrl = item.Url ?? "";
+            if (item.CreatedEmployeeId.HasValue)
+            {
+                isOwnEmployee = string.Equals(item.EmployeeCode, user.EmployeeId, StringComparison.OrdinalIgnoreCase);
+                try
+                {
+                    var actions = await Http.GetFromJsonAsync<CurrentPageActionPermissionsDto>(
+                        $"api/page-permissions/current-actions?employeeId={Uri.EscapeDataString(user.EmployeeId)}&pageKey=EMPLOYEES");
+                    employeeActions = actions?.AllowedActions.ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
+                }
+                catch (HttpRequestException)
+                {
+                    // The draft remains visible even when access to linked employee data is unavailable.
+                }
+            }
         }
         catch (Exception ex) { item = null; loadError = ex.Message; }
         finally { isLoading = false; }
@@ -356,17 +451,15 @@
         if (isSaving || item is null) return;
         formError = null; successMessage = null;
         employee.EmployeeCode = EmployeeCodeFormat.NormalizeNew(employee.EmployeeCode);
-        if (!EmployeeCodeFormat.IsValid(employee.EmployeeCode)) { formError = "รหัสพนักงานต้องเป็นตัวเลข 6 หลัก"; return; }
+        if (!string.IsNullOrEmpty(employee.EmployeeCode) && !EmployeeCodeFormat.IsValid(employee.EmployeeCode))
+        {
+            formError = "รหัสพนักงานต้องเป็นตัวเลข 6 หลัก";
+            return;
+        }
         if (!string.Equals(ThaiNameInput.Normalize(EditableThaiFullName), loadedThaiFullName, StringComparison.Ordinal))
         {
-            if (!ThaiNameInput.TrySplit(EditableThaiFullName, out var firstName, out var lastName))
-            {
-                formError = "กรุณากรอกชื่อและนามสกุลภาษาไทย โดยเว้นวรรคระหว่างชื่อกับนามสกุล";
-                return;
-            }
             employee.ThaiFullName = ThaiNameInput.Normalize(EditableThaiFullName);
-            employee.FirstName = firstName;
-            employee.LastName = lastName;
+            (employee.FirstName, employee.LastName) = ThaiNameInput.SplitDraft(employee.ThaiFullName);
         }
         isSaving = true;
         try
@@ -393,6 +486,12 @@
 
     private void OpenConvertConfirmation()
     {
+        if (PreEmployeeEmailRules.Validate(employee.Company, employee.Email2, employee.Email) is { } emailError)
+        {
+            formError = emailError;
+            return;
+        }
+
         convertPromptAfterSave = false;
         confirmConvertOpen = true;
     }
@@ -415,10 +514,18 @@
             var result = await response.Content.ReadFromJsonAsync<ConvertPreEmployeeResult>();
             confirmConvertOpen = false;
             convertPromptAfterSave = false;
-            if (result is not null) Navigation.NavigateToApp($"employees/{result.EmployeeId}");
+            convertedEmployee = result;
+            if (result?.LocalCredentials is null) FinishConversion();
         }
         catch (Exception ex) { formError = $"สร้างพนักงานไม่สำเร็จ: {ex.Message}"; }
         finally { isSaving = false; }
+    }
+
+    private void FinishConversion()
+    {
+        var employeeId = convertedEmployee?.EmployeeId;
+        convertedEmployee = null;
+        if (employeeId is not null) Navigation.NavigateToApp($"employees/{employeeId}");
     }
 
     private async Task UploadProfileImage(InputFileChangeEventArgs args)
@@ -445,6 +552,11 @@
     {
         employee.LeaveApproverEmployeeId = employeeCode;
         employee.LeaveApproverName = EmployeeName(employeeCode);
+    }
+    private void SelectBuddy(string employeeCode)
+    {
+        employee.BuddyEmployeeId = employeeCode;
+        employee.BuddyName = EmployeeName(employeeCode);
     }
     private void SelectReportingTo(EmployeeReportingTo assignment, string employeeCode)
     {
@@ -583,16 +695,29 @@
         var existingIds = masterItems.Select(item => item.Id).ToHashSet();
         masterItems.AddRange(children.Where(item => existingIds.Add(item.Id)));
     }
-    private void ResolveLegacyManagerIds()
+    private void ResolveLegacyEmployeeIds()
     {
         if (string.IsNullOrWhiteSpace(employee.SupervisorEmployeeId)) employee.SupervisorEmployeeId = FindEmployeeCode(employee.SupervisorName);
         if (string.IsNullOrWhiteSpace(employee.LeaveApproverEmployeeId)) employee.LeaveApproverEmployeeId = FindEmployeeCode(employee.LeaveApproverName);
+        if (string.IsNullOrWhiteSpace(employee.BuddyEmployeeId)) employee.BuddyEmployeeId = FindEmployeeCode(employee.BuddyName);
     }
-    private string FindEmployeeCode(string name) => employeeOptions.FirstOrDefault(x =>
-        string.Equals(x.EmployeeCode,name,StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(x.FullName,name,StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(x.ThaiFullName,name,StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(x.EnglishFullName,name,StringComparison.OrdinalIgnoreCase))?.EmployeeCode ?? "";
+    private string FindEmployeeCode(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+
+        var trimmedName = name.Trim();
+        var matches = employeeOptions
+            .Where(candidate => !string.Equals(candidate.EmployeeCode, employee.EmployeeCode, StringComparison.OrdinalIgnoreCase) &&
+                MatchesEmployee(candidate, trimmedName))
+            .Take(2)
+            .ToList();
+        return matches.Count == 1 ? matches[0].EmployeeCode : string.Empty;
+    }
+    private static bool MatchesEmployee(Employee candidate, string name) =>
+        string.Equals(candidate.EmployeeCode, name, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(candidate.FullName, name, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(candidate.ThaiFullName, name, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(candidate.EnglishFullName, name, StringComparison.OrdinalIgnoreCase);
     private void SetStartDate(DateOnly? value) => employee.StartDate = value ?? default;
     private void AddWorkHistory() => employee.WorkHistory.Add(new());
     private void AddEducationHistory() => employee.EducationHistory.Add(new());
@@ -601,6 +726,9 @@
     private void OpenCreatedEmployee() { if (item?.CreatedEmployeeId is long id) Navigation.NavigateToApp($"employees/{id}"); }
     private string Initials() => string.Concat(new[] { employee.FirstName, employee.LastName }.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()[0])).ToUpperInvariant() is var value && value.Length > 0 ? value : "P";
     private static string Display(string? value) => string.IsNullOrWhiteSpace(value) ? "-" : value;
+    private static string AuditText(DateTimeOffset date, string? name = null) =>
+        string.IsNullOrWhiteSpace(name) ? date.ToLocalTime().ToString("dd/MM/yyyy HH:mm") :
+            $"{date.ToLocalTime():dd/MM/yyyy HH:mm} โดย {name}";
     private static string StatusText(string value) => value switch { "READY" => "พร้อมสร้าง", "CONVERTED" => "สร้างพนักงานแล้ว", "CANCELLED" => "ยกเลิก", "NO_SHOW" => "ปฏิเสธการมาทำงาน", "DRAFT" => "Draft", _ => "ข้อมูลไม่ครบ" };
     private static string StatusClass(string value) => $"status-{value.ToLowerInvariant()}";
     private sealed record TabInfo(string Key, string Label);

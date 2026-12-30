@@ -24,13 +24,18 @@ public sealed class LotusNotesEmployeeSyncController(
         if (!await pageAccessService.HasAccess(actor.Value.EmployeeId, "LOTUS_NOTES_EMPLOYEE_SYNC", token)) return Forbid();
 
         const string sql = """
-            SELECT id, pre_employee_id, employee_edit_request_id, employee_id, employee_code, employee_name,
-                   database_name, external_key, payload::text, status, attempt_count,
-                   created_at, updated_at, last_attempt_at, succeeded_at, last_error,
-                   response_summary, retry_requested_at, retry_requested_name
-            FROM public.lotus_notes_employee_outbox
-            ORDER BY CASE status WHEN 'FAILED' THEN 0 WHEN 'PENDING' THEN 1 WHEN 'PROCESSING' THEN 2 ELSE 3 END,
-                     created_at DESC, id DESC
+            SELECT item.id, item.pre_employee_id, item.employee_edit_request_id, item.employee_id,
+                   item.employee_code, item.employee_name, item.database_name, item.external_key, item.payload::text,
+                   item.status, item.attempt_count, item.created_at, item.updated_at, item.last_attempt_at,
+                   item.succeeded_at, item.last_error, item.response_summary, item.retry_requested_at, item.retry_requested_name,
+                   COALESCE(NULLIF(BTRIM(basic.full_name_en), ''),
+                            NULLIF(CONCAT_WS(' ', NULLIF(BTRIM(basic.first_name_en), ''), NULLIF(BTRIM(basic.last_name_en), '')), ''),
+                            NULLIF(BTRIM(draft.full_name_en), ''), '')
+            FROM public.lotus_notes_employee_outbox item
+            LEFT JOIN public.employee_basic_info basic ON basic.employee_id=item.employee_id
+            LEFT JOIN public.pre_employees draft ON draft.id=item.pre_employee_id
+            ORDER BY CASE item.status WHEN 'FAILED' THEN 0 WHEN 'PENDING' THEN 1 WHEN 'PROCESSING' THEN 2 ELSE 3 END,
+                     item.created_at DESC, item.id DESC
             """;
         var result = new List<LotusNotesSyncItemDto>();
         await using var command = dataSource.CreateCommand(sql);
@@ -45,7 +50,8 @@ public sealed class LotusNotesEmployeeSyncController(
                 reader.GetString(5), reader.GetString(6), reader.GetString(7), payload.RootElement.Clone(),
                 reader.GetString(9), reader.GetInt32(10), reader.GetFieldValue<DateTimeOffset>(11),
                 reader.GetFieldValue<DateTimeOffset>(12), Time(reader, 13), Time(reader, 14),
-                Text(reader, 15), Text(reader, 16), Time(reader, 17), Text(reader, 18)));
+                Text(reader, 15), Text(reader, 16), Time(reader, 17), Text(reader, 18))
+            { EmployeeEnglishName = reader.GetString(19) });
         }
         return Ok(result);
     }
@@ -60,18 +66,25 @@ public sealed class LotusNotesEmployeeSyncController(
             return Forbid();
 
         const string sql = """
-            UPDATE public.lotus_notes_employee_outbox
+            UPDATE public.lotus_notes_employee_outbox AS target
             SET status='PENDING', last_error=NULL, response_summary=NULL, succeeded_at=NULL,
                 retry_requested_at=CURRENT_TIMESTAMP, retry_requested_by=@actor,
                 retry_requested_name=@actor_name, updated_at=CURRENT_TIMESTAMP
-            WHERE id=@id AND status='FAILED'
+            WHERE target.id=@id AND target.status='FAILED'
+              AND (target.event_type <> 'DRAFT_SAVED' OR NOT EXISTS (
+                  SELECT 1 FROM public.lotus_notes_employee_outbox newer
+                  WHERE newer.database_name = target.database_name
+                    AND newer.external_key = target.external_key
+                    AND newer.id > target.id
+                    AND newer.status IN ('PENDING', 'PROCESSING', 'SUCCESS')
+              ))
             """;
         await using var command = dataSource.CreateCommand(sql);
         command.Parameters.AddWithValue("id", id);
         command.Parameters.AddWithValue("actor", actor.Value.EmployeeId);
         command.Parameters.AddWithValue("actor_name", actor.Value.Name);
         if (await command.ExecuteNonQueryAsync(token) == 0)
-            return Conflict("สามารถ Retry ได้เฉพาะรายการที่ส่งไม่สำเร็จเท่านั้น");
+            return Conflict("ส่งซ้ำได้เฉพาะรายการที่ส่งไม่สำเร็จ และ Draft ต้องยังไม่มีข้อมูลรุ่นใหม่กว่าในคิว");
         lotusNotesOutboxSignal.Notify();
         return NoContent();
     }

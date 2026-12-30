@@ -11,9 +11,13 @@
     [Parameter] public bool Disabled { get; set; }
     [Parameter] public string AriaLabel { get; set; } = "วันที่ รูปแบบวัน/เดือน/ปี";
 
-    private DateTime? DateTimeValue => Value?.ToDateTime(TimeOnly.MinValue);
+    private DateTime? DateTimeValue => Value is { } date && date != DateOnly.MinValue
+        ? date.ToDateTime(TimeOnly.MinValue)
+        : null;
     private DateTime? MinDateTime => Min?.ToDateTime(TimeOnly.MinValue);
 
     private Task ChangeValue(DateTime? value) =>
-        ValueChanged.InvokeAsync(value.HasValue ? DateOnly.FromDateTime(value.Value) : null);
+        ValueChanged.InvokeAsync(value is { } date && date.Date != DateTime.MinValue
+            ? DateOnly.FromDateTime(date)
+            : null);
 }
